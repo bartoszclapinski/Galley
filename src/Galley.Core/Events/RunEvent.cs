@@ -1,0 +1,89 @@
+using System.Text.Json.Serialization;
+
+namespace Galley.Core.Events;
+
+/// <summary>
+/// Something that happened during a run. Events are agent-independent: adapters translate
+/// their native protocol into these types. Stored append-only; every view is derived from them.
+/// </summary>
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
+[JsonDerivedType(typeof(RunStarted), "run_started")]
+[JsonDerivedType(typeof(AgentSessionStarted), "agent_session_started")]
+[JsonDerivedType(typeof(AgentMessage), "agent_message")]
+[JsonDerivedType(typeof(ToolCall), "tool_call")]
+[JsonDerivedType(typeof(ToolResult), "tool_result")]
+[JsonDerivedType(typeof(UsageReported), "usage")]
+[JsonDerivedType(typeof(RunFinished), "run_finished")]
+public abstract record RunEvent
+{
+    public Guid EventId { get; init; } = Guid.NewGuid();
+    public required string RunId { get; init; }
+    public DateTimeOffset OccurredAt { get; init; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>Galley started a run of an agent on a ticket.</summary>
+public sealed record RunStarted : RunEvent
+{
+    public required string TicketId { get; init; }
+    public required string TicketTitle { get; init; }
+    public required string Agent { get; init; }
+    public string? Model { get; init; }
+    public required string WorkingDirectory { get; init; }
+}
+
+/// <summary>The agent process is up and reported its session details.</summary>
+public sealed record AgentSessionStarted : RunEvent
+{
+    public required string SessionId { get; init; }
+    public string? AgentVersion { get; init; }
+    public string? Model { get; init; }
+}
+
+/// <summary>Text the agent wrote for the human.</summary>
+public sealed record AgentMessage : RunEvent
+{
+    public required string Text { get; init; }
+}
+
+/// <summary>The agent invoked a tool (read a file, edited, ran a command...).</summary>
+public sealed record ToolCall : RunEvent
+{
+    public required string ToolCallId { get; init; }
+    public required string ToolName { get; init; }
+    public required string InputJson { get; init; }
+}
+
+/// <summary>The outcome of a tool call.</summary>
+public sealed record ToolResult : RunEvent
+{
+    public required string ToolCallId { get; init; }
+    public bool IsError { get; init; }
+    public required string Output { get; init; }
+}
+
+/// <summary>Token usage and cost as reported by the agent.</summary>
+public sealed record UsageReported : RunEvent
+{
+    public long InputTokens { get; init; }
+    public long OutputTokens { get; init; }
+    public long CacheReadTokens { get; init; }
+    public long CacheWriteTokens { get; init; }
+    public decimal? CostUsd { get; init; }
+    public int Turns { get; init; }
+    public long DurationMs { get; init; }
+}
+
+public enum RunOutcome
+{
+    Completed,
+    Failed,
+    Stopped,
+}
+
+/// <summary>The run ended.</summary>
+public sealed record RunFinished : RunEvent
+{
+    public required RunOutcome Outcome { get; init; }
+    public string? Summary { get; init; }
+    public string? Error { get; init; }
+}
