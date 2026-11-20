@@ -4,60 +4,57 @@ A personal command center for a crew of AI coding agents (starting with Claude C
 
 Galley runs agents in parallel, each in its own git worktree. It shows live what they are doing and what it costs, watches for conflicts between them and orders the merges. Every result is checked against the intent behind the ticket, not only against passing tests. Agents also propose improvements to their own instructions. Critical decisions always stay with the human.
 
-> Status: design phase. No code yet; stage 1 is being prepared.
+> Status: design phase. No working code yet; stage 1 is in progress.
 
-![The Line: what's happening now](docs/screenshots/concept-3a-line.png)
+![Active runs](docs/screenshots/concept-active-runs.png)
 
 ## Glossary
-
-The product speaks the language of a kitchen brigade.
 
 | Term | Meaning |
 |---|---|
 | **Ticket** | a piece of work from the plan |
 | **Intent** | 3–6 checkable conditions that show a ticket is really done |
-| **Station** | an agent profile: tool, model, skills, permissions |
-| **Cook** | one agent run on a ticket, in its own worktree |
-| **Line** | everything working right now |
-| **The Pass** | quality check: tests, review by another model, comparison with intent |
-| **Recipe** | an agent's skill or instructions |
-| **Debrief** | retrospective: agents propose changes to recipes, settings and process |
-| **Sous** | the assistant (voice, eventually) that takes commands |
+| **Agent profile** | which tool, model, skills, permissions and budget an agent works with |
+| **Run** | one agent working on one ticket, in its own worktree |
+| **Review** | checks before work is accepted: tests and other gates, a reviewer on another model, comparison with intent |
+| **Instructions** | an agent's skills and instruction files |
+| **Retro** | agents propose changes to instructions, settings and process, with evidence from past runs |
+| **Assistant** | takes commands in text and, later, by voice |
 
 ## Principles
 
 - **Adjustable autonomy.** Agents can be given a lot of freedom, but merging to `main`, deleting anything, granting permissions and exceeding the budget always require approval.
 - **Adapters.** Each agent tool is a separate adapter; the core does not know which agent it talks to.
 - **The event log is the source of truth** (append-only); views and metrics are derived from it.
-- **Isolation.** Every cook runs in its own worktree; nothing reaches `main` without The Pass.
+- **Isolation.** Every run happens in its own worktree; nothing reaches `main` without review.
 - **Lightness.** Small steps, no features built "just in case".
 
 ## Plan
 
-1. One ticket, one station (Claude Code), live log in the terminal.
-2. A worktree per cook, two stations in parallel.
+1. One ticket, one agent (Claude Code), live log in the terminal.
+2. A worktree per run, two agents in parallel.
 3. Cursor adapter.
-4. Dashboard: line, plan, costs.
-5. The Pass: tests, a reviewer on another model, comparison with intent.
-6. Debrief: recipe change proposals, validated on earlier tickets.
-7. Sous: voice control.
+4. Dashboard: active runs, plan, costs.
+5. Review: tests, a reviewer on another model, comparison with intent.
+6. Retro: instruction change proposals, validated on earlier tickets.
+7. Assistant: voice control.
 
-Stack (proposed): .NET 10 / C#, SQLite, ASP.NET Core + SignalR, xUnit. Agents are driven through their CLIs in headless mode with JSON streaming.
+Stack: .NET 10 / C#, SQLite, ASP.NET Core + SignalR, xUnit. Agents are driven through their CLIs in headless mode with JSON streaming.
 
 ## UI design
 
-Mockups of the direction chosen after three rounds of concepts: a live table of cooks with a built-in branch graph.
+Mockups of the direction chosen after three rounds of concepts: a live table of runs with a built-in branch graph. The mockups predate the current glossary and still use older, kitchen-themed labels; the layout is what counts.
 
 | | |
 |---|---|
-| ![Cook detail](docs/screenshots/concept-3b-cook-detail.png) **Cook:** step by step, stop with confirmation | ![Judge](docs/screenshots/concept-3c-judge.png) **Judge:** intent mapped to commits, review, decision |
-| ![Debrief](docs/screenshots/concept-3d-debrief.png) **Debrief:** change proposals with evidence | ![Stations](docs/screenshots/concept-3e-stations.png) **Stations:** agent profiles and their recipes |
+| ![Run detail](docs/screenshots/concept-run-detail.png) **Run detail:** step by step, stop with confirmation | ![Review](docs/screenshots/concept-review.png) **Review:** intent mapped to commits, reviewer findings, decision |
+| ![Retro](docs/screenshots/concept-retro.png) **Retro:** change proposals with evidence | ![Agent profiles](docs/screenshots/concept-agent-profiles.png) **Agent profiles:** tools, models, permissions and instructions |
 
 Clickable prototype:
 
 | | |
 |---|---|
-| ![All projects](docs/screenshots/prototype-projects.png) **Projects:** many projects, shared limits, Sous panel | ![Line](docs/screenshots/prototype-line.png) **Line:** work within one project |
+| ![All projects](docs/screenshots/prototype-projects.png) **Projects:** many projects, shared limits, assistant panel | ![Active runs](docs/screenshots/prototype-active-runs.png) **Active runs:** work within one project |
 
 ![Workflow](docs/screenshots/prototype-workflow.png)
 **Workflow:** the stages of work and who decides at each stage.

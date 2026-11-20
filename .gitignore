@@ -1,5 +1,6 @@
 # Lokalna dokumentacja i materiały projektowe (nie trafiają do repo)
 .ai/
+CLAUDE.md
 
 # Dane runtime Galley (log zdarzeń, surowe strumienie agentów)
 runtime/
