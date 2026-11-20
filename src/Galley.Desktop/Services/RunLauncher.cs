@@ -11,6 +11,14 @@ public sealed record LaunchRequest
     public string? Model { get; init; }
     public required decimal BudgetUsd { get; init; }
     public IReadOnlyList<string> Allow { get; init; } = [];
+
+    /// <summary>Send back: continue this run's work on the same branch.</summary>
+    public string? ContinueRunId { get; init; }
+
+    public string? Note { get; init; }
+
+    /// <summary>Merge the latest base branch into the run's branch first (PR conflicts).</summary>
+    public bool MergeBase { get; init; }
 }
 
 /// <summary>Starts runs. The app never runs agents itself: it starts a <c>galley run</c> process.</summary>
@@ -76,6 +84,20 @@ public sealed class ProcessRunLauncher : IRunLauncher
         foreach (var tool in request.Allow)
         {
             args.AddRange(["--allow", tool]);
+        }
+
+        if (request.ContinueRunId is { } previous)
+        {
+            args.AddRange(["--continue", previous]);
+            if (!string.IsNullOrWhiteSpace(request.Note))
+            {
+                args.AddRange(["--note", request.Note.Trim()]);
+            }
+
+            if (request.MergeBase)
+            {
+                args.Add("--merge-base");
+            }
         }
 
         return args;

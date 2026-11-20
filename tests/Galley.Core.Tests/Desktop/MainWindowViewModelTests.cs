@@ -1,4 +1,5 @@
 using Galley.Core.Events;
+using Galley.Core.Git;
 using Galley.Core.Projects;
 using Galley.Core.Tickets;
 using Galley.Desktop.Services;
@@ -12,6 +13,8 @@ public sealed class MainWindowViewModelTests : IDisposable
     private readonly ListEventLog _log = new();
     private readonly Dictionary<string, IReadOnlyList<TicketFile>> _tickets = new(StringComparer.OrdinalIgnoreCase);
     private readonly FakeLauncher _launcher = new();
+    private readonly FakeGitHub _github = new();
+    private readonly List<string> _opened = [];
     private DateTimeOffset _now = new(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
 
     private string ConfigPath => Path.Combine(_dir, "projects.json");
@@ -37,7 +40,9 @@ public sealed class MainWindowViewModelTests : IDisposable
             isHostAlive: _ => true,
             loadTickets: path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []),
             now: () => _now,
-            launcher: _launcher);
+            launcher: _launcher,
+            pullRequests: _github,
+            openUrl: _opened.Add);
         await vm.RefreshAsync();
         return vm;
     }
@@ -268,6 +273,170 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal(["run", "/p/.galley/tickets/T-1.md", "--cwd", "/p", "--budget", "0.5", "--model", "haiku", "--allow", "Bash(npm test:*)"], args);
     }
 
+    // ── Review ────────────────────────────────────────────────────────────────
+
+    /// <summary>A finished run of T-1 with a worktree; optionally with a pull request.</summary>
+    private void Finished(string runId = "r1", int? pullRequest = null)
+    {
+        Run(runId, Api, "T-1", RunOutcome.Completed);
+        if (pullRequest is { } number)
+        {
+            _log.Add(new PullRequestOpened { RunId = runId, OccurredAt = _now, Number = number, Url = $"https://github.com/o/r/pull/{number}", Branch = "galley/" + runId, BaseBranch = "main" });
+        }
+    }
+
+    private async Task<MainWindowViewModel> OnTicketAsync()
+    {
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Allow = ["Bash(npm test:*)"] });
+        vm.SelectedProject = vm.Projects[0];
+        return vm;
+    }
+
+    [Fact]
+    public async Task A_finished_ticket_offers_open_pr_send_back_and_drop_but_not_merge()
+    {
+        Finished();
+        var vm = await OnTicketAsync();
+
+        Assert.True(vm.HasDecisions);
+        Assert.True(vm.CanOpenPr);
+        Assert.False(vm.CanMerge);
+        Assert.True(vm.CanSendBack);
+        Assert.True(vm.CanDrop);
+    }
+
+    [Fact]
+    public async Task Open_pr_pushes_and_opens_without_asking_by_default()
+    {
+        Finished();
+        var vm = await OnTicketAsync();
+
+        await vm.OpenPrCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.ConfirmText);
+        Assert.Equal(["galley/r1"], _github.Pushed);
+        Assert.Contains(_log.Events, e => e.Event is PullRequestOpened { Number: 5 });
+        Assert.Equal("PR #5", vm.SelectedRow?.StateText);
+        Assert.True(vm.HasPullRequest);
+    }
+
+    [Fact]
+    public async Task Merge_asks_first_and_merges_only_after_confirming()
+    {
+        Finished(pullRequest: 5);
+        var vm = await OnTicketAsync();
+        Assert.Equal("PR #5", vm.SelectedRow?.StateText);
+
+        await vm.MergeCommand.ExecuteAsync(null);
+        Assert.Contains("cannot be undone", vm.ConfirmText);
+        Assert.Empty(_github.Merged);
+
+        await vm.ConfirmCommand.ExecuteAsync(null);
+
+        Assert.Equal((5, "merge"), _github.Merged.Single());
+        Assert.Contains(_log.Events, e => e.Event is TicketDecided { Decision: TicketDecision.Merged });
+        Assert.Equal("done", vm.Projects[0].Items.Single().State.ToString().ToLowerInvariant());
+        Assert.False(vm.HasDecisions);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_confirmation_does_nothing()
+    {
+        Finished(pullRequest: 5);
+        var vm = await OnTicketAsync();
+
+        await vm.MergeCommand.ExecuteAsync(null);
+        vm.CancelConfirmCommand.Execute(null);
+
+        Assert.Null(vm.ConfirmText);
+        Assert.Empty(_github.Merged);
+    }
+
+    [Fact]
+    public async Task A_conflicting_pull_request_cannot_be_merged_and_send_back_merges_the_base_first()
+    {
+        Finished(pullRequest: 5);
+        _github.Status = new PullRequestStatus("OPEN", "CONFLICTING");
+        var vm = await OnTicketAsync();
+        await vm.RefreshAsync();
+
+        Assert.False(vm.CanMerge);
+        Assert.Contains("conflicts", vm.MergeBlockedReason);
+
+        vm.DecisionNote = "Keep both changes";
+        await vm.SendBackCommand.ExecuteAsync(null);
+
+        var request = Assert.Single(_launcher.Started);
+        Assert.Equal(("r1", "Keep both changes", true), (request.ContinueRunId, request.Note, request.MergeBase));
+        Assert.Equal(["Bash(npm test:*)"], request.Allow);
+        Assert.Contains(_log.Events, e => e.Event is TicketDecided { Decision: TicketDecision.SentBack, Note: "Keep both changes" });
+        Assert.Equal("", vm.DecisionNote);
+    }
+
+    [Fact]
+    public async Task Drop_closes_the_pull_request_after_confirming()
+    {
+        Finished(pullRequest: 5);
+        var vm = await OnTicketAsync();
+
+        vm.DecisionNote = "Not needed";
+        await vm.DropCommand.ExecuteAsync(null);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+
+        Assert.Equal((5, "Dropped in Galley: Not needed"), _github.Closed.Single());
+        Assert.Equal("dropped", vm.Projects[0].Items.Single().State.ToString().ToLowerInvariant());
+    }
+
+    [Fact]
+    public async Task Confirmations_follow_the_settings()
+    {
+        Finished(pullRequest: 5);
+        Tickets(Api, "T-1");
+        await new GalleyConfig { Confirm = new ConfirmSettings { Merge = false } }.WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
+        var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
+            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add);
+        await vm.RefreshAsync();
+        vm.SelectedProject = vm.Projects[0];
+
+        await vm.MergeCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.ConfirmText);
+        Assert.Single(_github.Merged);
+    }
+
+    [Fact]
+    public async Task A_pull_request_merged_on_github_closes_the_ticket()
+    {
+        Finished(pullRequest: 5);
+        _github.Status = new PullRequestStatus("MERGED", "UNKNOWN");
+        var vm = await OnTicketAsync();
+        await vm.RefreshAsync();
+
+        Assert.Contains(_log.Events, e => e.Event is TicketDecided { Decision: TicketDecision.Merged, DecidedBy: "github" });
+    }
+
+    [Fact]
+    public async Task Open_on_github_opens_the_pull_request_url()
+    {
+        Finished(pullRequest: 5);
+        var vm = await OnTicketAsync();
+
+        vm.OpenPullRequestInBrowserCommand.Execute(null);
+
+        Assert.Equal(["https://github.com/o/r/pull/5"], _opened);
+    }
+
+    [Fact]
+    public void Diff_lines_are_classified()
+    {
+        var lines = DiffLineViewModel.Parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same").ToList();
+
+        Assert.Equal(
+            [DiffLineKind.Meta, DiffLineKind.Meta, DiffLineKind.Meta, DiffLineKind.Hunk, DiffLineKind.Removed, DiffLineKind.Added, DiffLineKind.Context],
+            lines.Select(l => l.Kind));
+    }
+
     [Fact]
     public async Task A_broken_log_is_reported_in_the_status_instead_of_crashing()
     {
@@ -276,6 +445,39 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.RefreshAsync();
 
         Assert.StartsWith("Cannot refresh", vm.StatusText);
+    }
+
+    private sealed class FakeGitHub : IPullRequests
+    {
+        public PullRequestStatus Status { get; set; } = new("OPEN", "MERGEABLE");
+        public List<string> Pushed { get; } = [];
+        public List<(int, string)> Merged { get; } = [];
+        public List<(int, string)> Closed { get; } = [];
+
+        public Task<GitHubRepository?> RepositoryAsync(string repositoryRoot) => Task.FromResult<GitHubRepository?>(new("o/r", "main"));
+
+        public Task<string> PushAsync(string repositoryRoot, string branch)
+        {
+            Pushed.Add(branch);
+            return Task.FromResult("c0ffee");
+        }
+
+        public Task<PullRequestRef> OpenAsync(string repositoryRoot, string branch, string baseBranch, string title, string body) =>
+            Task.FromResult(new PullRequestRef(5, "https://github.com/o/r/pull/5"));
+
+        public Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number) => Task.FromResult(Status);
+
+        public Task<string?> MergeAsync(string repositoryRoot, int number, string method)
+        {
+            Merged.Add((number, method));
+            return Task.FromResult<string?>("m3rge");
+        }
+
+        public Task CloseAsync(string repositoryRoot, int number, string comment)
+        {
+            Closed.Add((number, comment));
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FakeLauncher : IRunLauncher

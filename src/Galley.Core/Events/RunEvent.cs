@@ -17,6 +17,10 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(LimitsReported), "limits_reported")]
 [JsonDerivedType(typeof(StopRequested), "stop_requested")]
 [JsonDerivedType(typeof(ChangesCommitted), "changes_committed")]
+[JsonDerivedType(typeof(BaseBranchMerged), "base_branch_merged")]
+[JsonDerivedType(typeof(BranchPushed), "branch_pushed")]
+[JsonDerivedType(typeof(PullRequestOpened), "pull_request_opened")]
+[JsonDerivedType(typeof(TicketDecided), "ticket_decided")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
 {
@@ -38,6 +42,12 @@ public sealed record RunStarted : RunEvent
 
     /// <summary>Process of the Galley host running this run; lets views spot runs whose host died.</summary>
     public int? HostProcessId { get; init; }
+
+    /// <summary>1 for a ticket's first run; 2, 3… when the owner sent the work back.</summary>
+    public int Round { get; init; } = 1;
+
+    /// <summary>The run this one continues on the same branch (send back), if any.</summary>
+    public string? ContinuesRunId { get; init; }
 }
 
 /// <summary>The run got its own git worktree on its own branch.</summary>
@@ -48,6 +58,12 @@ public sealed record WorktreeCreated : RunEvent
     public required string Branch { get; init; }
     public required string BaseRef { get; init; }
     public required string BaseCommit { get; init; }
+
+    /// <summary>The branch the run started from, e.g. "main" (null when started from a detached commit).</summary>
+    public string? BaseBranch { get; init; }
+
+    /// <summary>True when a later round reuses the worktree of an earlier run.</summary>
+    public bool Reused { get; init; }
 }
 
 /// <summary>The agent process is up and reported its session details.</summary>
@@ -128,6 +144,52 @@ public sealed record ChangesCommitted : RunEvent
     public int FilesChanged { get; init; }
     public int Insertions { get; init; }
     public int Deletions { get; init; }
+}
+
+/// <summary>The latest base branch was merged into the run's branch before the agent started (send back after a conflict).</summary>
+public sealed record BaseBranchMerged : RunEvent
+{
+    public required string BaseBranch { get; init; }
+
+    /// <summary>Files left with conflict markers for the agent to resolve.</summary>
+    public IReadOnlyList<string> Conflicts { get; init; } = [];
+}
+
+/// <summary>The run's branch was pushed to the remote.</summary>
+public sealed record BranchPushed : RunEvent
+{
+    public required string Branch { get; init; }
+    public required string Commit { get; init; }
+}
+
+/// <summary>A pull request was opened for the run's branch.</summary>
+public sealed record PullRequestOpened : RunEvent
+{
+    public required int Number { get; init; }
+    public required string Url { get; init; }
+    public required string Branch { get; init; }
+    public required string BaseBranch { get; init; }
+}
+
+public enum TicketDecision
+{
+    Merged,
+    SentBack,
+    Dropped,
+}
+
+/// <summary>The owner (or GitHub, when a PR was merged or closed there) decided about a ticket's result.</summary>
+public sealed record TicketDecided : RunEvent
+{
+    public required string TicketId { get; init; }
+    public required TicketDecision Decision { get; init; }
+    public string? Note { get; init; }
+
+    /// <summary>"desktop", "cli" or "github".</summary>
+    public required string DecidedBy { get; init; }
+
+    public int? PullRequestNumber { get; init; }
+    public string? MergeCommit { get; init; }
 }
 
 public enum RunOutcome

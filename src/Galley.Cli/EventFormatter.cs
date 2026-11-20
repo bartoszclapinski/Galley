@@ -11,6 +11,12 @@ public static class EventFormatter
         RunStarted s => $"run {s.RunId}\n  ticket {s.TicketId}: {s.TicketTitle}\n  agent  {s.Agent}{(s.Model is null ? "" : $" ({s.Model})")} in {s.WorkingDirectory}",
         WorktreeCreated w => $"  branch {w.Branch} (from {w.BaseRef} {Short(w.BaseCommit)})\n  worktree {w.Path}",
         ChangesCommitted c => $"  committed {Short(c.Commit)} on {c.Branch}: {c.FilesChanged} files, +{c.Insertions} -{c.Deletions}",
+        BaseBranchMerged m => m.Conflicts.Count == 0
+            ? $"  merged origin/{m.BaseBranch} into the branch (no conflicts)"
+            : $"  merged origin/{m.BaseBranch}: conflicts in {string.Join(", ", m.Conflicts)}",
+        BranchPushed p => $"  pushed {Short(p.Commit)} to origin/{p.Branch}",
+        PullRequestOpened pr => $"  pull request #{pr.Number}: {pr.Url}",
+        TicketDecided d => $"  decision: {d.Decision.ToString().ToLowerInvariant()} by {d.DecidedBy}{(d.Note is null ? "" : $" ({d.Note})")}",
         AgentSessionStarted s => $"  session {s.SessionId} | Claude Code {s.AgentVersion} | {s.Model}",
         ToolCall c => $"  > {c.ToolName} {ToolInput.Describe(c.InputJson)}",
         ToolResult { IsError: true } r => $"    ! {ToolInput.FirstLine(r.Output)}",

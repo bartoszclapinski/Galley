@@ -34,6 +34,54 @@ public sealed class PlanTests
         Assert.Equal(expected, item.State);
     }
 
+    private static TicketDecided Decided(string runId, TicketDecision decision, DateTimeOffset at) =>
+        new() { RunId = runId, TicketId = "T-1", Decision = decision, DecidedBy = "desktop", OccurredAt = at };
+
+    [Fact]
+    public void A_completed_run_with_a_pull_request_is_in_review()
+    {
+        var run = Run("T-1", RunStatus.Completed) with { Branch = "galley/a", PullRequestNumber = 7, PullRequestUrl = "https://x/pull/7" };
+
+        var item = Assert.Single(Plan.Build([File("T-1")], [run], Alive));
+
+        Assert.Equal(TicketState.InReview, item.State);
+        Assert.Equal((7, "https://x/pull/7"), (item.PullRequestNumber, item.PullRequestUrl));
+    }
+
+    [Fact]
+    public void A_later_round_on_the_same_branch_keeps_the_pull_request()
+    {
+        var round1 = Run("T-1", RunStatus.Completed, 0) with { Branch = "galley/a", PullRequestNumber = 7 };
+        var round2 = Run("T-1", RunStatus.Completed, 10) with { Branch = "galley/a", Round = 2 };
+
+        var item = Assert.Single(Plan.Build([File("T-1")], [round1, round2], Alive));
+
+        Assert.Equal(TicketState.InReview, item.State);
+        Assert.Equal(7, item.PullRequestNumber);
+    }
+
+    [Theory]
+    [InlineData(TicketDecision.Merged, TicketState.Done)]
+    [InlineData(TicketDecision.Dropped, TicketState.Dropped)]
+    public void A_decision_closes_the_ticket(TicketDecision decision, TicketState expected)
+    {
+        var run = Run("T-1", RunStatus.Completed) with { Decision = Decided("T-1-0", decision, T0.AddMinutes(30)) };
+
+        Assert.Equal(expected, Assert.Single(Plan.Build([File("T-1")], [run], Alive)).State);
+    }
+
+    [Fact]
+    public void A_decision_made_before_the_latest_run_no_longer_applies()
+    {
+        var sentBack = Run("T-1", RunStatus.Completed, 0) with { Decision = Decided("T-1-0", TicketDecision.SentBack, T0.AddMinutes(5)) };
+        var round2 = Run("T-1", RunStatus.Running, 10);
+
+        var item = Assert.Single(Plan.Build([File("T-1")], [sentBack, round2], Alive));
+
+        Assert.Equal(TicketState.Running, item.State);
+        Assert.Null(item.Decision);
+    }
+
     [Fact]
     public void A_running_run_with_a_dead_host_is_abandoned()
     {

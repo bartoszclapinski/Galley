@@ -24,6 +24,11 @@ if (args.Length < 2 || args[0] != "run")
           --budget <usd>    spending limit per run (default: 1.00)
           --allow <tool>    extra tool the agent may use without asking, e.g. "Bash(dotnet test:*)"; repeatable
 
+        Sending work back (one ticket):
+          --continue <run-id>  continue that run's work on the same branch and worktree (next round)
+          --note <text>        the owner's note for the agent
+          --merge-base         first merge the latest base branch into the run's branch (to resolve PR conflicts)
+
         GALLEY_HOME sets where Galley keeps its data (default: ~/.galley).
         """);
     return 2;
@@ -46,13 +51,67 @@ catch (Exception e) when (e is FormatException or IOException or ArgumentExcepti
 }
 
 var eventLog = await SqliteEventLog.OpenAsync(GalleyPaths.EventLog);
+var pullRequests = new GitHubPullRequests();
+
+ContinueRun? resume = null;
+if (options.ContinueRunId is { } previousRunId)
+{
+    if (tickets.Count != 1)
+    {
+        Console.Error.WriteLine("error: --continue takes exactly one ticket");
+        return 2;
+    }
+
+    var projection = new RunsProjection();
+    await foreach (var stored in eventLog.ReadAfterAsync(0))
+    {
+        projection.Apply(stored);
+    }
+
+    if (projection.Find(previousRunId) is not { RepositoryRoot: { } root, WorktreePath: { } path, Branch: { } branch, BaseRef: { } baseRef, BaseCommit: { } baseCommit } previous)
+    {
+        Console.Error.WriteLine($"error: run {previousRunId} is not in the event log or has no worktree");
+        return 2;
+    }
+
+    if (previous.TicketId != tickets[0].Id)
+    {
+        Console.Error.WriteLine($"error: run {previousRunId} belongs to ticket {previous.TicketId}, not {tickets[0].Id}");
+        return 2;
+    }
+
+    // Older runs (or runs started from a detached commit) do not know their base branch;
+    // to merge the base, fall back to the repository's default branch on GitHub.
+    var baseBranch = previous.BaseBranch;
+    if (baseBranch is null && options.MergeBase)
+    {
+        baseBranch = (await pullRequests.RepositoryAsync(root))?.DefaultBranch;
+        if (baseBranch is null)
+        {
+            Console.Error.WriteLine("error: --merge-base needs a base branch, and this repository has no GitHub default branch");
+            return 2;
+        }
+    }
+
+    var sameBranch = projection.Runs.Where(r => r.Branch == branch).ToList();
+    resume = new ContinueRun
+    {
+        PreviousRunId = previousRunId,
+        Workspace = new RunWorkspace(root, path, branch, baseRef, baseCommit, baseBranch),
+        Round = sameBranch.Max(r => r.Round) + 1,
+        Note = options.Note,
+        MergeBaseBranch = options.MergeBase,
+        PushWhenDone = sameBranch.Any(r => r.PullRequestNumber is not null),
+    };
+}
 var claudeOptions = new ClaudeCodeOptions();
 claudeOptions = claudeOptions with { AllowedTools = [.. claudeOptions.AllowedTools, .. options.ExtraTools] };
 var coordinator = new RunCoordinator(
     eventLog,
     new ClaudeCodeAdapter(claudeOptions),
     new GitWorktrees(GalleyPaths.Worktrees),
-    GalleyPaths.Home);
+    GalleyPaths.Home,
+    pullRequests: pullRequests);
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
@@ -71,6 +130,7 @@ var settings = new RunSettings
     BaseRef = options.BaseRef,
     Model = options.Model,
     MaxBudgetUsd = options.BudgetUsd,
+    Continue = resume,
 };
 
 var output = new object();
@@ -113,11 +173,15 @@ internal sealed record RunArguments(
     string? BaseRef,
     string? Model,
     decimal BudgetUsd,
-    IReadOnlyList<string> ExtraTools)
+    IReadOnlyList<string> ExtraTools,
+    string? ContinueRunId,
+    string? Note,
+    bool MergeBase)
 {
     public static RunArguments Parse(string[] args)
     {
-        string? model = null, baseRef = null;
+        string? model = null, baseRef = null, continueRunId = null, note = null;
+        var mergeBase = false;
         var tickets = new List<string>();
         var workingDirectory = Directory.GetCurrentDirectory();
         var budget = 1.00m;
@@ -138,6 +202,9 @@ internal sealed record RunArguments(
                         : throw new ArgumentException("--budget must be a positive number, e.g. 0.50");
                     break;
                 case "--allow": tools.Add(Value()); break;
+                case "--continue": continueRunId = Value(); break;
+                case "--note": note = Value(); break;
+                case "--merge-base": mergeBase = true; break;
                 case var arg when arg.StartsWith("--", StringComparison.Ordinal): throw new ArgumentException($"unknown option {arg}");
                 case var arg: tickets.Add(arg); break;
             }
@@ -153,6 +220,6 @@ internal sealed record RunArguments(
             throw new ArgumentException($"working directory does not exist: {workingDirectory}");
         }
 
-        return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools);
+        return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools, continueRunId, note, mergeBase);
     }
 }

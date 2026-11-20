@@ -35,11 +35,15 @@ public sealed class PlanRowViewModel : ObservableObject
     public string StateText => Item?.State switch
     {
         TicketState.NeedsYou => "needs you",
+        TicketState.InReview => Item.PullRequestNumber is { } n ? $"PR #{n}" : "PR open",
         { } state => state.ToString().ToLowerInvariant(),
         null => "",
     };
 
     public bool IsNeedsYou => Item?.State == TicketState.NeedsYou;
+    public bool IsInReview => Item?.State == TicketState.InReview;
+    public bool IsDone => Item?.State == TicketState.Done;
+    public bool IsDropped => Item?.State == TicketState.Dropped;
     public bool IsRunning => Item?.State == TicketState.Running;
     public bool IsPlanned => Item?.State == TicketState.Planned;
     public bool IsFailed => Item?.State is TicketState.Failed;
@@ -49,6 +53,7 @@ public sealed class PlanRowViewModel : ObservableObject
     public string Cost => Item is { RunCount: > 0 } i ? "$" + i.TotalCostUsd.ToString("0.000", CultureInfo.InvariantCulture) : "";
     public string Runs => Item is { RunCount: > 0 } i ? $"{i.RunCount} run{(i.RunCount == 1 ? "" : "s")}" : "";
     public string Branch => Item?.LatestRun?.Branch ?? "";
+    public string Round => Item?.LatestRun is { Round: > 1 } run ? $"round {run.Round}" : "";
 
     /// <summary>When the latest run started, or "not run yet".</summary>
     public string When => Item?.LatestRun is { } run

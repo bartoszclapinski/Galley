@@ -26,9 +26,17 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
         var time = e.OccurredAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         return e switch
         {
-            RunStarted s => new(time, LineKind.Info, "▶", $"Run started: {s.TicketId} {s.TicketTitle}"),
-            WorktreeCreated w => new(time, LineKind.Info, "⑂", $"Worktree on branch {w.Branch} (from {w.BaseRef} {Short(w.BaseCommit)})"),
+            RunStarted s => new(time, LineKind.Info, "▶", $"Run started: {s.TicketId} {s.TicketTitle}{(s.Round > 1 ? $" (round {s.Round})" : "")}"),
+            WorktreeCreated { Reused: true } w => new(time, LineKind.Info, "⑂", $"Continuing in the worktree of branch {w.Branch}"),
+            WorktreeCreated w => new(time, LineKind.Info, "⑂", $"Worktree on branch {w.Branch} (from {w.BaseBranch ?? w.BaseRef} {Short(w.BaseCommit)})"),
             ChangesCommitted c => new(time, LineKind.Summary, "✓", $"Committed {Short(c.Commit)} on {c.Branch}: {c.FilesChanged} files, +{c.Insertions} −{c.Deletions}"),
+            BaseBranchMerged m => m.Conflicts.Count == 0
+                ? new(time, LineKind.Info, "⑂", $"Merged latest {m.BaseBranch} into the branch, no conflicts")
+                : new(time, LineKind.Error, "⑂", $"Merged latest {m.BaseBranch}; conflicts for the agent to resolve: {string.Join(", ", m.Conflicts)}"),
+            BranchPushed p => new(time, LineKind.Info, "↑", $"Pushed {Short(p.Commit)} to origin/{p.Branch}"),
+            PullRequestOpened pr => new(time, LineKind.Summary, "⇄", $"Pull request #{pr.Number} opened against {pr.BaseBranch}: {pr.Url}"),
+            TicketDecided d => new(time, d.Decision == TicketDecision.Dropped ? LineKind.Error : LineKind.Summary, "◆",
+                $"{d.Decision switch { TicketDecision.Merged => "Merged", TicketDecision.SentBack => "Sent back", _ => "Dropped" }} by {d.DecidedBy}{(string.IsNullOrWhiteSpace(d.Note) ? "" : $": {d.Note}")}"),
             AgentSessionStarted s => new(time, LineKind.Info, "·", $"Session {s.SessionId} · Claude Code {s.AgentVersion} · {s.Model}"),
             ToolCall c => new(time, LineKind.Tool, "›", $"{c.ToolName}  {ToolInput.Describe(c.InputJson)}"),
             ToolResult { IsError: true } r => new(time, LineKind.Error, "!", ToolInput.FirstLine(r.Output)),

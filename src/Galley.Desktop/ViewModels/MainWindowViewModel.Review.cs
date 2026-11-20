@@ -1,0 +1,370 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Galley.Core.Git;
+using Galley.Core.Review;
+using Galley.Core.Runs;
+using Galley.Desktop.Services;
+
+namespace Galley.Desktop.ViewModels;
+
+public sealed record FileChangeViewModel(string Path, int? Added, int? Deleted)
+{
+    public string Stats => Added is null ? "binary" : $"+{Added} −{Deleted}";
+}
+
+public enum DiffLineKind
+{
+    Context,
+    Added,
+    Removed,
+    Hunk,
+    Meta,
+}
+
+public sealed record DiffLineViewModel(string Text, DiffLineKind Kind)
+{
+    public bool IsAdded => Kind == DiffLineKind.Added;
+    public bool IsRemoved => Kind == DiffLineKind.Removed;
+    public bool IsHunk => Kind == DiffLineKind.Hunk;
+    public bool IsMeta => Kind == DiffLineKind.Meta;
+
+    public static IEnumerable<DiffLineViewModel> Parse(string diff) =>
+        diff.Replace("\r\n", "\n").Split('\n').Select(line => new DiffLineViewModel(line, line switch
+        {
+            _ when line.StartsWith("+++", StringComparison.Ordinal) || line.StartsWith("---", StringComparison.Ordinal) => DiffLineKind.Meta,
+            _ when line.StartsWith("diff --git", StringComparison.Ordinal) || line.StartsWith("index ", StringComparison.Ordinal) || line.StartsWith("new file", StringComparison.Ordinal) => DiffLineKind.Meta,
+            _ when line.StartsWith("@@", StringComparison.Ordinal) => DiffLineKind.Hunk,
+            _ when line.StartsWith('+') => DiffLineKind.Added,
+            _ when line.StartsWith('-') => DiffLineKind.Removed,
+            _ => DiffLineKind.Context,
+        }));
+}
+
+/// <summary>Review of the selected ticket: its changes, its pull request and the owner's decision.</summary>
+public sealed partial class MainWindowViewModel
+{
+    private static readonly TimeSpan PullRequestSyncInterval = TimeSpan.FromSeconds(30);
+
+    private readonly IPullRequests _pullRequests;
+    private readonly ReviewActions _review;
+    private readonly Action<string> _openUrl;
+    private readonly Dictionary<string, PullRequestStatus> _pullRequestStatus = [];
+    private DateTimeOffset _lastPullRequestSync = DateTimeOffset.MinValue;
+    private string? _changesKey;
+    private string? _changesBaseRef;
+    private Func<Task>? _pendingAction;
+
+    // ── Changes ───────────────────────────────────────────────────────────────
+
+    public ObservableCollection<FileChangeViewModel> Changes { get; } = [];
+    public ObservableCollection<DiffLineViewModel> DiffLines { get; } = [];
+
+    [ObservableProperty] public partial FileChangeViewModel? SelectedChange { get; set; }
+    [ObservableProperty] public partial string ChangesSummary { get; set; } = "";
+
+    public bool HasChanges => Changes.Count > 0;
+
+    // ── Decision ──────────────────────────────────────────────────────────────
+
+    [ObservableProperty] public partial string DecisionNote { get; set; } = "";
+
+    /// <summary>0 = Changes, 1 = Log. The log while the ticket runs, the changes otherwise.</summary>
+    [ObservableProperty] public partial int DetailTab { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOpenPr), nameof(CanMerge), nameof(CanSendBack), nameof(CanDrop))]
+    public partial bool IsBusy { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsConfirming))]
+    public partial string? ConfirmText { get; set; }
+
+    public bool IsConfirming => ConfirmText is not null;
+
+    private PlanItem? Ticket => SelectedRow?.Item;
+
+    private PullRequestStatus? SelectedPullRequestStatus =>
+        Ticket is { } item && SelectedProject is { } project ? _pullRequestStatus.GetValueOrDefault(Key(project.Path, item.TicketId)) : null;
+
+    public bool HasPullRequest => Ticket?.PullRequestNumber is not null;
+    public string? PullRequestUrl => Ticket?.PullRequestUrl;
+
+    public string PullRequestText => Ticket?.PullRequestNumber is not { } number ? ""
+        : SelectedPullRequestStatus switch
+        {
+            null => $"Pull request #{number}",
+            { IsMerged: true } => $"Pull request #{number} · merged",
+            { IsClosed: true } => $"Pull request #{number} · closed",
+            { HasConflicts: true } => $"Pull request #{number} · open · conflicts with the base branch",
+            { Mergeable: "MERGEABLE" } => $"Pull request #{number} · open · can be merged",
+            _ => $"Pull request #{number} · open",
+        };
+
+    public bool PullRequestHasConflicts => SelectedPullRequestStatus?.HasConflicts == true;
+
+    /// <summary>The ticket can still be decided about (it is not running, merged or dropped).</summary>
+    private bool IsOpenForDecision => Ticket is { State: TicketState.NeedsYou or TicketState.InReview or TicketState.Failed or TicketState.Stopped or TicketState.Abandoned };
+
+    public bool HasDecisions => IsOpenForDecision;
+
+    public bool CanOpenPr => !IsBusy && Ticket is { State: TicketState.NeedsYou, PullRequestNumber: null, LatestRun.Branch: not null };
+
+    public bool CanMerge => !IsBusy && Ticket is { State: TicketState.InReview } && !PullRequestHasConflicts;
+
+    public string? MergeBlockedReason => Ticket is { State: TicketState.InReview } && PullRequestHasConflicts
+        ? "The pull request conflicts with the base branch. Send it back: the agent merges the latest base branch and resolves the conflicts."
+        : null;
+
+    public bool CanSendBack => !IsBusy && IsOpenForDecision && SendBackBlockedReason is null;
+
+    /// <summary>Same rules as starting a run, plus a worktree to continue in.</summary>
+    public string? SendBackBlockedReason => Ticket switch
+    {
+        null => null,
+        { SourcePath: null } => "The ticket file is gone; a new round needs it.",
+        { LatestRun.WorktreePath: null } => "The last run has no worktree to continue in.",
+        _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project first.",
+        _ when _costTodayUsd >= _config.DailyBudgetUsd => $"Today's budget ({Money(_config.DailyBudgetUsd)}) is used up.",
+        _ when !TryParseBudget(StartBudget, out _) => "Budget must be a positive amount in USD, e.g. 1.00.",
+        _ => null,
+    };
+
+    public bool CanDrop => !IsBusy && IsOpenForDecision;
+
+    // ── Commands ──────────────────────────────────────────────────────────────
+
+    [RelayCommand]
+    private Task OpenPr() => RequestAsync(_config.Confirm.OpenPr,
+        () => $"Push {Ticket?.LatestRun?.Branch} to GitHub and open a pull request?",
+        async () =>
+        {
+            var pr = await _review.OpenPullRequestAsync(Ticket!);
+            StatusText = $"Opened pull request #{pr.Number}.";
+        });
+
+    [RelayCommand]
+    private Task Merge() => RequestAsync(_config.Confirm.Merge,
+        () => $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. This cannot be undone.",
+        async () =>
+        {
+            await _review.MergeAsync(Ticket!, MergeMethod);
+            StatusText = $"Merged {Ticket?.TicketId}.";
+        });
+
+    [RelayCommand]
+    private Task SendBack() => RequestAsync(_config.Confirm.SendBack,
+        () => $"Send {Ticket?.TicketId} back for round {(Ticket?.LatestRun?.Round ?? 1) + 1}{(PullRequestHasConflicts ? " (merging the latest base branch first)" : "")}?",
+        async () =>
+        {
+            var item = Ticket!;
+            var run = item.LatestRun!;
+            TryParseBudget(StartBudget, out var budget);
+            await _review.RecordSendBackAsync(item, NoteOrNull());
+            _launcher.Start(
+                new LaunchRequest
+                {
+                    TicketPath = item.SourcePath!,
+                    ProjectPath = SelectedProject!.Path,
+                    Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
+                    BudgetUsd = budget,
+                    Allow = SelectedProject.Config?.Allow ?? [],
+                    ContinueRunId = run.RunId,
+                    Note = NoteOrNull(),
+                    MergeBase = PullRequestHasConflicts,
+                },
+                reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+            StatusText = $"Sent {item.TicketId} back; round {run.Round + 1} is starting…";
+        });
+
+    [RelayCommand]
+    private Task Drop() => RequestAsync(_config.Confirm.Drop,
+        () => $"Drop {Ticket?.TicketId}?{(HasPullRequest ? $" Pull request #{Ticket?.PullRequestNumber} will be closed." : "")} The branch is kept.",
+        async () =>
+        {
+            await _review.DropAsync(Ticket!, NoteOrNull());
+            StatusText = $"Dropped {Ticket?.TicketId}.";
+        });
+
+    [RelayCommand]
+    private async Task Confirm()
+    {
+        var action = _pendingAction;
+        _pendingAction = null;
+        ConfirmText = null;
+        if (action is not null)
+        {
+            await RunActionAsync(action);
+        }
+    }
+
+    [RelayCommand]
+    private void CancelConfirm()
+    {
+        _pendingAction = null;
+        ConfirmText = null;
+    }
+
+    [RelayCommand]
+    private void OpenPullRequestInBrowser()
+    {
+        if (PullRequestUrl is { } url)
+        {
+            _openUrl(url);
+        }
+    }
+
+    private string MergeMethod => SelectedProject?.Config?.MergeMethod ?? "merge";
+
+    private string? NoteOrNull() => string.IsNullOrWhiteSpace(DecisionNote) ? null : DecisionNote.Trim();
+
+    private async Task RequestAsync(bool confirm, Func<string> question, Func<Task> action)
+    {
+        if (IsBusy || Ticket is null)
+        {
+            return;
+        }
+
+        if (confirm)
+        {
+            _pendingAction = action;
+            ConfirmText = question();
+            return;
+        }
+
+        await RunActionAsync(action);
+    }
+
+    private async Task RunActionAsync(Func<Task> action)
+    {
+        IsBusy = true;
+        try
+        {
+            await action();
+            DecisionNote = "";
+            _lastPullRequestSync = DateTimeOffset.MinValue; // re-read pull requests now
+            await RefreshAsync();
+        }
+        catch (Exception e) when (e is GitException or InvalidOperationException or IOException)
+        {
+            StatusText = e.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    // ── Refresh ───────────────────────────────────────────────────────────────
+
+    /// <summary>Reads open pull requests from GitHub now and then; records merges and closes done on GitHub.</summary>
+    private async Task SyncPullRequestsAsync()
+    {
+        if (_now() - _lastPullRequestSync < PullRequestSyncInterval)
+        {
+            return;
+        }
+
+        _lastPullRequestSync = _now();
+        foreach (var project in Projects)
+        {
+            foreach (var item in project.Items.Where(i => i.State == TicketState.InReview))
+            {
+                try
+                {
+                    if (await _review.SyncAsync(item) is { } status)
+                    {
+                        _pullRequestStatus[Key(project.Path, item.TicketId)] = status;
+                    }
+                }
+                catch (GitException)
+                {
+                    // offline or gh not logged in: keep the last known status
+                }
+            }
+        }
+    }
+
+    /// <summary>Loads the selected ticket's changes when its latest finished run changed.</summary>
+    private async Task LoadChangesAsync()
+    {
+        var run = Ticket?.LatestRun;
+        var key = run is { Status: not RunStatus.Running, Branch: not null, RepositoryRoot: not null, BaseCommit: not null }
+            ? $"{run.RunId}|{run.Commit}|{run.PushedAt}|{run.Status}"
+            : null;
+        if (key == _changesKey)
+        {
+            return;
+        }
+
+        _changesKey = key;
+        Changes.Clear();
+        DiffLines.Clear();
+        ChangesSummary = "";
+        if (key is null)
+        {
+            OnPropertyChanged(nameof(HasChanges));
+            return;
+        }
+
+        try
+        {
+            _changesBaseRef = await GitChanges.BaseRefAsync(run!.RepositoryRoot!, run.BaseBranch, run.BaseCommit!);
+            foreach (var change in await GitChanges.FilesAsync(run.RepositoryRoot!, _changesBaseRef, run.Branch!))
+            {
+                Changes.Add(new FileChangeViewModel(change.Path, change.Added, change.Deleted));
+            }
+
+            ChangesSummary = $"{Changes.Count} file{(Changes.Count == 1 ? "" : "s")}, +{Changes.Sum(c => c.Added ?? 0)} −{Changes.Sum(c => c.Deleted ?? 0)}";
+            SelectedChange = Changes.FirstOrDefault();
+        }
+        catch (GitException e)
+        {
+            ChangesSummary = "Cannot read the changes: " + e.Message;
+        }
+
+        OnPropertyChanged(nameof(HasChanges));
+    }
+
+    partial void OnSelectedChangeChanged(FileChangeViewModel? value) => _ = LoadDiffAsync(value);
+
+    private async Task LoadDiffAsync(FileChangeViewModel? change)
+    {
+        DiffLines.Clear();
+        if (change is null || Ticket?.LatestRun is not { RepositoryRoot: { } root, Branch: { } branch } || _changesBaseRef is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var diff = await GitChanges.FileDiffAsync(root, _changesBaseRef, branch, change.Path);
+            if (SelectedChange != change)
+            {
+                return; // another file was picked meanwhile
+            }
+
+            foreach (var line in DiffLineViewModel.Parse(diff))
+            {
+                DiffLines.Add(line);
+            }
+        }
+        catch (GitException e)
+        {
+            DiffLines.Add(new DiffLineViewModel(e.Message, DiffLineKind.Meta));
+        }
+    }
+
+    private void NotifyReview()
+    {
+        foreach (var name in (string[])[nameof(HasPullRequest), nameof(PullRequestUrl), nameof(PullRequestText), nameof(PullRequestHasConflicts),
+                     nameof(HasDecisions), nameof(CanOpenPr), nameof(CanMerge), nameof(MergeBlockedReason), nameof(CanSendBack),
+                     nameof(SendBackBlockedReason), nameof(CanDrop)])
+        {
+            OnPropertyChanged(name);
+        }
+    }
+
+    private static string Key(string projectPath, string ticketId) => projectPath + "|" + ticketId;
+}

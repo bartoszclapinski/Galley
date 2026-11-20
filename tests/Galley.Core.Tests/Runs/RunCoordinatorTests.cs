@@ -163,6 +163,77 @@ public sealed class RunCoordinatorTests
         Assert.Equal(RunOutcome.Completed, Assert.IsType<RunFinished>(events.Last().Event).Outcome);
     }
 
+    private static ContinueRun Round2(string path, bool mergeBase = false, bool push = false) => new()
+    {
+        PreviousRunId = "T-001-prev",
+        Workspace = new RunWorkspace(@"C:\project", path, "galley/T-001-prev", "HEAD", "base000", "main"),
+        Round = 2,
+        Note = "Also handle negative numbers.",
+        MergeBaseBranch = mergeBase,
+        PushWhenDone = push,
+    };
+
+    [Fact]
+    public async Task A_later_round_continues_in_the_same_worktree_with_the_owners_note()
+    {
+        var existing = Directory.CreateTempSubdirectory("galley-round").FullName;
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+        var pushes = new FakePullRequests();
+        var coordinator = new RunCoordinator(_log, adapter, _workspaces, "home", pullRequests: pushes);
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { Continue = Round2(existing) }).ToListAsync()).Select(s => s.Event).ToList();
+
+        var started = Assert.IsType<RunStarted>(events[0]);
+        Assert.Equal((2, "T-001-prev"), (started.Round, started.ContinuesRunId));
+        Assert.True(Assert.IsType<WorktreeCreated>(events[1]).Reused);
+        Assert.Null(_workspaces.CreatedFrom); // no new worktree
+        Assert.Equal(existing, adapter.LastRequest!.WorkingDirectory);
+        Assert.Contains("round 2", adapter.LastRequest.Prompt);
+        Assert.Contains("Also handle negative numbers.", adapter.LastRequest.Prompt);
+        Assert.Contains("(round 2)", _workspaces.CommitMessage);
+        Assert.Empty(pushes.Pushed); // no pull request yet: nothing is pushed
+    }
+
+    [Fact]
+    public async Task A_round_on_a_branch_with_a_pull_request_pushes_its_commit()
+    {
+        var existing = Directory.CreateTempSubdirectory("galley-round").FullName;
+        var pushes = new FakePullRequests();
+        var coordinator = new RunCoordinator(_log, new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]), _workspaces, "home", pullRequests: pushes);
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { Continue = Round2(existing, push: true) }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Equal(["galley/T-001-prev"], pushes.Pushed);
+        Assert.Contains(events, e => e is BranchPushed);
+        Assert.IsType<RunFinished>(events.Last());
+    }
+
+    [Fact]
+    public async Task Merging_the_base_branch_hands_conflicts_to_the_agent()
+    {
+        var existing = Directory.CreateTempSubdirectory("galley-round").FullName;
+        _workspaces.NextConflicts = ["calc.py"];
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+
+        var events = (await Coordinator(adapter).RunAsync(Ticket, Settings with { Continue = Round2(existing, mergeBase: true) }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Equal(["main"], _workspaces.MergedBaseBranches);
+        Assert.Equal(["calc.py"], Assert.Single(events.OfType<BaseBranchMerged>()).Conflicts);
+        Assert.Contains("merge conflicts", adapter.LastRequest!.Prompt);
+        Assert.Contains("- calc.py", adapter.LastRequest.Prompt);
+    }
+
+    [Fact]
+    public async Task A_round_whose_worktree_is_gone_fails_without_starting_the_agent()
+    {
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+
+        var events = (await Coordinator(adapter).RunAsync(Ticket, Settings with { Continue = Round2(@"C:\no\such\worktree") }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Null(adapter.LastRequest);
+        Assert.Contains("is gone", Assert.IsType<RunFinished>(events.Last()).Error);
+    }
+
     [Fact]
     public void Prompt_asks_for_an_intent_report_only_when_there_is_intent()
     {
@@ -207,6 +278,23 @@ public sealed class RunCoordinatorTests
         }
     }
 
+    private sealed class FakePullRequests : IPullRequests
+    {
+        public List<string> Pushed { get; } = [];
+
+        public Task<string> PushAsync(string repositoryRoot, string branch)
+        {
+            Pushed.Add(branch);
+            return Task.FromResult("pushed123");
+        }
+
+        public Task<GitHubRepository?> RepositoryAsync(string repositoryRoot) => throw new NotSupportedException();
+        public Task<PullRequestRef> OpenAsync(string repositoryRoot, string branch, string baseBranch, string title, string body) => throw new NotSupportedException();
+        public Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number) => throw new NotSupportedException();
+        public Task<string?> MergeAsync(string repositoryRoot, int number, string method) => throw new NotSupportedException();
+        public Task CloseAsync(string repositoryRoot, int number, string comment) => throw new NotSupportedException();
+    }
+
     private sealed class FakeWorkspaces : IRunWorkspaces
     {
         public const string WorktreePath = @"C:\galley\worktrees\project\run";
@@ -232,6 +320,15 @@ public sealed class RunCoordinatorTests
         {
             CommitMessage = message;
             return CommitError is not null ? throw new GitException(CommitError) : Task.FromResult(NextCommit);
+        }
+
+        public List<string> MergedBaseBranches { get; } = [];
+        public IReadOnlyList<string> NextConflicts { get; set; } = [];
+
+        public Task<IReadOnlyList<string>> MergeBaseBranchAsync(RunWorkspace workspace, string baseBranch, CancellationToken cancellationToken = default)
+        {
+            MergedBaseBranches.Add(baseBranch);
+            return Task.FromResult(NextConflicts);
         }
     }
 

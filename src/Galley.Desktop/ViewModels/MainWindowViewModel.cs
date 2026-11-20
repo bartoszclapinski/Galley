@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Galley.Core.Events;
 using Galley.Core.Git;
 using Galley.Core.Projects;
+using Galley.Core.Review;
 using Galley.Core.Runs;
 using Galley.Core.Tickets;
 using Galley.Desktop.Services;
@@ -50,9 +51,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Func<RunSummary, bool>? isHostAlive = null,
         Func<string, Task<IReadOnlyList<TicketFile>>>? loadTickets = null,
         Func<DateTimeOffset>? now = null,
-        IRunLauncher? launcher = null)
+        IRunLauncher? launcher = null,
+        IPullRequests? pullRequests = null,
+        Action<string>? openUrl = null)
     {
         _launcher = launcher ?? new ProcessRunLauncher();
+        _pullRequests = pullRequests ?? new GitHubPullRequests();
+        _review = new ReviewActions(eventLog, _pullRequests);
+        _openUrl = openUrl ?? (url => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }));
         _eventLog = eventLog;
         _configPath = configPath;
         _isHostAlive = isHostAlive ?? HostProcess.IsAlive;
@@ -252,6 +258,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RebuildPlans();
             RefreshHeader();
             SyncTicketRuns();
+            await SyncPullRequestsAsync();
+            await LoadChangesAsync();
+            NotifyReview();
             OnPropertyChanged(nameof(StartBlockedReason));
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
@@ -370,7 +379,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         NeedsYouRows.Clear();
         foreach (var project in Projects)
         {
-            foreach (var item in project.Items.Where(i => i.State == TicketState.NeedsYou).OrderByDescending(i => i.LatestRun?.FinishedAt))
+            foreach (var item in project.Items.Where(i => i.State is TicketState.NeedsYou or TicketState.InReview).OrderByDescending(i => i.LatestRun?.FinishedAt))
             {
                 NeedsYouRows.Add(PlanRowViewModel.ForTicket(item, project.Name));
             }
@@ -425,12 +434,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         if (newValue?.Key != _selectedRowKey)
         {
-            // Another ticket: prefill run settings from its project.
+            // Another ticket: prefill run settings from its project, forget the half-made decision.
             StartModel = SelectedProject?.Config?.Model ?? "";
             StartBudget = (SelectedProject?.Config?.BudgetUsd ?? 1.00m).ToString("0.00", CultureInfo.InvariantCulture);
+            DecisionNote = "";
+            CancelConfirm();
+            DetailTab = newValue?.Item?.State is TicketState.Running ? 1 : 0;
+            _lastPullRequestSync = DateTimeOffset.MinValue; // show the selected PR's state soon
         }
 
         _selectedRowKey = newValue?.Key;
+        _ = LoadChangesAsync();
+        NotifyReview();
         TicketRuns.Clear();
         SyncTicketRuns();
         OnPropertyChanged(nameof(StartBlockedReason));

@@ -12,10 +12,11 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
 {
     private static readonly (string Title, TicketState[] States)[] Groups =
     [
-        ("Needs you", [TicketState.NeedsYou]),
+        ("Needs you", [TicketState.NeedsYou, TicketState.InReview]),
         ("Running", [TicketState.Running]),
         ("Planned", [TicketState.Planned]),
         ("Failed or stopped", [TicketState.Failed, TicketState.Stopped, TicketState.Abandoned]),
+        ("Done or dropped", [TicketState.Done, TicketState.Dropped]),
     ];
 
     public string Path { get; } = path;
@@ -32,7 +33,8 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
     public IReadOnlyList<TicketFile> TicketFiles { get; set; } = [];
 
     public int Running => Items.Count(i => i.State == TicketState.Running);
-    public int NeedsYou => Items.Count(i => i.State == TicketState.NeedsYou);
+    public int NeedsYou => Items.Count(i => i.State is TicketState.NeedsYou or TicketState.InReview);
+    public int Done => Items.Count(i => i.State == TicketState.Done);
     public int Planned => Items.Count(i => i.State == TicketState.Planned);
     public int Failed => Items.Count(i => i.State is TicketState.Failed or TicketState.Stopped or TicketState.Abandoned);
     public bool HasNeedsYou => NeedsYou > 0;
@@ -77,7 +79,9 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
             wanted.Add(("header:" + title, $"{title.ToUpperInvariant()} · {group.Count}", null));
             var ordered = states.Contains(TicketState.Planned)
                 ? group.OrderBy(i => i.TicketId, StringComparer.OrdinalIgnoreCase)
-                : group.OrderByDescending(i => i.LatestRun?.StartedAt);
+                : states.Contains(TicketState.Done)
+                    ? group.OrderByDescending(i => i.Decision?.OccurredAt)
+                    : group.OrderByDescending(i => i.LatestRun?.StartedAt);
             wanted.AddRange(ordered.Select(i => ("ticket:" + i.TicketId, (string?)null, (PlanItem?)i)));
         }
 

@@ -38,6 +38,18 @@ public sealed record RunSummary
 
     /// <summary>A stop was requested and the run has not finished yet.</summary>
     public bool StopRequested { get; init; }
+
+    public int Round { get; init; } = 1;
+    public string? ContinuesRunId { get; init; }
+    public string? BaseRef { get; init; }
+    public string? BaseCommit { get; init; }
+    public string? BaseBranch { get; init; }
+    public IReadOnlyList<string> BaseMergeConflicts { get; init; } = [];
+    public string? Summary { get; init; }
+    public int? PullRequestNumber { get; init; }
+    public string? PullRequestUrl { get; init; }
+    public DateTimeOffset? PushedAt { get; init; }
+    public TicketDecided? Decision { get; init; }
 }
 
 /// <summary>
@@ -82,6 +94,8 @@ public sealed class RunsProjection
                 Model = started.Model,
                 WorkingDirectory = started.WorkingDirectory,
                 HostProcessId = started.HostProcessId,
+                Round = started.Round,
+                ContinuesRunId = started.ContinuesRunId,
                 StartedAt = e.OccurredAt,
                 LastEventAt = e.OccurredAt,
             };
@@ -95,7 +109,19 @@ public sealed class RunsProjection
         run = run with { LastEventAt = e.OccurredAt };
         run = e switch
         {
-            WorktreeCreated w => run with { RepositoryRoot = w.RepositoryRoot, Branch = w.Branch, WorktreePath = w.Path },
+            WorktreeCreated w => run with
+            {
+                RepositoryRoot = w.RepositoryRoot,
+                Branch = w.Branch,
+                WorktreePath = w.Path,
+                BaseRef = w.BaseRef,
+                BaseCommit = w.BaseCommit,
+                BaseBranch = w.BaseBranch,
+            },
+            BaseBranchMerged m => run with { BaseMergeConflicts = m.Conflicts },
+            BranchPushed => run with { PushedAt = e.OccurredAt },
+            PullRequestOpened pr => run with { PullRequestNumber = pr.Number, PullRequestUrl = pr.Url },
+            TicketDecided d => run with { Decision = d },
             AgentSessionStarted s => run with { Model = s.Model ?? run.Model },
             ChangesCommitted c => run with
             {
@@ -117,6 +143,7 @@ public sealed class RunsProjection
                 },
                 FinishedAt = e.OccurredAt,
                 Error = f.Error,
+                Summary = f.Summary,
                 StopRequested = false,
             },
             _ => run,

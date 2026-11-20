@@ -19,14 +19,30 @@ public sealed record ProjectConfig
     /// <summary>Extra tools agents may use without asking, e.g. "Bash(dotnet test:*)".</summary>
     public IReadOnlyList<string> Allow { get; init; } = [];
 
+    /// <summary>How pull requests are merged: "merge" (default), "squash" or "rebase".</summary>
+    public string MergeMethod { get; init; } = "merge";
+
     [JsonIgnore]
     public string DisplayName => Name ?? System.IO.Path.GetFileName(ProjectPaths.Normalize(Path));
+}
+
+/// <summary>
+/// Which actions ask "are you sure?" first. Turning a confirmation off only skips the question:
+/// merging still happens only when the owner clicks Merge, never automatically.
+/// </summary>
+public sealed record ConfirmSettings
+{
+    public bool OpenPr { get; init; }
+    public bool Merge { get; init; } = true;
+    public bool SendBack { get; init; }
+    public bool Drop { get; init; } = true;
 }
 
 /// <summary>Galley's own settings, kept in <c>~/.galley/projects.json</c>.</summary>
 public sealed record GalleyConfig
 {
     public decimal DailyBudgetUsd { get; init; } = 20m;
+    public ConfirmSettings Confirm { get; init; } = new();
     public IReadOnlyList<ProjectConfig> Projects { get; init; } = [];
 
     private static readonly JsonSerializerOptions Json = new()

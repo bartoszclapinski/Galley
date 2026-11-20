@@ -1,7 +1,7 @@
 namespace Galley.Core.Git;
 
 /// <summary>An isolated place where one run works: a git worktree on its own branch.</summary>
-public sealed record RunWorkspace(string RepositoryRoot, string Path, string Branch, string BaseRef, string BaseCommit);
+public sealed record RunWorkspace(string RepositoryRoot, string Path, string Branch, string BaseRef, string BaseCommit, string? BaseBranch = null);
 
 public sealed record CommitInfo(string Commit, int FilesChanged, int Insertions, int Deletions);
 
@@ -11,6 +11,15 @@ public interface IRunWorkspaces
     /// <summary>Creates a new worktree and branch for the run, starting from <paramref name="baseRef"/> (null = current HEAD).</summary>
     Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, CancellationToken cancellationToken = default);
 
-    /// <summary>Commits every change in the workspace. Returns null when there is nothing to commit.</summary>
+    /// <summary>
+    /// Commits every change in the workspace (also completing a merge in progress). Returns null when
+    /// there is nothing to commit. Refuses to commit files that still contain conflict markers.
+    /// </summary>
     Task<CommitInfo?> CommitAllAsync(RunWorkspace workspace, string message, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Fetches the latest <paramref name="baseBranch"/> from origin and merges it into the workspace's
+    /// branch. Returns the files left with conflicts (empty when the merge went through cleanly).
+    /// </summary>
+    Task<IReadOnlyList<string>> MergeBaseBranchAsync(RunWorkspace workspace, string baseBranch, CancellationToken cancellationToken = default);
 }

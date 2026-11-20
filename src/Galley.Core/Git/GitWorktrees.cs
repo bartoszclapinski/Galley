@@ -32,13 +32,21 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
         await GitCli.RunAsync(root, "worktree", "add", "-b", branch, path, baseCommit);
-        return new RunWorkspace(root, path, branch, baseName, baseCommit);
+        return new RunWorkspace(root, path, branch, baseName, baseCommit, await BranchNameAsync(root, baseRef));
     }
 
     public async Task<CommitInfo?> CommitAllAsync(RunWorkspace workspace, string message, CancellationToken cancellationToken = default)
     {
+        var conflicted = await UnmergedFilesAsync(workspace.Path);
+        var stillMarked = conflicted.Where(f => HasConflictMarkers(System.IO.Path.Combine(workspace.Path, f))).ToList();
+        if (stillMarked.Count > 0)
+        {
+            throw new GitException($"Conflicts are not resolved in: {string.Join(", ", stillMarked)}");
+        }
+
         await GitCli.RunAsync(workspace.Path, "add", "--all");
-        if ((await GitCli.RunAsync(workspace.Path, "status", "--porcelain")).Length == 0)
+        var merging = (await GitCli.TryRunAsync(workspace.Path, "rev-parse", "-q", "--verify", "MERGE_HEAD")).ExitCode == 0;
+        if (!merging && (await GitCli.RunAsync(workspace.Path, "status", "--porcelain")).Length == 0)
         {
             return null;
         }
@@ -51,6 +59,38 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
         var commit = await GitCli.RunAsync(workspace.Path, "rev-parse", "HEAD");
         var stat = await GitCli.RunAsync(workspace.Path, "diff", "--shortstat", workspace.BaseCommit, "HEAD");
         return new CommitInfo(commit, Number(stat, "file"), Number(stat, "insertion"), Number(stat, "deletion"));
+    }
+
+    public async Task<IReadOnlyList<string>> MergeBaseBranchAsync(RunWorkspace workspace, string baseBranch, CancellationToken cancellationToken = default)
+    {
+        await GitCli.RunAsync(workspace.Path, "fetch", "--quiet", "origin", baseBranch);
+        var (hasEmail, _, _) = await GitCli.TryRunAsync(workspace.Path, "config", "user.email");
+        string[] identity = hasEmail == 0 ? [] : ["-c", "user.name=Galley", "-c", "user.email=galley@localhost"];
+        var (exitCode, _, stderr) = await GitCli.TryRunAsync(workspace.Path, [.. identity, "merge", "--no-edit", "--no-ff", "origin/" + baseBranch]);
+        if (exitCode == 0)
+        {
+            return [];
+        }
+
+        var conflicts = await UnmergedFilesAsync(workspace.Path);
+        return conflicts.Count > 0
+            ? conflicts
+            : throw new GitException($"Merging origin/{baseBranch} failed: {stderr.Trim()}");
+    }
+
+    private static async Task<IReadOnlyList<string>> UnmergedFilesAsync(string path) =>
+        (await GitCli.RunAsync(path, "diff", "--name-only", "--diff-filter=U"))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static bool HasConflictMarkers(string file) =>
+        File.Exists(file) && File.ReadLines(file).Any(line =>
+            line.StartsWith("<<<<<<< ", StringComparison.Ordinal) || line.StartsWith(">>>>>>> ", StringComparison.Ordinal));
+
+    /// <summary>The branch name behind a ref ("HEAD" → the checked-out branch); null for a detached commit.</summary>
+    private static async Task<string?> BranchNameAsync(string root, string? baseRef)
+    {
+        var (exitCode, name, _) = await GitCli.TryRunAsync(root, "rev-parse", "--abbrev-ref", baseRef ?? "HEAD");
+        return exitCode == 0 && name.Length > 0 && name != "HEAD" ? name : null;
     }
 
     private static string Safe(string name) => UnsafeChars().Replace(name, "-");

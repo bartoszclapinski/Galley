@@ -1,0 +1,108 @@
+using System.Text.Json;
+
+namespace Galley.Core.Git;
+
+public sealed record GitHubRepository(string NameWithOwner, string DefaultBranch);
+
+public sealed record PullRequestRef(int Number, string Url);
+
+/// <summary>State as GitHub reports it: OPEN, MERGED or CLOSED; mergeable: MERGEABLE, CONFLICTING or UNKNOWN.</summary>
+public sealed record PullRequestStatus(string State, string Mergeable)
+{
+    public bool IsOpen => State == "OPEN";
+    public bool IsMerged => State == "MERGED";
+    public bool IsClosed => State == "CLOSED";
+    public bool HasConflicts => Mergeable == "CONFLICTING";
+}
+
+/// <summary>Pull requests on the project's GitHub repository.</summary>
+public interface IPullRequests
+{
+    /// <summary>The GitHub repository behind a local repository, or null when it has no GitHub remote.</summary>
+    Task<GitHubRepository?> RepositoryAsync(string repositoryRoot);
+
+    /// <summary>Pushes a local branch to origin (creating or updating it) and returns the pushed commit.</summary>
+    Task<string> PushAsync(string repositoryRoot, string branch);
+
+    Task<PullRequestRef> OpenAsync(string repositoryRoot, string branch, string baseBranch, string title, string body);
+
+    Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number);
+
+    /// <summary>Merges the PR with "merge", "squash" or "rebase". Never deletes the branch. Returns the merge commit.</summary>
+    Task<string?> MergeAsync(string repositoryRoot, int number, string method);
+
+    Task CloseAsync(string repositoryRoot, int number, string comment);
+}
+
+/// <summary>Pull requests through the GitHub CLI (<c>gh</c>), using the owner's own login.</summary>
+public sealed class GitHubPullRequests : IPullRequests
+{
+    public async Task<GitHubRepository?> RepositoryAsync(string repositoryRoot)
+    {
+        var (exitCode, stdout, _) = await Gh(repositoryRoot, ["repo", "view", "--json", "nameWithOwner,defaultBranchRef"]);
+        if (exitCode != 0)
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(stdout);
+        return new GitHubRepository(
+            doc.RootElement.GetProperty("nameWithOwner").GetString()!,
+            doc.RootElement.GetProperty("defaultBranchRef").GetProperty("name").GetString()!);
+    }
+
+    public async Task<string> PushAsync(string repositoryRoot, string branch)
+    {
+        await GitCli.RunAsync(repositoryRoot, "push", "--quiet", "--set-upstream", "origin", branch);
+        return await GitCli.RunAsync(repositoryRoot, "rev-parse", branch);
+    }
+
+    public async Task<PullRequestRef> OpenAsync(string repositoryRoot, string branch, string baseBranch, string title, string body)
+    {
+        var url = await GhOrThrow(repositoryRoot, ["pr", "create", "--head", branch, "--base", baseBranch, "--title", title, "--body-file", "-"], body);
+        url = url.Split('\n', StringSplitOptions.RemoveEmptyEntries).Last().Trim();
+        return int.TryParse(url[(url.LastIndexOf('/') + 1)..], out var number)
+            ? new PullRequestRef(number, url)
+            : throw new GitException($"Unexpected output from gh pr create: {url}");
+    }
+
+    public async Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number)
+    {
+        var json = await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "state,mergeable"]);
+        using var doc = JsonDocument.Parse(json);
+        return new PullRequestStatus(
+            doc.RootElement.GetProperty("state").GetString() ?? "UNKNOWN",
+            doc.RootElement.GetProperty("mergeable").GetString() ?? "UNKNOWN");
+    }
+
+    public async Task<string?> MergeAsync(string repositoryRoot, int number, string method)
+    {
+        var flag = method switch
+        {
+            "squash" => "--squash",
+            "rebase" => "--rebase",
+            _ => "--merge",
+        };
+        await GhOrThrow(repositoryRoot, ["pr", "merge", number.ToString(), flag]);
+
+        var json = await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "mergeCommit"]);
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.TryGetProperty("mergeCommit", out var commit) && commit.ValueKind == JsonValueKind.Object
+            ? commit.GetProperty("oid").GetString()
+            : null;
+    }
+
+    public Task CloseAsync(string repositoryRoot, int number, string comment) =>
+        GhOrThrow(repositoryRoot, ["pr", "close", number.ToString(), "--comment", comment]);
+
+    private static Task<(int ExitCode, string Stdout, string Stderr)> Gh(string cwd, string[] args, string? stdin = null) =>
+        ProcessRunner.RunAsync("gh", cwd, args, stdin);
+
+    private static async Task<string> GhOrThrow(string cwd, string[] args, string? stdin = null)
+    {
+        var (exitCode, stdout, stderr) = await Gh(cwd, args, stdin);
+        return exitCode == 0
+            ? stdout
+            : throw new GitException($"gh {string.Join(' ', args.Take(2))} failed: {(stderr.Trim().Length > 0 ? stderr.Trim() : stdout)}");
+    }
+}

@@ -1,0 +1,48 @@
+namespace Galley.Core.Git;
+
+/// <summary>One changed file of a run. Added/deleted are null for binary files.</summary>
+public sealed record FileChange(string Path, int? Added, int? Deleted);
+
+/// <summary>What a run's branch changed compared with where it started.</summary>
+public static class GitChanges
+{
+    /// <summary>Changed files between the merge base of <paramref name="baseRef"/> and the branch.</summary>
+    public static async Task<IReadOnlyList<FileChange>> FilesAsync(string repositoryRoot, string baseRef, string branch)
+    {
+        var numstat = await GitCli.RunAsync(repositoryRoot, "diff", "--numstat", "-z", $"{baseRef}...{branch}");
+        var changes = new List<FileChange>();
+        foreach (var entry in numstat.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = entry.Split('\t', 3);
+            if (parts.Length == 3)
+            {
+                changes.Add(new FileChange(parts[2], Count(parts[0]), Count(parts[1])));
+            }
+        }
+
+        return changes;
+    }
+
+    /// <summary>
+    /// What to compare a run's branch with: the remote base branch when it exists (it may have moved on
+    /// and been merged into the run's branch), else the local base branch, else the commit the run started from.
+    /// </summary>
+    public static async Task<string> BaseRefAsync(string repositoryRoot, string? baseBranch, string baseCommit)
+    {
+        foreach (var candidate in baseBranch is null ? [] : new[] { "origin/" + baseBranch, baseBranch })
+        {
+            if ((await GitCli.TryRunAsync(repositoryRoot, "rev-parse", "--verify", "--quiet", candidate + "^{commit}")).ExitCode == 0)
+            {
+                return candidate;
+            }
+        }
+
+        return baseCommit;
+    }
+
+    /// <summary>The unified diff of one file (empty for binary files).</summary>
+    public static Task<string> FileDiffAsync(string repositoryRoot, string baseRef, string branch, string path) =>
+        GitCli.RunAsync(repositoryRoot, "diff", "--no-color", $"{baseRef}...{branch}", "--", path);
+
+    private static int? Count(string value) => int.TryParse(value, out var n) ? n : null;
+}

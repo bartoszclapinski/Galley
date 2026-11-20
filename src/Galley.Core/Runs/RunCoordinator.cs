@@ -20,6 +20,24 @@ public sealed record RunSettings
 
     /// <summary>Every run has a budget: exceeding it is never delegated to the agent.</summary>
     public required decimal MaxBudgetUsd { get; init; }
+
+    /// <summary>Set when the owner sent earlier work back: the run continues on the same branch.</summary>
+    public ContinueRun? Continue { get; init; }
+}
+
+/// <summary>A later round of a ticket: same worktree and branch, plus the owner's note.</summary>
+public sealed record ContinueRun
+{
+    public required string PreviousRunId { get; init; }
+    public required RunWorkspace Workspace { get; init; }
+    public required int Round { get; init; }
+    public string? Note { get; init; }
+
+    /// <summary>Merge the latest base branch into the run's branch first (to resolve PR conflicts).</summary>
+    public bool MergeBaseBranch { get; init; }
+
+    /// <summary>Push the new commits when done (the branch already has a pull request).</summary>
+    public bool PushWhenDone { get; init; }
 }
 
 /// <summary>
@@ -32,7 +50,8 @@ public sealed class RunCoordinator(
     IAgentAdapter adapter,
     IRunWorkspaces workspaces,
     string galleyHome,
-    TimeSpan? stopPollInterval = null)
+    TimeSpan? stopPollInterval = null,
+    IPullRequests? pullRequests = null)
 {
     private readonly TimeSpan _stopPollInterval = stopPollInterval ?? TimeSpan.FromSeconds(1);
 
@@ -42,6 +61,7 @@ public sealed class RunCoordinator(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var runId = NewRunId(ticket.Id);
+        var resume = settings.Continue;
 
         var started = await RecordAsync(new RunStarted
         {
@@ -52,10 +72,16 @@ public sealed class RunCoordinator(
             Model = settings.Model,
             WorkingDirectory = settings.WorkingDirectory,
             HostProcessId = Environment.ProcessId,
+            Round = resume?.Round ?? 1,
+            ContinuesRunId = resume?.PreviousRunId,
         });
         yield return started;
 
-        var (workspace, workspaceError) = await TryCreateWorkspaceAsync(runId, settings);
+        var (workspace, workspaceError) = resume is null
+            ? await TryCreateWorkspaceAsync(runId, settings)
+            : Directory.Exists(resume.Workspace.Path)
+                ? (resume.Workspace, null)
+                : (null, $"The worktree of run {resume.PreviousRunId} is gone: {resume.Workspace.Path}");
         if (workspace is null)
         {
             yield return await RecordAsync(new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = workspaceError });
@@ -70,7 +96,31 @@ public sealed class RunCoordinator(
             Branch = workspace.Branch,
             BaseRef = workspace.BaseRef,
             BaseCommit = workspace.BaseCommit,
+            BaseBranch = workspace.BaseBranch,
+            Reused = resume is not null,
         });
+
+        IReadOnlyList<string> conflicts = [];
+        if (resume is { MergeBaseBranch: true } && workspace.BaseBranch is { } baseBranch)
+        {
+            string? mergeError = null;
+            try
+            {
+                conflicts = await workspaces.MergeBaseBranchAsync(workspace, baseBranch, CancellationToken.None);
+            }
+            catch (GitException e)
+            {
+                mergeError = e.Message;
+            }
+
+            if (mergeError is not null)
+            {
+                yield return await RecordAsync(new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = mergeError });
+                yield break;
+            }
+
+            yield return await RecordAsync(new BaseBranchMerged { RunId = runId, BaseBranch = baseBranch, Conflicts = conflicts });
+        }
 
         // The run stops when the caller cancels or when a stop_requested event for it appears in the log.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -81,7 +131,7 @@ public sealed class RunCoordinator(
             var request = new AgentRunRequest
             {
                 RunId = runId,
-                Prompt = BuildPrompt(ticket),
+                Prompt = BuildPrompt(ticket, resume, conflicts),
                 WorkingDirectory = workspace.Path,
                 Model = settings.Model,
                 MaxBudgetUsd = settings.MaxBudgetUsd,
@@ -110,7 +160,7 @@ public sealed class RunCoordinator(
             string? commitError = null;
             try
             {
-                commit = await workspaces.CommitAllAsync(workspace, CommitMessage(ticket, runId, finished.Outcome), CancellationToken.None);
+                commit = await workspaces.CommitAllAsync(workspace, CommitMessage(ticket, runId, finished.Outcome, resume), CancellationToken.None);
             }
             catch (GitException e)
             {
@@ -135,8 +185,31 @@ public sealed class RunCoordinator(
                 finished = finished with
                 {
                     Outcome = finished.Outcome == RunOutcome.Completed ? RunOutcome.Failed : finished.Outcome,
-                    Error = $"{(finished.Error is null ? "" : finished.Error + "; ")}could not commit the changes: {commitError}",
+                    Error = Join(finished.Error, $"could not commit the changes: {commitError}"),
                 };
+            }
+
+            // A branch with an open pull request gets the new round pushed, so the PR shows it.
+            if (commit is not null && resume is { PushWhenDone: true } && pullRequests is not null)
+            {
+                string? pushed = null, pushError = null;
+                try
+                {
+                    pushed = await pullRequests.PushAsync(workspace.RepositoryRoot, workspace.Branch);
+                }
+                catch (GitException e)
+                {
+                    pushError = e.Message;
+                }
+
+                if (pushed is not null)
+                {
+                    yield return await RecordAsync(new BranchPushed { RunId = runId, Branch = workspace.Branch, Commit = pushed });
+                }
+                else
+                {
+                    finished = finished with { Error = Join(finished.Error, $"could not push to the pull request: {pushError}") };
+                }
             }
 
             yield return await RecordAsync(finished with { OccurredAt = DateTimeOffset.UtcNow });
@@ -148,12 +221,31 @@ public sealed class RunCoordinator(
         }
     }
 
-    public static string BuildPrompt(Ticket ticket)
+    public static string BuildPrompt(Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are working on ticket {ticket.Id}: {ticket.Title}")
             .AppendLine()
             .AppendLine(ticket.Body);
+
+        if (resume is not null)
+        {
+            prompt.AppendLine()
+                .AppendLine($"This is round {resume.Round}. Your earlier work on this ticket is already committed on this branch (see git log).")
+                .AppendLine("The owner reviewed it and sent it back.");
+            if (!string.IsNullOrWhiteSpace(resume.Note))
+            {
+                prompt.AppendLine("The owner's note:").AppendLine(resume.Note.Trim());
+            }
+        }
+
+        if (conflicts is { Count: > 0 })
+        {
+            prompt.AppendLine()
+                .AppendLine("The latest base branch was merged into this branch and these files have merge conflicts:")
+                .AppendLine(string.Join("\n", conflicts.Select(c => "- " + c)))
+                .AppendLine("Resolve every conflict (remove all conflict markers) so that both the base branch's changes and this ticket's work are kept.");
+        }
 
         if (ticket.Intent.Count > 0)
         {
@@ -204,8 +296,11 @@ public sealed class RunCoordinator(
         }
     }
 
-    private static string CommitMessage(Ticket ticket, string runId, RunOutcome outcome) =>
-        $"{ticket.Id}: {ticket.Title}\n\nGalley-Run: {runId}\nGalley-Outcome: {outcome.ToString().ToLowerInvariant()}";
+    private static string CommitMessage(Ticket ticket, string runId, RunOutcome outcome, ContinueRun? resume) =>
+        $"{ticket.Id}: {ticket.Title}{(resume is null ? "" : $" (round {resume.Round})")}\n\n" +
+        $"Galley-Run: {runId}\nGalley-Outcome: {outcome.ToString().ToLowerInvariant()}";
+
+    private static string Join(string? first, string second) => first is null ? second : first + "; " + second;
 
     private static string NewRunId(string ticketId) =>
         $"{ticketId}-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..4]}";

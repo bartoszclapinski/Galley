@@ -31,7 +31,7 @@ Events go to `~/.galley/galley.sqlite` (override with `GALLEY_HOME`); the agent'
 
 A project's backlog lives in the project itself, in `.galley/tickets/*.md`. Projects are listed in `~/.galley/projects.json` (add them from the desktop app).
 
-Watch everything in the desktop app (Avalonia; reads the same event log and updates live): projects, each project's plan grouped into *needs you / running / planned / failed*, ticket intent, runs and their logs, Claude usage limits and today's cost against a daily budget. Start a ticket with **Run** (the app launches `galley run` in the background, using the project's defaults from `projects.json`) and stop it with **Stop** (the run commits its changes and ends as stopped). Runs are refused once the daily budget is used up:
+Watch everything in the desktop app (Avalonia; reads the same event log and updates live): projects, each project's plan grouped into *needs you / running / planned / failed*, ticket intent, runs and their logs, Claude usage limits and today's cost against a daily budget. Start a ticket with **Run** (the app launches `galley run` in the background, using the project's defaults from `projects.json`) and stop it with **Stop** (the run commits its changes and ends as stopped). Runs are refused once the daily budget is used up. Finished work is reviewed in the app (changed files and diff) and decided through GitHub pull requests: **Open PR**, **Merge** (merge commit by default, `merge_method` per project), **Send back** with a note (a new round on the same branch; on conflicts Galley first merges the latest base branch and the agent resolves them), or **Drop** (closes the PR, keeps the branch). Merging always takes your click; confirmations are configurable in `projects.json`:
 
 ```
 dotnet run --project src/Galley.Desktop
@@ -66,8 +66,8 @@ dotnet run --project src/Galley.Desktop
 2. First UI: a read-only desktop app showing runs and their live log.
 3. A worktree per run, two agents in parallel.
 4. Dashboard: active runs, plan, costs, limits.
-5. Cursor adapter.
-6. Review: tests, a reviewer on another model, comparison with intent.
+5. Review: tests, a reviewer on another model, comparison with intent; accept, send back or drop.
+6. Cursor adapter.
 7. Retro: instruction change proposals, validated on earlier tickets.
 8. Assistant: voice control.
 

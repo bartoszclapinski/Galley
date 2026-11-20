@@ -99,6 +99,75 @@ public sealed class GitWorktreesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Remembers_the_branch_the_run_started_from()
+    {
+        var ws = await new GitWorktrees(Worktrees).CreateAsync("r1", Repo, baseRef: null);
+
+        Assert.Equal("main", ws.BaseBranch);
+    }
+
+    /// <summary>A bare repository plays the role of GitHub's origin.</summary>
+    private async Task<string> AddOriginAsync()
+    {
+        var origin = Path.Combine(_root, "origin.git");
+        await Git(_root, "init", "--quiet", "--bare", origin);
+        await Git(Repo, "remote", "add", "origin", origin);
+        await Git(Repo, "push", "--quiet", "origin", "main");
+        return origin;
+    }
+
+    /// <summary>Someone else changes main on origin after the run started.</summary>
+    private async Task AdvanceOriginMainAsync(string content)
+    {
+        await File.WriteAllTextAsync(Path.Combine(Repo, "calc.py"), content);
+        await Git(Repo, "commit", "--quiet", "-am", "main moved on");
+        await Git(Repo, "push", "--quiet", "origin", "main");
+    }
+
+    [Fact]
+    public async Task Merging_a_moved_base_branch_without_conflicts_is_committed_as_a_merge()
+    {
+        await AddOriginAsync();
+        var workspaces = new GitWorktrees(Worktrees);
+        var ws = await workspaces.CreateAsync("r1", Repo, baseRef: null);
+        await File.WriteAllTextAsync(Path.Combine(ws.Path, "notes.txt"), "run work");
+        await workspaces.CommitAllAsync(ws, "round 1");
+        await AdvanceOriginMainAsync("def add(a, b):\n    return a + b\n\n# main changed\n");
+
+        var conflicts = await workspaces.MergeBaseBranchAsync(ws, "main");
+        var commit = await workspaces.CommitAllAsync(ws, "round 2");
+
+        Assert.Empty(conflicts);
+        Assert.Null(commit); // git already made the merge commit; nothing left
+        Assert.Contains("# main changed", await File.ReadAllTextAsync(Path.Combine(ws.Path, "calc.py")));
+        Assert.Equal(2, (await Git(ws.Path, "log", "-1", "--format=%P")).Split(' ').Length); // a merge commit
+    }
+
+    [Fact]
+    public async Task Conflicts_are_reported_and_only_committed_once_resolved()
+    {
+        await AddOriginAsync();
+        var workspaces = new GitWorktrees(Worktrees);
+        var ws = await workspaces.CreateAsync("r1", Repo, baseRef: null);
+        await File.WriteAllTextAsync(Path.Combine(ws.Path, "calc.py"), "def add(a, b):\n    return b + a  # run\n");
+        await workspaces.CommitAllAsync(ws, "round 1");
+        await AdvanceOriginMainAsync("def add(a, b):\n    return a + b  # main\n");
+
+        var conflicts = await workspaces.MergeBaseBranchAsync(ws, "main");
+        Assert.Equal(["calc.py"], conflicts);
+
+        var refused = await Assert.ThrowsAsync<GitException>(() => workspaces.CommitAllAsync(ws, "round 2"));
+        Assert.Contains("calc.py", refused.Message);
+
+        await File.WriteAllTextAsync(Path.Combine(ws.Path, "calc.py"), "def add(a, b):\n    return a + b  # both\n");
+        var commit = await workspaces.CommitAllAsync(ws, "round 2: resolve conflicts");
+
+        Assert.NotNull(commit);
+        Assert.Equal(2, (await Git(ws.Path, "log", "-1", "--format=%P")).Split(' ').Length);
+        Assert.Equal("", await Git(ws.Path, "status", "--porcelain"));
+    }
+
+    [Fact]
     public async Task A_directory_that_is_not_a_repository_is_rejected_clearly()
     {
         var plain = Path.Combine(_root, "plain");

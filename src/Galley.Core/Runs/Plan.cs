@@ -1,3 +1,4 @@
+using Galley.Core.Events;
 using Galley.Core.Projects;
 using Galley.Core.Tickets;
 
@@ -8,6 +9,9 @@ public enum TicketState
 {
     /// <summary>The last run finished successfully; its result waits for the owner's judgement.</summary>
     NeedsYou,
+
+    /// <summary>A pull request is open for the ticket's branch; waiting for the owner to merge, send back or drop.</summary>
+    InReview,
     Running,
     Planned,
     Failed,
@@ -15,6 +19,11 @@ public enum TicketState
 
     /// <summary>The last run is still "running" in the log but its host process is gone.</summary>
     Abandoned,
+
+    /// <summary>Merged.</summary>
+    Done,
+
+    Dropped,
 }
 
 /// <summary>One ticket in a project's plan.</summary>
@@ -33,6 +42,13 @@ public sealed record PlanItem
     public RunSummary? LatestRun { get; init; }
     public int RunCount { get; init; }
     public decimal TotalCostUsd { get; init; }
+
+    /// <summary>The pull request of the latest run's branch, opened in this or an earlier round.</summary>
+    public int? PullRequestNumber { get; init; }
+    public string? PullRequestUrl { get; init; }
+
+    /// <summary>The latest decision about the ticket, if it still applies (made after the latest run started).</summary>
+    public TicketDecided? Decision { get; init; }
 }
 
 public static class Plan
@@ -75,27 +91,49 @@ public static class Plan
     public static bool BelongsTo(RunSummary run, string projectPath) =>
         ProjectPaths.Same(run.RepositoryRoot ?? run.WorkingDirectory, projectPath);
 
-    public static TicketState StateOf(RunSummary? latest, Func<RunSummary, bool> isHostAlive) => latest?.Status switch
-    {
-        null => TicketState.Planned,
-        RunStatus.Running => isHostAlive(latest) ? TicketState.Running : TicketState.Abandoned,
-        RunStatus.Completed => TicketState.NeedsYou,
-        RunStatus.Stopped => TicketState.Stopped,
-        _ => TicketState.Failed,
-    };
+    public static TicketState StateOf(RunSummary? latest, Func<RunSummary, bool> isHostAlive) =>
+        StateOf(latest, isHostAlive, decision: null, hasPullRequest: false);
+
+    private static TicketState StateOf(RunSummary? latest, Func<RunSummary, bool> isHostAlive, TicketDecided? decision, bool hasPullRequest) =>
+        (latest?.Status, decision?.Decision) switch
+        {
+            (null, _) => TicketState.Planned,
+            (RunStatus.Running, _) => isHostAlive(latest!) ? TicketState.Running : TicketState.Abandoned,
+            (_, TicketDecision.Merged) => TicketState.Done,
+            (_, TicketDecision.Dropped) => TicketState.Dropped,
+            (RunStatus.Completed, _) => hasPullRequest ? TicketState.InReview : TicketState.NeedsYou,
+            (RunStatus.Stopped, _) => TicketState.Stopped,
+            _ => TicketState.Failed,
+        };
 
     private static PlanItem Item(string ticketId, string title, string? sourcePath, List<RunSummary>? runs, Func<RunSummary, bool> isHostAlive)
     {
         var latest = runs?[^1];
+
+        // A PR belongs to a branch; later rounds on the same branch share it.
+        var pullRequest = runs?
+            .Where(r => r.PullRequestNumber is not null && r.Branch == latest!.Branch)
+            .LastOrDefault();
+
+        // Decisions are about the ticket; only one made after the latest run started still applies.
+        var decision = runs?
+            .Select(r => r.Decision)
+            .Where(d => d is not null && d.OccurredAt >= latest!.StartedAt)
+            .OrderBy(d => d!.OccurredAt)
+            .LastOrDefault();
+
         return new PlanItem
         {
             TicketId = ticketId,
             Title = title,
-            State = StateOf(latest, isHostAlive),
+            State = StateOf(latest, isHostAlive, decision, pullRequest is not null),
             SourcePath = sourcePath,
             LatestRun = latest,
             RunCount = runs?.Count ?? 0,
             TotalCostUsd = runs?.Sum(r => r.CostUsd ?? 0) ?? 0,
+            PullRequestNumber = pullRequest?.PullRequestNumber,
+            PullRequestUrl = pullRequest?.PullRequestUrl,
+            Decision = decision,
         };
     }
 }
