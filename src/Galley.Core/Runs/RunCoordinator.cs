@@ -27,8 +27,15 @@ public sealed record RunSettings
 /// hands it on (e.g. to the terminal), so whatever is shown is exactly what is stored.
 /// When the agent stops, every change is committed on the run's branch, so nothing is lost.
 /// </summary>
-public sealed class RunCoordinator(IEventLog eventLog, IAgentAdapter adapter, IRunWorkspaces workspaces, string galleyHome)
+public sealed class RunCoordinator(
+    IEventLog eventLog,
+    IAgentAdapter adapter,
+    IRunWorkspaces workspaces,
+    string galleyHome,
+    TimeSpan? stopPollInterval = null)
 {
+    private readonly TimeSpan _stopPollInterval = stopPollInterval ?? TimeSpan.FromSeconds(1);
+
     public async IAsyncEnumerable<StoredEvent> RunAsync(
         Ticket ticket,
         RunSettings settings,
@@ -36,7 +43,7 @@ public sealed class RunCoordinator(IEventLog eventLog, IAgentAdapter adapter, IR
     {
         var runId = NewRunId(ticket.Id);
 
-        yield return await RecordAsync(new RunStarted
+        var started = await RecordAsync(new RunStarted
         {
             RunId = runId,
             TicketId = ticket.Id,
@@ -46,6 +53,7 @@ public sealed class RunCoordinator(IEventLog eventLog, IAgentAdapter adapter, IR
             WorkingDirectory = settings.WorkingDirectory,
             HostProcessId = Environment.ProcessId,
         });
+        yield return started;
 
         var (workspace, workspaceError) = await TryCreateWorkspaceAsync(runId, settings);
         if (workspace is null)
@@ -64,65 +72,80 @@ public sealed class RunCoordinator(IEventLog eventLog, IAgentAdapter adapter, IR
             BaseCommit = workspace.BaseCommit,
         });
 
-        var request = new AgentRunRequest
-        {
-            RunId = runId,
-            Prompt = BuildPrompt(ticket),
-            WorkingDirectory = workspace.Path,
-            Model = settings.Model,
-            MaxBudgetUsd = settings.MaxBudgetUsd,
-            NativeLogPath = Path.Combine(galleyHome, "runs", runId, "native.ndjson"),
-        };
-
-        RunFinished? finished = null;
-        await foreach (var @event in adapter.RunAsync(request, cancellationToken).WithCancellation(CancellationToken.None))
-        {
-            if (@event is RunFinished f)
-            {
-                finished = f; // held back: the run is finished only after its changes are committed
-                continue;
-            }
-
-            // Recording is not cancellable: once the agent produced an event, it belongs in the log.
-            yield return await RecordAsync(@event);
-        }
-
-        finished ??= new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = "The agent ended without reporting a result." };
-
-        CommitInfo? commit = null;
-        string? commitError = null;
+        // The run stops when the caller cancels or when a stop_requested event for it appears in the log.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var watcherDone = new CancellationTokenSource();
+        var watcher = WatchForStopRequestAsync(runId, started.Sequence, stop, watcherDone.Token);
         try
         {
-            commit = await workspaces.CommitAllAsync(workspace, CommitMessage(ticket, runId, finished.Outcome), CancellationToken.None);
-        }
-        catch (GitException e)
-        {
-            commitError = e.Message;
-        }
-
-        if (commit is not null)
-        {
-            yield return await RecordAsync(new ChangesCommitted
+            var request = new AgentRunRequest
             {
                 RunId = runId,
-                Branch = workspace.Branch,
-                Commit = commit.Commit,
-                FilesChanged = commit.FilesChanged,
-                Insertions = commit.Insertions,
-                Deletions = commit.Deletions,
-            });
-        }
-
-        if (commitError is not null)
-        {
-            finished = finished with
-            {
-                Outcome = finished.Outcome == RunOutcome.Completed ? RunOutcome.Failed : finished.Outcome,
-                Error = $"{(finished.Error is null ? "" : finished.Error + "; ")}could not commit the changes: {commitError}",
+                Prompt = BuildPrompt(ticket),
+                WorkingDirectory = workspace.Path,
+                Model = settings.Model,
+                MaxBudgetUsd = settings.MaxBudgetUsd,
+                NativeLogPath = Path.Combine(galleyHome, "runs", runId, "native.ndjson"),
             };
-        }
 
-        yield return await RecordAsync(finished with { OccurredAt = DateTimeOffset.UtcNow });
+            RunFinished? finished = null;
+            await foreach (var @event in adapter.RunAsync(request, stop.Token).WithCancellation(CancellationToken.None))
+            {
+                if (@event is RunFinished f)
+                {
+                    finished = f; // held back: the run is finished only after its changes are committed
+                    continue;
+                }
+
+                // Recording is not cancellable: once the agent produced an event, it belongs in the log.
+                yield return await RecordAsync(@event);
+            }
+
+            await watcherDone.CancelAsync();
+            await watcher;
+
+            finished ??= new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = "The agent ended without reporting a result." };
+
+            CommitInfo? commit = null;
+            string? commitError = null;
+            try
+            {
+                commit = await workspaces.CommitAllAsync(workspace, CommitMessage(ticket, runId, finished.Outcome), CancellationToken.None);
+            }
+            catch (GitException e)
+            {
+                commitError = e.Message;
+            }
+
+            if (commit is not null)
+            {
+                yield return await RecordAsync(new ChangesCommitted
+                {
+                    RunId = runId,
+                    Branch = workspace.Branch,
+                    Commit = commit.Commit,
+                    FilesChanged = commit.FilesChanged,
+                    Insertions = commit.Insertions,
+                    Deletions = commit.Deletions,
+                });
+            }
+
+            if (commitError is not null)
+            {
+                finished = finished with
+                {
+                    Outcome = finished.Outcome == RunOutcome.Completed ? RunOutcome.Failed : finished.Outcome,
+                    Error = $"{(finished.Error is null ? "" : finished.Error + "; ")}could not commit the changes: {commitError}",
+                };
+            }
+
+            yield return await RecordAsync(finished with { OccurredAt = DateTimeOffset.UtcNow });
+        }
+        finally
+        {
+            // Also covers a consumer that stops iterating early: the watcher must not outlive the run.
+            await watcherDone.CancelAsync();
+        }
     }
 
     public static string BuildPrompt(Ticket ticket)
@@ -143,6 +166,30 @@ public sealed class RunCoordinator(IEventLog eventLog, IAgentAdapter adapter, IR
             .AppendLine("Do not commit: Galley commits your changes on this run's branch when you finish.");
 
         return prompt.ToString().TrimEnd();
+    }
+
+    private async Task WatchForStopRequestAsync(string runId, long afterSequence, CancellationTokenSource stop, CancellationToken done)
+    {
+        try
+        {
+            while (!done.IsCancellationRequested && !stop.IsCancellationRequested)
+            {
+                await Task.Delay(_stopPollInterval, done);
+                await foreach (var stored in eventLog.ReadRunAsync(runId, afterSequence, done))
+                {
+                    afterSequence = stored.Sequence;
+                    if (stored.Event is StopRequested)
+                    {
+                        await stop.CancelAsync();
+                        return;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // the run ended
+        }
     }
 
     private async Task<(RunWorkspace? Workspace, string? Error)> TryCreateWorkspaceAsync(string runId, RunSettings settings)

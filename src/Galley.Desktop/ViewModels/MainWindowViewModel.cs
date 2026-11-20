@@ -7,6 +7,7 @@ using Galley.Core.Git;
 using Galley.Core.Projects;
 using Galley.Core.Runs;
 using Galley.Core.Tickets;
+using Galley.Desktop.Services;
 
 namespace Galley.Desktop.ViewModels;
 
@@ -30,6 +31,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly Func<RunSummary, bool> _isHostAlive;
     private readonly Func<string, Task<IReadOnlyList<TicketFile>>> _loadTickets;
     private readonly Func<DateTimeOffset> _now;
+    private readonly IRunLauncher _launcher;
+    private decimal _costTodayUsd;
 
     private readonly RunsProjection _projection = new();
     private readonly Dictionary<string, RunItemViewModel> _items = [];
@@ -46,8 +49,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         string configPath,
         Func<RunSummary, bool>? isHostAlive = null,
         Func<string, Task<IReadOnlyList<TicketFile>>>? loadTickets = null,
-        Func<DateTimeOffset>? now = null)
+        Func<DateTimeOffset>? now = null,
+        IRunLauncher? launcher = null)
     {
+        _launcher = launcher ?? new ProcessRunLauncher();
         _eventLog = eventLog;
         _configPath = configPath;
         _isHostAlive = isHostAlive ?? HostProcess.IsAlive;
@@ -94,6 +99,35 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public ObservableCollection<EventLineViewModel> Lines { get; } = [];
 
+    // ── Start and stop ────────────────────────────────────────────────────────
+
+    /// <summary>Model for the next run; empty = Claude Code's default. Prefilled from the project.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason))]
+    public partial string StartModel { get; set; } = "";
+
+    /// <summary>Spending limit for the next run, in USD. Prefilled from the project.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason))]
+    public partial string StartBudget { get; set; } = "1.00";
+
+    /// <summary>Why the selected ticket cannot be started now, or null when it can.</summary>
+    public string? StartBlockedReason => SelectedRow?.Item switch
+    {
+        null => "Select a ticket.",
+        { SourcePath: null } => "The ticket file is gone; only its past runs remain.",
+        { State: TicketState.Running } => "This ticket is already running.",
+        _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project to run its tickets.",
+        _ when _costTodayUsd >= _config.DailyBudgetUsd => $"Today's budget ({Money(_config.DailyBudgetUsd)}) is used up. Raise daily_budget_usd in projects.json to continue.",
+        _ when !TryParseBudget(StartBudget, out _) => "Budget must be a positive amount in USD, e.g. 1.00.",
+        _ => null,
+    };
+
+    public bool CanStart => StartBlockedReason is null;
+
+    /// <summary>The selected run can be asked to stop.</summary>
+    public bool CanStop => SelectedRun is { IsRunning: true, IsStopping: false };
+
     /// <summary>Raised after lines were added to the selected run's log (the view scrolls to the end).</summary>
     public event EventHandler? LinesAppended;
 
@@ -112,6 +146,50 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [RelayCommand]
     private void ShowAllProjects() => SelectedProject = null;
+
+    /// <summary>Starts the selected ticket in the background; the run shows up through the event log.</summary>
+    [RelayCommand]
+    private void StartRun()
+    {
+        if (!CanStart || SelectedRow?.Item is not { SourcePath: { } ticketPath } item || SelectedProject?.Config is not { } project)
+        {
+            return;
+        }
+
+        TryParseBudget(StartBudget, out var budget);
+        try
+        {
+            _launcher.Start(
+                new LaunchRequest
+                {
+                    TicketPath = ticketPath,
+                    ProjectPath = SelectedProject.Path,
+                    Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
+                    BudgetUsd = budget,
+                    Allow = project.Allow,
+                },
+                reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+            StatusText = $"Starting {item.TicketId}…";
+        }
+        catch (Exception e)
+        {
+            StatusText = $"Could not start {item.TicketId}: {e.Message}";
+        }
+    }
+
+    /// <summary>Asks the selected run to stop. The process running it commits the changes and ends it as stopped.</summary>
+    [RelayCommand]
+    private async Task StopRun()
+    {
+        if (SelectedRun is not { IsRunning: true } run)
+        {
+            return;
+        }
+
+        await _eventLog.AppendAsync(new StopRequested { RunId = run.RunId, RequestedBy = "desktop" });
+        StatusText = $"Asked {run.TicketId} to stop…";
+        await RefreshAsync();
+    }
 
     [RelayCommand]
     private void SelectProject(ProjectViewModel? project) => SelectedProject = project;
@@ -174,6 +252,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RebuildPlans();
             RefreshHeader();
             SyncTicketRuns();
+            OnPropertyChanged(nameof(StartBlockedReason));
+            OnPropertyChanged(nameof(CanStart));
+            OnPropertyChanged(nameof(CanStop));
 
             foreach (var item in _items.Values)
             {
@@ -300,6 +381,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var costs = CostSummary.Of(_projection.Runs, _now(), TimeZoneInfo.Local);
         var budget = _config.DailyBudgetUsd;
+        _costTodayUsd = costs.TodayUsd;
         CostToday = Money(costs.TodayUsd);
         Budget = "/ " + Money(budget) + " today";
         BudgetFraction = budget > 0 ? (double)Math.Min(1m, costs.TodayUsd / budget) : 0;
@@ -341,9 +423,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        if (newValue?.Key != _selectedRowKey)
+        {
+            // Another ticket: prefill run settings from its project.
+            StartModel = SelectedProject?.Config?.Model ?? "";
+            StartBudget = (SelectedProject?.Config?.BudgetUsd ?? 1.00m).ToString("0.00", CultureInfo.InvariantCulture);
+        }
+
         _selectedRowKey = newValue?.Key;
         TicketRuns.Clear();
         SyncTicketRuns();
+        OnPropertyChanged(nameof(StartBlockedReason));
+        OnPropertyChanged(nameof(CanStart));
     }
 
     /// <summary>The selected ticket's runs, newest first; the newest is selected by default.</summary>
@@ -380,6 +471,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSelectedRunChanged(RunItemViewModel? value)
     {
+        OnPropertyChanged(nameof(CanStop));
         Lines.Clear();
         if (value is not null && _lines.TryGetValue(value.RunId, out var lines))
         {
@@ -426,6 +518,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         return false;
     }
+
+    private static bool TryParseBudget(string text, out decimal budget) =>
+        decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out budget) && budget > 0;
 
     private static string Money(decimal usd) => "$" + usd.ToString("0.00", CultureInfo.InvariantCulture);
 }

@@ -95,4 +95,16 @@ public sealed class RunsProjectionTests
         Assert.Equal("abc", run.Commit);
         Assert.Equal((2, 10, 1), (run.FilesChanged, run.Insertions, run.Deletions));
     }
+
+    [Fact]
+    public void A_stop_request_marks_a_running_run_until_it_finishes()
+    {
+        var projection = new RunsProjection();
+        projection.Apply(S(Started("r1")));
+        projection.Apply(S(new StopRequested { RunId = "r1", RequestedBy = "desktop" }));
+        Assert.True(projection.Find("r1")!.StopRequested);
+
+        projection.Apply(S(new RunFinished { RunId = "r1", Outcome = RunOutcome.Stopped }));
+        Assert.False(projection.Find("r1")!.StopRequested);
+    }
 }

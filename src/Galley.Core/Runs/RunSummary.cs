@@ -35,6 +35,9 @@ public sealed record RunSummary
     public int Turns { get; init; }
     public decimal? CostUsd { get; init; }
     public string? Error { get; init; }
+
+    /// <summary>A stop was requested and the run has not finished yet.</summary>
+    public bool StopRequested { get; init; }
 }
 
 /// <summary>
@@ -102,6 +105,7 @@ public sealed class RunsProjection
                 Deletions = c.Deletions,
             },
             ToolCall => run with { ToolCalls = run.ToolCalls + 1 },
+            StopRequested => run with { StopRequested = run.Status == RunStatus.Running },
             UsageReported u => run with { Turns = u.Turns, CostUsd = u.CostUsd },
             RunFinished f => run with
             {
@@ -113,6 +117,7 @@ public sealed class RunsProjection
                 },
                 FinishedAt = e.OccurredAt,
                 Error = f.Error,
+                StopRequested = false,
             },
             _ => run,
         };

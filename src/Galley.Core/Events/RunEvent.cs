@@ -15,6 +15,7 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(ToolResult), "tool_result")]
 [JsonDerivedType(typeof(UsageReported), "usage")]
 [JsonDerivedType(typeof(LimitsReported), "limits_reported")]
+[JsonDerivedType(typeof(StopRequested), "stop_requested")]
 [JsonDerivedType(typeof(ChangesCommitted), "changes_committed")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
@@ -108,6 +109,15 @@ public sealed record LimitsReported : RunEvent
 {
     public required string Agent { get; init; }
     public IReadOnlyList<LimitWindow> Windows { get; init; } = [];
+}
+
+/// <summary>
+/// Someone asked for the run to stop (e.g. from the desktop app). The process running it watches
+/// the log for this event and stops the agent gently: changes are committed, the run ends as stopped.
+/// </summary>
+public sealed record StopRequested : RunEvent
+{
+    public required string RequestedBy { get; init; }
 }
 
 /// <summary>The run's changes were committed on its branch.</summary>

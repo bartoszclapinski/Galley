@@ -134,6 +134,36 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task A_stop_request_in_the_log_stops_the_agent_and_the_run_ends_committed_and_stopped()
+    {
+        var coordinator = new RunCoordinator(_log, new UntilCancelledAdapter(), _workspaces, "home", TimeSpan.FromMilliseconds(10));
+
+        var events = new List<RunEvent>();
+        await foreach (var stored in coordinator.RunAsync(Ticket, Settings).WithCancellation(new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token))
+        {
+            events.Add(stored.Event);
+            if (stored.Event is AgentMessage)
+            {
+                await _log.AppendAsync(new StopRequested { RunId = stored.Event.RunId, RequestedBy = "desktop" });
+            }
+        }
+
+        Assert.Contains(events, e => e is ChangesCommitted);
+        Assert.Equal(RunOutcome.Stopped, Assert.IsType<RunFinished>(events.Last()).Outcome);
+    }
+
+    [Fact]
+    public async Task A_stop_request_for_another_run_is_ignored()
+    {
+        var coordinator = new RunCoordinator(_log, new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]), _workspaces, "home", TimeSpan.FromMilliseconds(10));
+        await _log.AppendAsync(new StopRequested { RunId = "someone-else", RequestedBy = "desktop" });
+
+        var events = await coordinator.RunAsync(Ticket, Settings).ToListAsync();
+
+        Assert.Equal(RunOutcome.Completed, Assert.IsType<RunFinished>(events.Last().Event).Outcome);
+    }
+
+    [Fact]
     public void Prompt_asks_for_an_intent_report_only_when_there_is_intent()
     {
         Assert.Contains("Intent line", RunCoordinator.BuildPrompt(Ticket));
@@ -154,6 +184,26 @@ public sealed class RunCoordinatorTests
                 await Task.Yield();
                 yield return e;
             }
+        }
+    }
+
+    /// <summary>Works until cancelled, then reports the run as stopped (like the real adapter).</summary>
+    private sealed class UntilCancelledAdapter : IAgentAdapter
+    {
+        public string Name => "slow";
+
+        public async IAsyncEnumerable<RunEvent> RunAsync(AgentRunRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            yield return new AgentMessage { RunId = request.RunId, Text = "working" };
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+
+            yield return new RunFinished { RunId = request.RunId, Outcome = RunOutcome.Stopped };
         }
     }
 
@@ -191,14 +241,27 @@ public sealed class RunCoordinatorTests
 
         public Task<long> AppendAsync(RunEvent @event, CancellationToken cancellationToken = default)
         {
-            Events.Add(new StoredEvent(Events.Count + 1, @event));
-            return Task.FromResult((long)Events.Count);
+            lock (Events)
+            {
+                Events.Add(new StoredEvent(Events.Count + 1, @event));
+                return Task.FromResult((long)Events.Count);
+            }
         }
 
-        public IAsyncEnumerable<StoredEvent> ReadRunAsync(string runId, long afterSequence = 0, CancellationToken cancellationToken = default) =>
-            Events.Where(e => e.Event.RunId == runId && e.Sequence > afterSequence).ToAsyncEnumerable();
+        public IAsyncEnumerable<StoredEvent> ReadRunAsync(string runId, long afterSequence = 0, CancellationToken cancellationToken = default)
+        {
+            lock (Events)
+            {
+                return Events.Where(e => e.Event.RunId == runId && e.Sequence > afterSequence).ToList().ToAsyncEnumerable();
+            }
+        }
 
-        public IAsyncEnumerable<StoredEvent> ReadAfterAsync(long afterSequence, CancellationToken cancellationToken = default) =>
-            Events.Where(e => e.Sequence > afterSequence).ToAsyncEnumerable();
+        public IAsyncEnumerable<StoredEvent> ReadAfterAsync(long afterSequence, CancellationToken cancellationToken = default)
+        {
+            lock (Events)
+            {
+                return Events.Where(e => e.Sequence > afterSequence).ToList().ToAsyncEnumerable();
+            }
+        }
     }
 }

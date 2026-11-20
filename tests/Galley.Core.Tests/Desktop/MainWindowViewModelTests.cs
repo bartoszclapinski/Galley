@@ -1,6 +1,7 @@
 using Galley.Core.Events;
 using Galley.Core.Projects;
 using Galley.Core.Tickets;
+using Galley.Desktop.Services;
 using Galley.Desktop.ViewModels;
 
 namespace Galley.Core.Tests.Desktop;
@@ -10,6 +11,7 @@ public sealed class MainWindowViewModelTests : IDisposable
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "galley-vm-tests", Guid.NewGuid().ToString("N"));
     private readonly ListEventLog _log = new();
     private readonly Dictionary<string, IReadOnlyList<TicketFile>> _tickets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly FakeLauncher _launcher = new();
     private DateTimeOffset _now = new(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
 
     private string ConfigPath => Path.Combine(_dir, "projects.json");
@@ -24,14 +26,18 @@ public sealed class MainWindowViewModelTests : IDisposable
         }
     }
 
-    private async Task<MainWindowViewModel> CreateAsync(params string[] projects)
+    private Task<MainWindowViewModel> CreateAsync(params string[] projects) =>
+        CreateAsync(projects.Select(p => new ProjectConfig { Path = p }).ToArray());
+
+    private async Task<MainWindowViewModel> CreateAsync(params ProjectConfig[] projects)
     {
-        var config = projects.Aggregate(new GalleyConfig { DailyBudgetUsd = 10m }, (c, p) => c.WithProject(new ProjectConfig { Path = p }));
+        var config = projects.Aggregate(new GalleyConfig { DailyBudgetUsd = 10m }, (c, p) => c.WithProject(p));
         await config.SaveAsync(ConfigPath);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath,
             isHostAlive: _ => true,
             loadTickets: path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []),
-            now: () => _now);
+            now: () => _now,
+            launcher: _launcher);
         await vm.RefreshAsync();
         return vm;
     }
@@ -173,13 +179,93 @@ public sealed class MainWindowViewModelTests : IDisposable
     [Fact]
     public async Task Adding_a_folder_that_is_not_a_repository_is_refused()
     {
-        var vm = await CreateAsync();
+        var vm = await CreateAsync(Array.Empty<string>());
         Directory.CreateDirectory(Path.Combine(_dir, "plain"));
 
         var error = await vm.AddProjectAsync(Path.Combine(_dir, "plain"));
 
         Assert.Contains("not a git repository", error);
         Assert.Empty((await GalleyConfig.LoadAsync(ConfigPath)).Projects);
+    }
+
+    [Fact]
+    public async Task Run_starts_the_selected_ticket_with_the_project_defaults()
+    {
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "sonnet", BudgetUsd = 2m, Allow = ["Bash(dotnet test:*)"] });
+        vm.SelectedProject = vm.Projects[0];
+
+        Assert.Equal(("sonnet", "2.00"), (vm.StartModel, vm.StartBudget));
+        Assert.True(vm.CanStart);
+
+        vm.StartBudget = "0.75";
+        vm.StartRunCommand.Execute(null);
+
+        var request = Assert.Single(_launcher.Started);
+        Assert.Equal($"{Api}/.galley/tickets/T-1.md", request.TicketPath);
+        Assert.Equal(Api, request.ProjectPath);
+        Assert.Equal(("sonnet", 0.75m), (request.Model, request.BudgetUsd));
+        Assert.Equal(["Bash(dotnet test:*)"], request.Allow);
+        Assert.StartsWith("Starting T-1", vm.StatusText);
+    }
+
+    [Fact]
+    public async Task Run_is_refused_when_the_daily_budget_is_used_up()
+    {
+        Tickets(Api, "T-1", "T-2");
+        Run("r", Api, "T-2", RunOutcome.Completed, cost: 10m);
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+
+        Assert.False(vm.CanStart);
+        Assert.Contains("budget", vm.StartBlockedReason);
+        vm.StartRunCommand.Execute(null);
+        Assert.Empty(_launcher.Started);
+    }
+
+    [Fact]
+    public async Task Run_is_refused_for_a_running_ticket_and_for_a_bad_budget()
+    {
+        Tickets(Api, "T-1", "T-2");
+        Run("r", Api, "T-2", outcome: null);
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-2");
+        Assert.Equal("This ticket is already running.", vm.StartBlockedReason);
+
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+        vm.StartBudget = "lots";
+        Assert.Contains("positive amount", vm.StartBlockedReason);
+    }
+
+    [Fact]
+    public async Task Stop_asks_the_running_run_to_stop_through_the_log()
+    {
+        Tickets(Api, "T-1");
+        Run("r", Api, "T-1", outcome: null);
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        Assert.True(vm.CanStop);
+
+        await vm.StopRunCommand.ExecuteAsync(null);
+
+        var request = Assert.IsType<StopRequested>(_log.Events.Last().Event);
+        Assert.Equal(("r", "desktop"), (request.RunId, request.RequestedBy));
+        Assert.Equal("stopping", vm.SelectedRun?.StatusText);
+        Assert.False(vm.CanStop);
+    }
+
+    [Fact]
+    public void Launcher_passes_ticket_project_budget_model_and_tools_to_galley_run()
+    {
+        var args = ProcessRunLauncher.BuildArguments(new LaunchRequest
+        {
+            TicketPath = "/p/.galley/tickets/T-1.md", ProjectPath = "/p", Model = " haiku ", BudgetUsd = 0.5m, Allow = ["Bash(npm test:*)"],
+        });
+
+        Assert.Equal(["run", "/p/.galley/tickets/T-1.md", "--cwd", "/p", "--budget", "0.5", "--model", "haiku", "--allow", "Bash(npm test:*)"], args);
     }
 
     [Fact]
@@ -192,13 +278,26 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.StartsWith("Cannot refresh", vm.StatusText);
     }
 
+    private sealed class FakeLauncher : IRunLauncher
+    {
+        public List<LaunchRequest> Started { get; } = [];
+
+        public void Start(LaunchRequest request, Action<string> onEarlyExit) => Started.Add(request);
+    }
+
     private sealed class ListEventLog : IEventLog
     {
         private readonly List<StoredEvent> _events = [];
 
+        public IReadOnlyList<StoredEvent> Events => _events;
+
         public void Add(RunEvent e) => _events.Add(new StoredEvent(_events.Count + 1, e));
 
-        public Task<long> AppendAsync(RunEvent @event, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<long> AppendAsync(RunEvent @event, CancellationToken cancellationToken = default)
+        {
+            Add(@event);
+            return Task.FromResult((long)_events.Count);
+        }
 
         public IAsyncEnumerable<StoredEvent> ReadRunAsync(string runId, long afterSequence = 0, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

@@ -31,7 +31,7 @@ Events go to `~/.galley/galley.sqlite` (override with `GALLEY_HOME`); the agent'
 
 A project's backlog lives in the project itself, in `.galley/tickets/*.md`. Projects are listed in `~/.galley/projects.json` (add them from the desktop app).
 
-Watch everything in the desktop app (Avalonia; reads the same event log and updates live): projects, each project's plan grouped into *needs you / running / planned / failed*, ticket intent, runs and their logs, Claude usage limits and today's cost against a daily budget:
+Watch everything in the desktop app (Avalonia; reads the same event log and updates live): projects, each project's plan grouped into *needs you / running / planned / failed*, ticket intent, runs and their logs, Claude usage limits and today's cost against a daily budget. Start a ticket with **Run** (the app launches `galley run` in the background, using the project's defaults from `projects.json`) and stop it with **Stop** (the run commits its changes and ends as stopped). Runs are refused once the daily budget is used up:
 
 ```
 dotnet run --project src/Galley.Desktop

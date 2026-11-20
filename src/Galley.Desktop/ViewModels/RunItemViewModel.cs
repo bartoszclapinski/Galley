@@ -21,7 +21,10 @@ public sealed class RunItemViewModel(RunSummary summary, Func<RunSummary, bool>?
     /// <summary>Still "running" in the log, but the Galley process that ran it is gone (crash, kill, reboot).</summary>
     public bool IsAbandoned => Summary.Status == RunStatus.Running && !_isHostAlive(Summary);
 
-    public string StatusText => IsAbandoned ? "abandoned" : Summary.Status.ToString().ToLowerInvariant();
+    /// <summary>A stop was requested; the run is committing and finishing.</summary>
+    public bool IsStopping => Summary.StopRequested && Summary.Status == RunStatus.Running && !IsAbandoned;
+
+    public string StatusText => IsAbandoned ? "abandoned" : IsStopping ? "stopping" : Summary.Status.ToString().ToLowerInvariant();
     public bool IsRunning => Summary.Status == RunStatus.Running && !IsAbandoned;
     public bool IsCompleted => Summary.Status == RunStatus.Completed;
     public bool IsFailed => Summary.Status == RunStatus.Failed;

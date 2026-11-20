@@ -22,5 +22,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Galley.Core\Galley.Core.csproj" />
+    <ProjectReference Include="..\Galley.Cli\Galley.Cli.csproj" />
   </ItemGroup>
 </Project>
