@@ -1,0 +1,69 @@
+using Galley.Agents.ClaudeCode;
+using Galley.Core.Agents;
+using Galley.Core.Events;
+
+namespace Galley.Core.Tests.Agents;
+
+public sealed class ClaudeCodeAdapterTests
+{
+    [Fact]
+    public async Task Missing_executable_finishes_the_run_as_failed_instead_of_throwing()
+    {
+        var adapter = new ClaudeCodeAdapter(new ClaudeCodeOptions { ExecutablePath = "galley-no-such-claude-executable" });
+
+        var events = await adapter.RunAsync(Request(Path.GetTempPath())).ToListAsync();
+
+        var finished = Assert.IsType<RunFinished>(Assert.Single(events));
+        Assert.Equal(RunOutcome.Failed, finished.Outcome);
+        Assert.Contains("Could not start", finished.Error);
+    }
+
+    /// <summary>
+    /// Runs the real Claude Code on a throwaway git repo. Costs a few cents, so it only runs
+    /// when GALLEY_LIVE_TESTS=1.
+    /// </summary>
+    [LiveFact]
+    public async Task Live_run_edits_a_file_and_reports_cost()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "galley-live", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, "calc.py"), "def add(a, b):\n    return a + b\n");
+        var nativeLog = Path.Combine(directory, "native.ndjson");
+
+        var adapter = new ClaudeCodeAdapter(new ClaudeCodeOptions());
+        var request = Request(directory) with
+        {
+            Prompt = "In calc.py add a function sub(a, b) that returns a - b. Do not run anything.",
+            Model = "haiku",
+            MaxBudgetUsd = 0.30m,
+            NativeLogPath = nativeLog,
+        };
+
+        var events = await adapter.RunAsync(request).ToListAsync();
+
+        Assert.Equal(RunOutcome.Completed, Assert.IsType<RunFinished>(events.Last()).Outcome);
+        Assert.Contains(events, e => e is AgentSessionStarted);
+        Assert.True(events.OfType<UsageReported>().Single().CostUsd > 0);
+        Assert.Contains("def sub", await File.ReadAllTextAsync(Path.Combine(directory, "calc.py")));
+        Assert.True(new FileInfo(nativeLog).Length > 0);
+    }
+
+    private static AgentRunRequest Request(string workingDirectory) => new()
+    {
+        RunId = "r1",
+        Prompt = "hello",
+        WorkingDirectory = workingDirectory,
+    };
+}
+
+/// <summary>A test that talks to a real agent; skipped unless GALLEY_LIVE_TESTS=1.</summary>
+public sealed class LiveFactAttribute : FactAttribute
+{
+    public LiveFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("GALLEY_LIVE_TESTS") != "1")
+        {
+            Skip = "Live agent test; set GALLEY_LIVE_TESTS=1 to run.";
+        }
+    }
+}

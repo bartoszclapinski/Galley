@@ -1,0 +1,213 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using Galley.Core.Agents;
+using Galley.Core.Events;
+
+namespace Galley.Agents.ClaudeCode;
+
+public sealed record ClaudeCodeOptions
+{
+    /// <summary>Path to the claude executable; "claude" means: find it on PATH.</summary>
+    public string ExecutablePath { get; init; } = "claude";
+
+    /// <summary>Claude Code permission mode. Never a mode that bypasses permissions.</summary>
+    public string PermissionMode { get; init; } = "acceptEdits";
+
+    /// <summary>Tools the agent may use without asking, in Claude Code syntax, e.g. "Bash(dotnet test:*)".</summary>
+    public IReadOnlyList<string> AllowedTools { get; init; } = ["Read", "Edit", "Write", "Glob", "Grep"];
+}
+
+/// <summary>
+/// Runs Claude Code headless (stream-json in and out) and translates its output into run events.
+/// </summary>
+public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
+{
+    private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+    public string Name => "claude-code";
+
+    public async IAsyncEnumerable<RunEvent> RunAsync(
+        AgentRunRequest request,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var translator = new ClaudeStreamTranslator(request.RunId);
+        using var process = new Process { StartInfo = BuildStartInfo(request, Guid.NewGuid()) };
+
+        var stderr = new StderrTail();
+        process.ErrorDataReceived += (_, e) => stderr.Add(e.Data);
+
+        if (!TryStart(process, out var startError))
+        {
+            yield return Failed(request.RunId, $"Could not start '{options.ExecutablePath}': {startError}");
+            yield break;
+        }
+
+        process.BeginErrorReadLine();
+        await SendPromptAsync(process, request.Prompt);
+
+        await using var nativeLog = OpenNativeLog(request.NativeLogPath);
+        await using var stop = cancellationToken.Register(() => KillTree(process));
+
+        while (await process.StandardOutput.ReadLineAsync(CancellationToken.None) is { } line)
+        {
+            if (nativeLog is not null)
+            {
+                await nativeLog.WriteLineAsync(line);
+                await nativeLog.FlushAsync(CancellationToken.None);
+            }
+
+            foreach (var @event in translator.Translate(line))
+            {
+                yield return @event;
+            }
+        }
+
+        await process.WaitForExitAsync(CancellationToken.None);
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            yield return new RunFinished { RunId = request.RunId, Outcome = RunOutcome.Stopped };
+        }
+        else if (!translator.SawResult)
+        {
+            yield return Failed(request.RunId, $"Claude Code exited with code {process.ExitCode} without a result. {stderr}".Trim());
+        }
+    }
+
+    private ProcessStartInfo BuildStartInfo(AgentRunRequest request, Guid sessionId)
+    {
+        var info = new ProcessStartInfo(options.ExecutablePath)
+        {
+            WorkingDirectory = request.WorkingDirectory,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = Utf8,
+            StandardOutputEncoding = Utf8,
+            StandardErrorEncoding = Utf8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        foreach (var arg in (string[])["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                     "--session-id", sessionId.ToString(), "--permission-mode", options.PermissionMode])
+        {
+            info.ArgumentList.Add(arg);
+        }
+
+        if (request.Model is not null)
+        {
+            info.ArgumentList.Add("--model");
+            info.ArgumentList.Add(request.Model);
+        }
+
+        if (request.MaxBudgetUsd is { } budget)
+        {
+            info.ArgumentList.Add("--max-budget-usd");
+            info.ArgumentList.Add(budget.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // --allowedTools takes a variable number of values, so it must stay the last option.
+        if (options.AllowedTools.Count > 0)
+        {
+            info.ArgumentList.Add("--allowedTools");
+            foreach (var tool in options.AllowedTools)
+            {
+                info.ArgumentList.Add(tool);
+            }
+        }
+
+        return info;
+    }
+
+    private static async Task SendPromptAsync(Process process, string prompt)
+    {
+        var message = JsonSerializer.Serialize(new
+        {
+            type = "user",
+            message = new { role = "user", content = prompt },
+        });
+        await process.StandardInput.WriteLineAsync(message);
+        await process.StandardInput.FlushAsync();
+        process.StandardInput.Close(); // one prompt per run: closing stdin lets Claude finish after the last turn
+    }
+
+    private static bool TryStart(Process process, out string? error)
+    {
+        try
+        {
+            process.Start();
+            error = null;
+            return true;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            error = e.Message;
+            return false;
+        }
+    }
+
+    private static StreamWriter? OpenNativeLog(string? path)
+    {
+        if (path is null)
+        {
+            return null;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        return new StreamWriter(path, append: true, Utf8);
+    }
+
+    private static void KillTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // already exited
+        }
+    }
+
+    private static RunFinished Failed(string runId, string error) =>
+        new() { RunId = runId, Outcome = RunOutcome.Failed, Error = error };
+
+    /// <summary>Keeps the last stderr lines for error messages.</summary>
+    private sealed class StderrTail
+    {
+        private const int MaxLines = 20;
+        private readonly Queue<string> _lines = new();
+
+        public void Add(string? line)
+        {
+            if (line is null)
+            {
+                return;
+            }
+
+            lock (_lines)
+            {
+                _lines.Enqueue(line);
+                if (_lines.Count > MaxLines)
+                {
+                    _lines.Dequeue();
+                }
+            }
+        }
+
+        public override string ToString()
+        {
+            lock (_lines)
+            {
+                return string.Join("\n", _lines);
+            }
+        }
+    }
+}
