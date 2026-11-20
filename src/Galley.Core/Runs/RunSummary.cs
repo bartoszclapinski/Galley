@@ -19,6 +19,13 @@ public sealed record RunSummary
     public required string Agent { get; init; }
     public string? Model { get; init; }
     public required string WorkingDirectory { get; init; }
+    public int? HostProcessId { get; init; }
+    public string? Branch { get; init; }
+    public string? WorktreePath { get; init; }
+    public string? Commit { get; init; }
+    public int FilesChanged { get; init; }
+    public int Insertions { get; init; }
+    public int Deletions { get; init; }
     public RunStatus Status { get; init; } = RunStatus.Running;
     public required DateTimeOffset StartedAt { get; init; }
     public DateTimeOffset? FinishedAt { get; init; }
@@ -59,6 +66,7 @@ public sealed class RunsProjection
                 Agent = started.Agent,
                 Model = started.Model,
                 WorkingDirectory = started.WorkingDirectory,
+                HostProcessId = started.HostProcessId,
                 StartedAt = e.OccurredAt,
                 LastEventAt = e.OccurredAt,
             };
@@ -72,7 +80,15 @@ public sealed class RunsProjection
         run = run with { LastEventAt = e.OccurredAt };
         run = e switch
         {
+            WorktreeCreated w => run with { Branch = w.Branch, WorktreePath = w.Path },
             AgentSessionStarted s => run with { Model = s.Model ?? run.Model },
+            ChangesCommitted c => run with
+            {
+                Commit = c.Commit,
+                FilesChanged = c.FilesChanged,
+                Insertions = c.Insertions,
+                Deletions = c.Deletions,
+            },
             ToolCall => run with { ToolCalls = run.ToolCalls + 1 },
             UsageReported u => run with { Turns = u.Turns, CostUsd = u.CostUsd },
             RunFinished f => run with

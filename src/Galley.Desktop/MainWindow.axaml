@@ -44,6 +44,8 @@
         <Style Selector="Border.pill.completed TextBlock"><Setter Property="Foreground" Value="#23733A" /></Style>
         <Style Selector="Border.pill.failed"><Setter Property="Background" Value="#FBE1DE" /></Style>
         <Style Selector="Border.pill.failed TextBlock"><Setter Property="Foreground" Value="#A8321F" /></Style>
+        <Style Selector="Border.pill.abandoned"><Setter Property="Background" Value="#FCEBD3" /></Style>
+        <Style Selector="Border.pill.abandoned TextBlock"><Setter Property="Foreground" Value="#9A5A0B" /></Style>
 
         <!-- Log lines -->
         <Style Selector="TextBlock.marker">
@@ -93,7 +95,8 @@
                                     <Border Classes="pill"
                                             Classes.running="{Binding IsRunning}"
                                             Classes.completed="{Binding IsCompleted}"
-                                            Classes.failed="{Binding IsFailed}">
+                                            Classes.failed="{Binding IsFailed}"
+                                            Classes.abandoned="{Binding IsAbandoned}">
                                         <TextBlock Text="{Binding StatusText}" />
                                     </Border>
                                 </StackPanel>
@@ -131,7 +134,13 @@
                             <Run Text=" · " />
                             <Run Text="{Binding SelectedRun.Cost}" />
                         </TextBlock>
-                        <TextBlock Classes="muted mono" Text="{Binding SelectedRun.WorkingDirectory}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="muted mono">
+                            <Run Text="{Binding SelectedRun.Branch}" FontWeight="SemiBold" Foreground="#2D2D2D" />
+                            <Run Text="  " />
+                            <Run Text="{Binding SelectedRun.Changes}" />
+                        </TextBlock>
+                        <SelectableTextBlock Classes="muted mono" FontSize="12" Foreground="#6B6B6B"
+                                             Text="{Binding SelectedRun.Location}" />
                     </StackPanel>
                 </Border>
 

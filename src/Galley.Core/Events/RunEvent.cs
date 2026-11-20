@@ -8,11 +8,13 @@ namespace Galley.Core.Events;
 /// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(RunStarted), "run_started")]
+[JsonDerivedType(typeof(WorktreeCreated), "worktree_created")]
 [JsonDerivedType(typeof(AgentSessionStarted), "agent_session_started")]
 [JsonDerivedType(typeof(AgentMessage), "agent_message")]
 [JsonDerivedType(typeof(ToolCall), "tool_call")]
 [JsonDerivedType(typeof(ToolResult), "tool_result")]
 [JsonDerivedType(typeof(UsageReported), "usage")]
+[JsonDerivedType(typeof(ChangesCommitted), "changes_committed")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
 {
@@ -28,7 +30,22 @@ public sealed record RunStarted : RunEvent
     public required string TicketTitle { get; init; }
     public required string Agent { get; init; }
     public string? Model { get; init; }
+
+    /// <summary>The project directory the run was started for (the worktree is created from it).</summary>
     public required string WorkingDirectory { get; init; }
+
+    /// <summary>Process of the Galley host running this run; lets views spot runs whose host died.</summary>
+    public int? HostProcessId { get; init; }
+}
+
+/// <summary>The run got its own git worktree on its own branch.</summary>
+public sealed record WorktreeCreated : RunEvent
+{
+    public required string RepositoryRoot { get; init; }
+    public required string Path { get; init; }
+    public required string Branch { get; init; }
+    public required string BaseRef { get; init; }
+    public required string BaseCommit { get; init; }
 }
 
 /// <summary>The agent process is up and reported its session details.</summary>
@@ -71,6 +88,16 @@ public sealed record UsageReported : RunEvent
     public decimal? CostUsd { get; init; }
     public int Turns { get; init; }
     public long DurationMs { get; init; }
+}
+
+/// <summary>The run's changes were committed on its branch.</summary>
+public sealed record ChangesCommitted : RunEvent
+{
+    public required string Branch { get; init; }
+    public required string Commit { get; init; }
+    public int FilesChanged { get; init; }
+    public int Insertions { get; init; }
+    public int Deletions { get; init; }
 }
 
 public enum RunOutcome

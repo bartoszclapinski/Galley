@@ -79,4 +79,20 @@ public sealed class RunsProjectionTests
         Assert.Equal(0, projection.Find("r1")!.ToolCalls);
         Assert.Equal(1, projection.Find("r2")!.ToolCalls);
     }
+
+    [Fact]
+    public void Summary_knows_the_branch_worktree_and_committed_changes()
+    {
+        var projection = new RunsProjection();
+        projection.Apply(S(Started("r1") with { HostProcessId = 42 }));
+        projection.Apply(S(new WorktreeCreated { RunId = "r1", RepositoryRoot = "/repo", Path = "/worktrees/r1", Branch = "galley/r1", BaseRef = "HEAD", BaseCommit = "base" }));
+        projection.Apply(S(new ChangesCommitted { RunId = "r1", Branch = "galley/r1", Commit = "abc", FilesChanged = 2, Insertions = 10, Deletions = 1 }));
+
+        var run = projection.Find("r1")!;
+        Assert.Equal(42, run.HostProcessId);
+        Assert.Equal("galley/r1", run.Branch);
+        Assert.Equal("/worktrees/r1", run.WorktreePath);
+        Assert.Equal("abc", run.Commit);
+        Assert.Equal((2, 10, 1), (run.FilesChanged, run.Insertions, run.Deletions));
+    }
 }

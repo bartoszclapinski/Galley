@@ -10,4 +10,7 @@ public static class GalleyPaths
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".galley");
 
     public static string EventLog => Path.Combine(Home, "galley.sqlite");
+
+    /// <summary>Run worktrees live here, outside the projects: worktrees/&lt;repo&gt;/&lt;run-id&gt;.</summary>
+    public static string Worktrees => Path.Combine(Home, "worktrees");
 }

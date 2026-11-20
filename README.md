@@ -4,13 +4,15 @@ A personal command center for a crew of AI coding agents (starting with Claude C
 
 Galley runs agents in parallel, each in its own git worktree. It shows live what they are doing and what it costs, watches for conflicts between them and orders the merges. Every result is checked against the intent behind the ticket, not only against passing tests. Agents also propose improvements to their own instructions. Critical decisions always stay with the human.
 
-> Status: early. `galley run` drives Claude Code on one ticket and logs every event; the desktop app shows all runs and follows them live.
+> Status: early. `galley run` drives Claude Code on one or more tickets in parallel, each isolated in its own worktree; every event is logged and the desktop app follows runs live.
 
 ## Try it
 
 ```
-dotnet run --project src/Galley.Cli -- run path/to/ticket.md --cwd path/to/repo --model haiku --budget 0.50
+dotnet run --project src/Galley.Cli -- run T-001.md T-002.md --cwd path/to/repo --model haiku --budget 0.50
 ```
+
+Each ticket runs in its own git worktree (`~/.galley/worktrees/<repo>/<run-id>`) on its own branch (`galley/<run-id>`), so several tickets can run in parallel. When a run ends, Galley commits its changes on that branch. Your working directory and existing branches are never touched, and Galley never deletes worktrees or branches on its own.
 
 A ticket is a Markdown file:
 

@@ -27,6 +27,8 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
         return e switch
         {
             RunStarted s => new(time, LineKind.Info, "▶", $"Run started: {s.TicketId} {s.TicketTitle}"),
+            WorktreeCreated w => new(time, LineKind.Info, "⑂", $"Worktree on branch {w.Branch} (from {w.BaseRef} {Short(w.BaseCommit)})"),
+            ChangesCommitted c => new(time, LineKind.Summary, "✓", $"Committed {Short(c.Commit)} on {c.Branch}: {c.FilesChanged} files, +{c.Insertions} −{c.Deletions}"),
             AgentSessionStarted s => new(time, LineKind.Info, "·", $"Session {s.SessionId} · Claude Code {s.AgentVersion} · {s.Model}"),
             ToolCall c => new(time, LineKind.Tool, "›", $"{c.ToolName}  {ToolInput.Describe(c.InputJson)}"),
             ToolResult { IsError: true } r => new(time, LineKind.Error, "!", ToolInput.FirstLine(r.Output)),
@@ -42,6 +44,8 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
             _ => null,
         };
     }
+
+    private static string Short(string commit) => commit[..Math.Min(8, commit.Length)];
 
     private static string Usage(UsageReported u)
     {

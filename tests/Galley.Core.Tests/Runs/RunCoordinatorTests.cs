@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Galley.Core.Agents;
 using Galley.Core.Events;
+using Galley.Core.Git;
 using Galley.Core.Runs;
 using Galley.Core.Tickets;
 
@@ -16,53 +17,120 @@ public sealed class RunCoordinatorTests
         Body = "## Intent\n- sub(5, 3) returns 2",
     };
 
-    private static readonly RunSettings Settings = new() { WorkingDirectory = @"C:\sandbox", Model = "haiku", MaxBudgetUsd = 0.5m };
+    private static readonly RunSettings Settings = new() { WorkingDirectory = @"C:\project", Model = "haiku", MaxBudgetUsd = 0.5m };
+
+    private readonly InMemoryEventLog _log = new();
+    private readonly FakeWorkspaces _workspaces = new();
+
+    private RunCoordinator Coordinator(IAgentAdapter adapter) => new(_log, adapter, _workspaces, "home");
 
     [Fact]
-    public async Task Records_run_started_then_every_agent_event_in_order()
+    public async Task Records_start_worktree_agent_events_commit_and_finish_in_that_order()
     {
-        var log = new InMemoryEventLog();
         var adapter = new FakeAdapter(id => [
             new AgentMessage { RunId = id, Text = "working" },
             new RunFinished { RunId = id, Outcome = RunOutcome.Completed },
         ]);
 
-        var yielded = await new RunCoordinator(log, adapter, "home").RunAsync(Ticket, Settings).ToListAsync();
+        var yielded = await Coordinator(adapter).RunAsync(Ticket, Settings).ToListAsync();
 
-        Assert.Equal(log.Events, yielded);
+        Assert.Equal(_log.Events, yielded);
         Assert.Collection(yielded.Select(s => s.Event),
-            e => Assert.Equal("T-001", Assert.IsType<RunStarted>(e).TicketId),
+            e => Assert.Equal(Environment.ProcessId, Assert.IsType<RunStarted>(e).HostProcessId),
+            e => Assert.Equal("galley/x", Assert.IsType<WorktreeCreated>(e).Branch),
             e => Assert.IsType<AgentMessage>(e),
-            e => Assert.IsType<RunFinished>(e));
+            e => Assert.Equal(3, Assert.IsType<ChangesCommitted>(e).FilesChanged),
+            e => Assert.Equal(RunOutcome.Completed, Assert.IsType<RunFinished>(e).Outcome));
         Assert.Single(yielded.Select(s => s.Event.RunId).Distinct());
     }
 
     [Fact]
-    public async Task Passes_ticket_and_settings_to_the_agent()
+    public async Task The_agent_works_in_the_worktree_not_in_the_project()
     {
         var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
 
-        await new RunCoordinator(new InMemoryEventLog(), adapter, "home").RunAsync(Ticket, Settings).ToListAsync();
+        await Coordinator(adapter).RunAsync(Ticket, Settings with { BaseRef = "develop" }).ToListAsync();
 
         var request = adapter.LastRequest!;
+        Assert.Equal(FakeWorkspaces.WorktreePath, request.WorkingDirectory);
+        Assert.Equal((@"C:\project", "develop"), _workspaces.CreatedFrom);
         Assert.StartsWith("T-001-", request.RunId);
-        Assert.Contains("Add sub", request.Prompt);
         Assert.Contains("sub(5, 3) returns 2", request.Prompt);
+        Assert.Contains("Do not commit", request.Prompt);
         Assert.Equal(0.5m, request.MaxBudgetUsd);
-        Assert.Equal("haiku", request.Model);
         Assert.Equal(Path.Combine("home", "runs", request.RunId, "native.ndjson"), request.NativeLogPath);
     }
 
     [Fact]
-    public async Task Events_produced_after_stopping_are_still_recorded()
+    public async Task Commit_message_names_the_ticket_run_and_outcome()
     {
-        var log = new InMemoryEventLog();
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Stopped }]);
+
+        await Coordinator(adapter).RunAsync(Ticket, Settings).ToListAsync();
+
+        Assert.StartsWith("T-001: Add sub\n\nGalley-Run: T-001-", _workspaces.CommitMessage);
+        Assert.EndsWith("Galley-Outcome: stopped", _workspaces.CommitMessage);
+    }
+
+    [Fact]
+    public async Task Changes_of_a_stopped_run_are_committed_and_recorded_even_after_cancellation()
+    {
         using var stop = new CancellationTokenSource();
         var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Stopped }], beforeEvents: stop.Cancel);
 
-        await new RunCoordinator(log, adapter, "home").RunAsync(Ticket, Settings, stop.Token).ToListAsync();
+        await Coordinator(adapter).RunAsync(Ticket, Settings, stop.Token).ToListAsync();
 
-        Assert.Equal(RunOutcome.Stopped, Assert.IsType<RunFinished>(log.Events.Last().Event).Outcome);
+        Assert.Contains(_log.Events, s => s.Event is ChangesCommitted);
+        Assert.Equal(RunOutcome.Stopped, Assert.IsType<RunFinished>(_log.Events.Last().Event).Outcome);
+    }
+
+    [Fact]
+    public async Task No_changes_means_no_commit_event()
+    {
+        _workspaces.NextCommit = null;
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+
+        await Coordinator(adapter).RunAsync(Ticket, Settings).ToListAsync();
+
+        Assert.DoesNotContain(_log.Events, s => s.Event is ChangesCommitted);
+        Assert.Equal(RunOutcome.Completed, Assert.IsType<RunFinished>(_log.Events.Last().Event).Outcome);
+    }
+
+    [Fact]
+    public async Task A_failed_commit_turns_a_completed_run_into_a_failed_one()
+    {
+        _workspaces.CommitError = "pre-commit hook rejected";
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+
+        await Coordinator(adapter).RunAsync(Ticket, Settings).ToListAsync();
+
+        var finished = Assert.IsType<RunFinished>(_log.Events.Last().Event);
+        Assert.Equal(RunOutcome.Failed, finished.Outcome);
+        Assert.Contains("pre-commit hook rejected", finished.Error);
+    }
+
+    [Fact]
+    public async Task Without_a_worktree_the_agent_is_not_started()
+    {
+        _workspaces.CreateError = "Not a git repository: C:\\project";
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+
+        var events = (await Coordinator(adapter).RunAsync(Ticket, Settings).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Null(adapter.LastRequest);
+        Assert.Collection(events,
+            e => Assert.IsType<RunStarted>(e),
+            e => Assert.Contains("Not a git repository", Assert.IsType<RunFinished>(e).Error));
+    }
+
+    [Fact]
+    public async Task An_agent_that_ends_without_a_result_finishes_the_run_as_failed()
+    {
+        var adapter = new FakeAdapter(id => [new AgentMessage { RunId = id, Text = "bye" }]);
+
+        await Coordinator(adapter).RunAsync(Ticket, Settings).ToListAsync();
+
+        Assert.Equal(RunOutcome.Failed, Assert.IsType<RunFinished>(_log.Events.Last().Event).Outcome);
     }
 
     [Fact]
@@ -86,6 +154,34 @@ public sealed class RunCoordinatorTests
                 await Task.Yield();
                 yield return e;
             }
+        }
+    }
+
+    private sealed class FakeWorkspaces : IRunWorkspaces
+    {
+        public const string WorktreePath = @"C:\galley\worktrees\project\run";
+
+        public (string Repo, string? BaseRef)? CreatedFrom { get; private set; }
+        public string? CommitMessage { get; private set; }
+        public string? CreateError { get; set; }
+        public string? CommitError { get; set; }
+        public CommitInfo? NextCommit { get; set; } = new("abc123def456", 3, 10, 2);
+
+        public Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, CancellationToken cancellationToken = default)
+        {
+            if (CreateError is not null)
+            {
+                throw new GitException(CreateError);
+            }
+
+            CreatedFrom = (repositoryPath, baseRef);
+            return Task.FromResult(new RunWorkspace(repositoryPath, WorktreePath, "galley/x", baseRef ?? "HEAD", "base000"));
+        }
+
+        public Task<CommitInfo?> CommitAllAsync(RunWorkspace workspace, string message, CancellationToken cancellationToken = default)
+        {
+            CommitMessage = message;
+            return CommitError is not null ? throw new GitException(CommitError) : Task.FromResult(NextCommit);
         }
     }
 

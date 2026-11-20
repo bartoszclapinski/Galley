@@ -9,6 +9,8 @@ public static class EventFormatter
     public static string Format(RunEvent e) => e switch
     {
         RunStarted s => $"run {s.RunId}\n  ticket {s.TicketId}: {s.TicketTitle}\n  agent  {s.Agent}{(s.Model is null ? "" : $" ({s.Model})")} in {s.WorkingDirectory}",
+        WorktreeCreated w => $"  branch {w.Branch} (from {w.BaseRef} {Short(w.BaseCommit)})\n  worktree {w.Path}",
+        ChangesCommitted c => $"  committed {Short(c.Commit)} on {c.Branch}: {c.FilesChanged} files, +{c.Insertions} -{c.Deletions}",
         AgentSessionStarted s => $"  session {s.SessionId} | Claude Code {s.AgentVersion} | {s.Model}",
         ToolCall c => $"  > {c.ToolName} {ToolInput.Describe(c.InputJson)}",
         ToolResult { IsError: true } r => $"    ! {ToolInput.FirstLine(r.Output)}",
@@ -20,6 +22,8 @@ public static class EventFormatter
         RunFinished f => $"done: FAILED{(f.Error is null ? "" : $" ({f.Error})")}",
         _ => "",
     };
+
+    private static string Short(string commit) => commit[..Math.Min(8, commit.Length)];
 
     private static string Indent(string text) =>
         string.Join("\n", text.Split('\n').Select(line => "  | " + line.TrimEnd('\r')));
