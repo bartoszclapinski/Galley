@@ -2,6 +2,7 @@
 using System.Text;
 using Galley.Agents.ClaudeCode;
 using Galley.Cli;
+using Galley.Core;
 using Galley.Core.Events;
 using Galley.Core.Runs;
 using Galley.Core.Tickets;
@@ -36,9 +37,8 @@ catch (Exception e) when (e is FormatException or IOException or ArgumentExcepti
     return 2;
 }
 
-var galleyHome = Environment.GetEnvironmentVariable("GALLEY_HOME")
-    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".galley");
-var eventLog = await SqliteEventLog.OpenAsync(Path.Combine(galleyHome, "galley.sqlite"));
+var galleyHome = GalleyPaths.Home;
+var eventLog = await SqliteEventLog.OpenAsync(GalleyPaths.EventLog);
 
 var claudeOptions = new ClaudeCodeOptions();
 claudeOptions = claudeOptions with { AllowedTools = [.. claudeOptions.AllowedTools, .. options.ExtraTools] };

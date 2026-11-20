@@ -1,0 +1,94 @@
+using Galley.Core.Events;
+
+namespace Galley.Core.Runs;
+
+public enum RunStatus
+{
+    Running,
+    Completed,
+    Failed,
+    Stopped,
+}
+
+/// <summary>The state of one run as derived from its events.</summary>
+public sealed record RunSummary
+{
+    public required string RunId { get; init; }
+    public required string TicketId { get; init; }
+    public required string TicketTitle { get; init; }
+    public required string Agent { get; init; }
+    public string? Model { get; init; }
+    public required string WorkingDirectory { get; init; }
+    public RunStatus Status { get; init; } = RunStatus.Running;
+    public required DateTimeOffset StartedAt { get; init; }
+    public DateTimeOffset? FinishedAt { get; init; }
+    public DateTimeOffset LastEventAt { get; init; }
+    public int ToolCalls { get; init; }
+    public int Turns { get; init; }
+    public decimal? CostUsd { get; init; }
+    public string? Error { get; init; }
+}
+
+/// <summary>
+/// Builds run summaries from the event log. Views never store their own state:
+/// they replay events through this projection.
+/// </summary>
+public sealed class RunsProjection
+{
+    private readonly Dictionary<string, RunSummary> _runs = [];
+
+    public long LastSequence { get; private set; }
+
+    public IReadOnlyCollection<RunSummary> Runs => _runs.Values;
+
+    public RunSummary? Find(string runId) => _runs.GetValueOrDefault(runId);
+
+    /// <summary>Applies one event and returns the summary of the run it changed, if any.</summary>
+    public RunSummary? Apply(StoredEvent stored)
+    {
+        LastSequence = Math.Max(LastSequence, stored.Sequence);
+        var e = stored.Event;
+
+        if (e is RunStarted started)
+        {
+            return _runs[e.RunId] = new RunSummary
+            {
+                RunId = e.RunId,
+                TicketId = started.TicketId,
+                TicketTitle = started.TicketTitle,
+                Agent = started.Agent,
+                Model = started.Model,
+                WorkingDirectory = started.WorkingDirectory,
+                StartedAt = e.OccurredAt,
+                LastEventAt = e.OccurredAt,
+            };
+        }
+
+        if (!_runs.TryGetValue(e.RunId, out var run))
+        {
+            return null; // events of a run whose start is not in the log are ignored
+        }
+
+        run = run with { LastEventAt = e.OccurredAt };
+        run = e switch
+        {
+            AgentSessionStarted s => run with { Model = s.Model ?? run.Model },
+            ToolCall => run with { ToolCalls = run.ToolCalls + 1 },
+            UsageReported u => run with { Turns = u.Turns, CostUsd = u.CostUsd },
+            RunFinished f => run with
+            {
+                Status = f.Outcome switch
+                {
+                    RunOutcome.Completed => RunStatus.Completed,
+                    RunOutcome.Stopped => RunStatus.Stopped,
+                    _ => RunStatus.Failed,
+                },
+                FinishedAt = e.OccurredAt,
+                Error = f.Error,
+            },
+            _ => run,
+        };
+
+        return _runs[e.RunId] = run;
+    }
+}

@@ -1,0 +1,164 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Galley.Desktop.ViewModels"
+        x:Class="Galley.Desktop.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="Galley"
+        Width="1280" Height="800" MinWidth="900" MinHeight="500"
+        Background="#FAFAF8">
+
+    <Window.Styles>
+        <Style Selector="TextBlock.muted">
+            <Setter Property="Foreground" Value="#6B6B6B" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="TextBlock.mono">
+            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Menlo, monospace" />
+        </Style>
+
+        <!-- Run list selection: quiet, not the system accent -->
+        <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#F4F4F1" />
+        </Style>
+        <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#ECECE7" />
+        </Style>
+        <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#E5E5DF" />
+        </Style>
+
+        <!-- Status pill -->
+        <Style Selector="Border.pill">
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="6,1" />
+            <Setter Property="Background" Value="#ECECEA" />
+        </Style>
+        <Style Selector="Border.pill TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#555" />
+        </Style>
+        <Style Selector="Border.pill.running"><Setter Property="Background" Value="#DCEBFA" /></Style>
+        <Style Selector="Border.pill.running TextBlock"><Setter Property="Foreground" Value="#1D5FA3" /></Style>
+        <Style Selector="Border.pill.completed"><Setter Property="Background" Value="#DFF2E3" /></Style>
+        <Style Selector="Border.pill.completed TextBlock"><Setter Property="Foreground" Value="#23733A" /></Style>
+        <Style Selector="Border.pill.failed"><Setter Property="Background" Value="#FBE1DE" /></Style>
+        <Style Selector="Border.pill.failed TextBlock"><Setter Property="Foreground" Value="#A8321F" /></Style>
+
+        <!-- Log lines -->
+        <Style Selector="TextBlock.marker">
+            <Setter Property="Foreground" Value="#9A9A9A" />
+        </Style>
+        <Style Selector="TextBlock.line.tool"><Setter Property="Foreground" Value="#2D2D2D" /></Style>
+        <Style Selector="TextBlock.line.error"><Setter Property="Foreground" Value="#A8321F" /></Style>
+        <Style Selector="TextBlock.marker.error"><Setter Property="Foreground" Value="#A8321F" /></Style>
+        <Style Selector="TextBlock.line.summary"><Setter Property="Foreground" Value="#23733A" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+        <Style Selector="TextBlock.line.info"><Setter Property="Foreground" Value="#6B6B6B" /></Style>
+        <Style Selector="Border.message">
+            <Setter Property="Background" Value="#F1F0EC" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Margin" Value="0,4" />
+        </Style>
+    </Window.Styles>
+
+    <DockPanel>
+        <!-- Top bar -->
+        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#E4E4E0" BorderThickness="0,0,0,1" Padding="16,10">
+            <DockPanel>
+                <TextBlock Text="Galley" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
+                <TextBlock Classes="muted" Text="{Binding StatusText}" VerticalAlignment="Center"
+                           HorizontalAlignment="Right" />
+            </DockPanel>
+        </Border>
+
+        <!-- Bottom bar -->
+        <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E4E4E0" BorderThickness="0,1,0,0" Padding="16,4">
+            <TextBlock Classes="muted mono" FontSize="11" Text="{Binding EventLogPath, StringFormat='event log: {0}'}" />
+        </Border>
+
+        <Grid ColumnDefinitions="380,1,*">
+            <!-- Run list -->
+            <DockPanel Grid.Column="0" Background="White">
+                <TextBlock DockPanel.Dock="Top" Classes="muted" Text="RUNS" FontWeight="SemiBold" Margin="16,12,16,6" />
+                <TextBlock DockPanel.Dock="Top" Classes="muted" Margin="16,0" TextWrapping="Wrap"
+                           IsVisible="{Binding !Runs.Count}"
+                           Text="No runs yet. Start one with: galley run &lt;ticket.md&gt;" />
+                <ListBox ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun}" Background="Transparent">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RunItemViewModel">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" Margin="4,6">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Classes="mono" Text="{Binding TicketId}" FontWeight="SemiBold" />
+                                    <Border Classes="pill"
+                                            Classes.running="{Binding IsRunning}"
+                                            Classes.completed="{Binding IsCompleted}"
+                                            Classes.failed="{Binding IsFailed}">
+                                        <TextBlock Text="{Binding StatusText}" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Classes="mono" Text="{Binding Duration}" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding TicketTitle}"
+                                           TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+                                <TextBlock Grid.Row="2" Classes="muted" Text="{Binding AgentLine}" Margin="0,2,0,0" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Classes="muted mono" Text="{Binding Cost}"
+                                           HorizontalAlignment="Right" Margin="0,2,0,0" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <Border Grid.Column="1" Background="#E4E4E0" />
+
+            <!-- Selected run -->
+            <DockPanel Grid.Column="2" IsVisible="{Binding HasSelection}">
+                <Border DockPanel.Dock="Top" Padding="20,14" BorderBrush="#E4E4E0" BorderThickness="0,0,0,1">
+                    <StackPanel Spacing="4">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Classes="mono" FontSize="16" FontWeight="SemiBold" Text="{Binding SelectedRun.TicketId}" />
+                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding SelectedRun.TicketTitle}" />
+                        </StackPanel>
+                        <TextBlock Classes="muted mono" Text="{Binding SelectedRun.RunId}" />
+                        <TextBlock Classes="muted">
+                            <Run Text="{Binding SelectedRun.AgentLine}" />
+                            <Run Text=" · started " />
+                            <Run Text="{Binding SelectedRun.Started}" />
+                            <Run Text=" · " />
+                            <Run Text="{Binding SelectedRun.Duration}" />
+                            <Run Text=" · " />
+                            <Run Text="{Binding SelectedRun.Activity}" />
+                            <Run Text=" · " />
+                            <Run Text="{Binding SelectedRun.Cost}" />
+                        </TextBlock>
+                        <TextBlock Classes="muted mono" Text="{Binding SelectedRun.WorkingDirectory}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <ScrollViewer x:Name="LogScroller" Padding="20,10">
+                    <ItemsControl ItemsSource="{Binding Lines}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:EventLineViewModel">
+                                <Grid ColumnDefinitions="70,18,*" Margin="0,1">
+                                    <TextBlock Classes="muted mono" Text="{Binding Time}" />
+                                    <TextBlock Grid.Column="1" Classes="marker mono" Classes.error="{Binding IsError}"
+                                               Text="{Binding Marker}" />
+                                    <TextBlock Grid.Column="2" Classes="line mono" TextWrapping="Wrap"
+                                               IsVisible="{Binding !IsMessage}"
+                                               Classes.tool="{Binding IsTool}"
+                                               Classes.error="{Binding IsError}"
+                                               Classes.summary="{Binding IsSummary}"
+                                               Classes.info="{Binding !IsTool}"
+                                               Text="{Binding Text}" />
+                                    <Border Grid.Column="2" Classes="message" IsVisible="{Binding IsMessage}">
+                                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

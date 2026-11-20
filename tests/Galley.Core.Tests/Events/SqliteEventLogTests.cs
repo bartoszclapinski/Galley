@@ -71,6 +71,19 @@ public sealed class SqliteEventLogTests : IDisposable
     }
 
     [Fact]
+    public async Task Reading_after_a_sequence_returns_new_events_of_all_runs()
+    {
+        var log = await SqliteEventLog.OpenAsync(DatabasePath);
+        var first = await log.AppendAsync(Message("r1", "old"));
+        await log.AppendAsync(Message("r2", "new in r2"));
+        await log.AppendAsync(Message("r1", "new in r1"));
+
+        var after = await log.ReadAfterAsync(first).ToListAsync();
+
+        Assert.Equal(["new in r2", "new in r1"], after.Select(s => ((AgentMessage)s.Event).Text));
+    }
+
+    [Fact]
     public async Task Events_survive_reopening_the_database()
     {
         var log = await SqliteEventLog.OpenAsync(DatabasePath);

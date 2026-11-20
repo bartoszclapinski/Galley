@@ -1,0 +1,29 @@
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Galley.Core;
+using Galley.Core.Events;
+using Galley.Desktop.ViewModels;
+
+namespace Galley.Desktop;
+
+public partial class App : Application
+{
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            // Opening the log only creates the schema if missing; it is quick enough to do synchronously.
+            var path = GalleyPaths.EventLog;
+            var eventLog = SqliteEventLog.OpenAsync(path).GetAwaiter().GetResult();
+            desktop.MainWindow = new MainWindow(new MainWindowViewModel(eventLog, path));
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+}

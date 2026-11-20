@@ -13,4 +13,7 @@ public interface IEventLog
 
     /// <summary>Reads events of one run in order, optionally only those after a given sequence.</summary>
     IAsyncEnumerable<StoredEvent> ReadRunAsync(string runId, long afterSequence = 0, CancellationToken cancellationToken = default);
+
+    /// <summary>Reads events of all runs in order, after a given sequence (0 = from the beginning).</summary>
+    IAsyncEnumerable<StoredEvent> ReadAfterAsync(long afterSequence, CancellationToken cancellationToken = default);
 }

@@ -1,0 +1,13 @@
+namespace Galley.Core;
+
+/// <summary>Where Galley keeps its data. Shared by the CLI and the desktop app.</summary>
+public static class GalleyPaths
+{
+    /// <summary>GALLEY_HOME, or ~/.galley.</summary>
+    public static string Home =>
+        Environment.GetEnvironmentVariable("GALLEY_HOME") is { Length: > 0 } home
+            ? home
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".galley");
+
+    public static string EventLog => Path.Combine(Home, "galley.sqlite");
+}

@@ -4,7 +4,7 @@ A personal command center for a crew of AI coding agents (starting with Claude C
 
 Galley runs agents in parallel, each in its own git worktree. It shows live what they are doing and what it costs, watches for conflicts between them and orders the merges. Every result is checked against the intent behind the ticket, not only against passing tests. Agents also propose improvements to their own instructions. Critical decisions always stay with the human.
 
-> Status: early. Stage 1 works: `galley run` drives Claude Code on one ticket and logs every event.
+> Status: early. `galley run` drives Claude Code on one ticket and logs every event; the desktop app shows all runs and follows them live.
 
 ## Try it
 
@@ -26,6 +26,12 @@ title: Add multiplication to calc.py
 ```
 
 Events go to `~/.galley/galley.sqlite` (override with `GALLEY_HOME`); the agent's raw output to `~/.galley/runs/<run-id>/native.ndjson`.
+
+Watch runs in the desktop app (Avalonia; reads the same event log and updates live):
+
+```
+dotnet run --project src/Galley.Desktop
+```
 
 ![Active runs](docs/screenshots/concept-active-runs.png)
 
@@ -53,7 +59,7 @@ Events go to `~/.galley/galley.sqlite` (override with `GALLEY_HOME`); the agent'
 ## Plan
 
 1. One ticket, one agent (Claude Code), live log in the terminal.
-2. First UI: a read-only browser view of runs and their live log.
+2. First UI: a read-only desktop app showing runs and their live log.
 3. A worktree per run, two agents in parallel.
 4. Dashboard: active runs, plan, costs, limits.
 5. Cursor adapter.
@@ -61,7 +67,7 @@ Events go to `~/.galley/galley.sqlite` (override with `GALLEY_HOME`); the agent'
 7. Retro: instruction change proposals, validated on earlier tickets.
 8. Assistant: voice control.
 
-Stack: .NET 10 / C#, SQLite, ASP.NET Core + SignalR, xUnit. Agents are driven through their CLIs in headless mode with JSON streaming.
+Stack: .NET 10 / C#, SQLite, Avalonia (desktop UI for Windows, later Linux and macOS), xUnit. Agents are driven through their CLIs in headless mode with JSON streaming.
 
 ## UI design
 

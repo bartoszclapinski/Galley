@@ -101,5 +101,8 @@ public sealed class RunCoordinatorTests
 
         public IAsyncEnumerable<StoredEvent> ReadRunAsync(string runId, long afterSequence = 0, CancellationToken cancellationToken = default) =>
             Events.Where(e => e.Event.RunId == runId && e.Sequence > afterSequence).ToAsyncEnumerable();
+
+        public IAsyncEnumerable<StoredEvent> ReadAfterAsync(long afterSequence, CancellationToken cancellationToken = default) =>
+            Events.Where(e => e.Sequence > afterSequence).ToAsyncEnumerable();
     }
 }

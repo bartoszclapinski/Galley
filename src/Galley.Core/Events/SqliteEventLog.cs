@@ -84,15 +84,44 @@ public sealed class SqliteEventLog : IEventLog
         long afterSequence = 0,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await using var connection = await OpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
+        const string sql = """
             SELECT sequence, payload_json FROM events
             WHERE run_id = $run_id AND sequence > $after
             ORDER BY sequence;
             """;
-        command.Parameters.AddWithValue("$run_id", runId);
-        command.Parameters.AddWithValue("$after", afterSequence);
+        await foreach (var stored in QueryAsync(sql, [("$run_id", runId), ("$after", afterSequence)], cancellationToken))
+        {
+            yield return stored;
+        }
+    }
+
+    public async IAsyncEnumerable<StoredEvent> ReadAfterAsync(
+        long afterSequence,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT sequence, payload_json FROM events
+            WHERE sequence > $after
+            ORDER BY sequence;
+            """;
+        await foreach (var stored in QueryAsync(sql, [("$after", afterSequence)], cancellationToken))
+        {
+            yield return stored;
+        }
+    }
+
+    private async IAsyncEnumerable<StoredEvent> QueryAsync(
+        string sql,
+        (string Name, object Value)[] parameters,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))

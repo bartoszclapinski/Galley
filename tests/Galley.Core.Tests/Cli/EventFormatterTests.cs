@@ -14,7 +14,7 @@ public sealed class EventFormatterTests
     [InlineData("not json", "")]
     public void Tool_input_is_described_by_its_most_telling_field(string inputJson, string expected)
     {
-        Assert.Equal(expected, EventFormatter.DescribeInput(inputJson));
+        Assert.Equal(expected, ToolInput.Describe(inputJson));
     }
 
     [Fact]

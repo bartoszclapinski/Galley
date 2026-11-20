@@ -1,0 +1,82 @@
+using Galley.Core.Events;
+using Galley.Core.Runs;
+
+namespace Galley.Core.Tests.Runs;
+
+public sealed class RunsProjectionTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
+    private long _sequence;
+
+    private StoredEvent S(RunEvent e) => new(++_sequence, e);
+
+    private static RunStarted Started(string runId) => new()
+    {
+        RunId = runId, OccurredAt = T0, TicketId = "T-1", TicketTitle = "Title", Agent = "claude-code",
+        Model = "haiku", WorkingDirectory = @"C:\repo",
+    };
+
+    [Fact]
+    public void A_started_run_is_running_until_it_finishes()
+    {
+        var projection = new RunsProjection();
+        projection.Apply(S(Started("r1")));
+
+        var run = projection.Find("r1")!;
+        Assert.Equal(RunStatus.Running, run.Status);
+        Assert.Equal("T-1", run.TicketId);
+        Assert.Equal(T0, run.StartedAt);
+        Assert.Null(run.FinishedAt);
+    }
+
+    [Fact]
+    public void Summary_accumulates_tool_calls_usage_and_outcome()
+    {
+        var projection = new RunsProjection();
+        projection.Apply(S(Started("r1")));
+        projection.Apply(S(new AgentSessionStarted { RunId = "r1", SessionId = "s", Model = "claude-haiku-5-5" }));
+        projection.Apply(S(new ToolCall { RunId = "r1", ToolCallId = "a", ToolName = "Read", InputJson = "{}" }));
+        projection.Apply(S(new ToolCall { RunId = "r1", ToolCallId = "b", ToolName = "Edit", InputJson = "{}" }));
+        projection.Apply(S(new UsageReported { RunId = "r1", Turns = 4, CostUsd = 0.01m }));
+        var finishedAt = T0.AddSeconds(30);
+        var last = projection.Apply(S(new RunFinished { RunId = "r1", OccurredAt = finishedAt, Outcome = RunOutcome.Failed, Error = "boom" }));
+
+        Assert.NotNull(last);
+        Assert.Equal("claude-haiku-5-5", last.Model);
+        Assert.Equal(2, last.ToolCalls);
+        Assert.Equal(4, last.Turns);
+        Assert.Equal(0.01m, last.CostUsd);
+        Assert.Equal(RunStatus.Failed, last.Status);
+        Assert.Equal("boom", last.Error);
+        Assert.Equal(finishedAt, last.FinishedAt);
+        Assert.Equal(6, projection.LastSequence);
+    }
+
+    [Theory]
+    [InlineData(RunOutcome.Completed, RunStatus.Completed)]
+    [InlineData(RunOutcome.Stopped, RunStatus.Stopped)]
+    [InlineData(RunOutcome.Failed, RunStatus.Failed)]
+    public void Outcome_maps_to_status(RunOutcome outcome, RunStatus expected)
+    {
+        var projection = new RunsProjection();
+        projection.Apply(S(Started("r1")));
+        projection.Apply(S(new RunFinished { RunId = "r1", Outcome = outcome }));
+
+        Assert.Equal(expected, projection.Find("r1")!.Status);
+    }
+
+    [Fact]
+    public void Events_of_unknown_runs_are_ignored_and_runs_are_kept_apart()
+    {
+        var projection = new RunsProjection();
+        Assert.Null(projection.Apply(S(new ToolCall { RunId = "ghost", ToolCallId = "a", ToolName = "Read", InputJson = "{}" })));
+
+        projection.Apply(S(Started("r1")));
+        projection.Apply(S(Started("r2")));
+        projection.Apply(S(new ToolCall { RunId = "r2", ToolCallId = "a", ToolName = "Read", InputJson = "{}" }));
+
+        Assert.Equal(2, projection.Runs.Count);
+        Assert.Equal(0, projection.Find("r1")!.ToolCalls);
+        Assert.Equal(1, projection.Find("r2")!.ToolCalls);
+    }
+}
