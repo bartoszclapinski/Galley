@@ -1,0 +1,19 @@
+# Lokalna dokumentacja i materiały projektowe (nie trafiają do repo)
+.ai/
+
+# Dane runtime Galley (log zdarzeń, surowe strumienie agentów)
+runtime/
+*.sqlite
+*.sqlite-*
+
+# .NET
+bin/
+obj/
+*.user
+*.suo
+TestResults/
+
+# IDE
+.vs/
+.idea/
+.vscode/
