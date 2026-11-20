@@ -20,6 +20,7 @@ public sealed class ClaudeStreamTranslatorTests
 
         Assert.Collection(events,
             e => Assert.IsType<AgentSessionStarted>(e),
+            e => Assert.IsType<LimitsReported>(e),
             e => Assert.Equal("Read", Assert.IsType<ToolCall>(e).ToolName),
             e => Assert.IsType<ToolResult>(e),
             e => Assert.Equal("Edit", Assert.IsType<ToolCall>(e).ToolName),
@@ -66,6 +67,23 @@ public sealed class ClaudeStreamTranslatorTests
         Assert.Equal(0.0105m, Math.Round(usage.CostUsd!.Value, 4));
         Assert.Equal(4, usage.Turns);
         Assert.Equal(8201, usage.DurationMs);
+    }
+
+    [Fact]
+    public void Rate_limit_event_becomes_usage_windows()
+    {
+        var limits = TranslateFixture().OfType<LimitsReported>().Single();
+
+        Assert.Equal("claude-code", limits.Agent);
+        Assert.Collection(limits.Windows,
+            w =>
+            {
+                Assert.Equal("five_hour", w.Name);
+                Assert.Equal(0.16, w.Utilization);
+                Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1795186800), w.ResetsAt);
+                Assert.Equal("allowed", w.Status);
+            },
+            w => Assert.Equal(("seven_day", 0.32), (w.Name, w.Utilization)));
     }
 
     [Fact]

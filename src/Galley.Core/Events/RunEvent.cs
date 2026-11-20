@@ -14,6 +14,7 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(ToolCall), "tool_call")]
 [JsonDerivedType(typeof(ToolResult), "tool_result")]
 [JsonDerivedType(typeof(UsageReported), "usage")]
+[JsonDerivedType(typeof(LimitsReported), "limits_reported")]
 [JsonDerivedType(typeof(ChangesCommitted), "changes_committed")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
@@ -88,6 +89,25 @@ public sealed record UsageReported : RunEvent
     public decimal? CostUsd { get; init; }
     public int Turns { get; init; }
     public long DurationMs { get; init; }
+}
+
+/// <summary>One usage window of an agent's subscription, e.g. the 5-hour or 7-day limit.</summary>
+public sealed record LimitWindow
+{
+    public required string Name { get; init; }
+
+    /// <summary>Share of the window already used, 0 to 1.</summary>
+    public double Utilization { get; init; }
+
+    public DateTimeOffset? ResetsAt { get; init; }
+    public string? Status { get; init; }
+}
+
+/// <summary>The agent reported how much of its usage limits is used.</summary>
+public sealed record LimitsReported : RunEvent
+{
+    public required string Agent { get; init; }
+    public IReadOnlyList<LimitWindow> Windows { get; init; } = [];
 }
 
 /// <summary>The run's changes were committed on its branch.</summary>

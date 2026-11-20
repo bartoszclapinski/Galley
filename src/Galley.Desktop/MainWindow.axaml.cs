@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Galley.Desktop.ViewModels;
 
@@ -25,5 +27,28 @@ public partial class MainWindow : Window
             _timer.Start();
         };
         Closed += (_, _) => _timer.Stop();
+    }
+
+    private async void AddProject_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Add a project (a git repository)",
+            AllowMultiple = false,
+        });
+
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
+        {
+            var error = await viewModel.AddProjectAsync(path);
+            if (error is not null)
+            {
+                viewModel.StatusText = error;
+            }
+        }
     }
 }

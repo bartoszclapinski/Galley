@@ -32,6 +32,7 @@ public sealed class ClaudeStreamTranslator(string runId)
                 "assistant" => AssistantContent(root).ToList(),
                 "user" => ToolResults(root).ToList(),
                 "result" => Result(root),
+                "rate_limit_event" => Limits(root),
                 _ => [],
             };
         }
@@ -88,6 +89,29 @@ public sealed class ClaudeStreamTranslator(string runId)
                 Output = Truncate(ToolOutputText(block)),
             };
         }
+    }
+
+    private RunEvent[] Limits(JsonElement root)
+    {
+        if (!root.TryGetProperty("rate_limit_info", out var info)
+            || !info.TryGetProperty("unifiedWindows", out var windows)
+            || windows.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        var list = windows.EnumerateObject()
+            .Where(w => w.Value.ValueKind == JsonValueKind.Object)
+            .Select(w => new LimitWindow
+            {
+                Name = w.Name,
+                Utilization = w.Value.TryGetProperty("utilization", out var u) && u.TryGetDouble(out var d) ? d : 0,
+                ResetsAt = GetLong(w.Value, "resetsAt") is > 0 and var at ? DateTimeOffset.FromUnixTimeSeconds(at) : null,
+                Status = GetString(w.Value, "status"),
+            })
+            .ToList();
+
+        return list.Count == 0 ? [] : [new LimitsReported { RunId = runId, Agent = "claude-code", Windows = list }];
     }
 
     private RunEvent[] Result(JsonElement root)

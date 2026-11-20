@@ -1,0 +1,75 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Galley.Core.Projects;
+
+/// <summary>A project Galley works on: a git repository with tickets in <c>.galley/tickets</c>.</summary>
+public sealed record ProjectConfig
+{
+    public required string Path { get; init; }
+
+    /// <summary>Display name; defaults to the folder name.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Defaults for runs started from the app.</summary>
+    public string? Model { get; init; }
+
+    public decimal? BudgetUsd { get; init; }
+
+    /// <summary>Extra tools agents may use without asking, e.g. "Bash(dotnet test:*)".</summary>
+    public IReadOnlyList<string> Allow { get; init; } = [];
+
+    [JsonIgnore]
+    public string DisplayName => Name ?? System.IO.Path.GetFileName(ProjectPaths.Normalize(Path));
+}
+
+/// <summary>Galley's own settings, kept in <c>~/.galley/projects.json</c>.</summary>
+public sealed record GalleyConfig
+{
+    public decimal DailyBudgetUsd { get; init; } = 20m;
+    public IReadOnlyList<ProjectConfig> Projects { get; init; } = [];
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = true,
+    };
+
+    /// <summary>Reads the config; a missing file means defaults.</summary>
+    public static async Task<GalleyConfig> LoadAsync(string path, CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(path))
+        {
+            return new GalleyConfig();
+        }
+
+        await using var stream = File.OpenRead(path);
+        return await JsonSerializer.DeserializeAsync<GalleyConfig>(stream, Json, cancellationToken) ?? new GalleyConfig();
+    }
+
+    /// <summary>Writes the config atomically (temp file, then replace).</summary>
+    public async Task SaveAsync(string path, CancellationToken cancellationToken = default)
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
+        var temp = path + ".tmp";
+        await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(this, Json), cancellationToken);
+        File.Move(temp, path, overwrite: true);
+    }
+
+    /// <summary>Adds a project unless one with the same path is already there.</summary>
+    public GalleyConfig WithProject(ProjectConfig project) =>
+        Projects.Any(p => ProjectPaths.Same(p.Path, project.Path))
+            ? this
+            : this with { Projects = [.. Projects, project] };
+}
+
+public static class ProjectPaths
+{
+    /// <summary>Full path with native separators and no trailing separator, for comparing paths.</summary>
+    public static string Normalize(string path) =>
+        System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
+
+    public static bool Same(string a, string b) =>
+        string.Equals(Normalize(a), Normalize(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+}

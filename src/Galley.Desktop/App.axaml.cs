@@ -19,9 +19,8 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             // Opening the log only creates the schema if missing; it is quick enough to do synchronously.
-            var path = GalleyPaths.EventLog;
-            var eventLog = SqliteEventLog.OpenAsync(path).GetAwaiter().GetResult();
-            desktop.MainWindow = new MainWindow(new MainWindowViewModel(eventLog, path));
+            var eventLog = SqliteEventLog.OpenAsync(GalleyPaths.EventLog).GetAwaiter().GetResult();
+            desktop.MainWindow = new MainWindow(new MainWindowViewModel(eventLog, GalleyPaths.EventLog, GalleyPaths.Config));
         }
 
         base.OnFrameworkInitializationCompleted();

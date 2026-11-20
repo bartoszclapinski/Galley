@@ -1,41 +1,155 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Galley.Core.Events;
+using Galley.Core.Git;
+using Galley.Core.Projects;
 using Galley.Core.Runs;
+using Galley.Core.Tickets;
 
 namespace Galley.Desktop.ViewModels;
 
-/// <summary>
-/// Read-only view of all runs. Polls the event log for new events and replays them through
-/// <see cref="RunsProjection"/>; it never keeps state of its own that the log does not have.
-/// </summary>
-public sealed partial class MainWindowViewModel(IEventLog eventLog, string eventLogPath) : ObservableObject
+/// <summary>A usage limit bar in the header.</summary>
+public sealed record LimitBarViewModel(string Label, double Fraction, string Percent, string Resets)
 {
+    public bool IsHigh => Fraction >= 0.8;
+}
+
+/// <summary>
+/// The dashboard. Polls the event log, replays new events through <see cref="RunsProjection"/>,
+/// reloads projects and their ticket files, and derives every view from that. It keeps no state
+/// of its own that the log and the files do not have.
+/// </summary>
+public sealed partial class MainWindowViewModel : ObservableObject
+{
+    private static readonly TimeSpan BacklogReloadInterval = TimeSpan.FromSeconds(2);
+
+    private readonly IEventLog _eventLog;
+    private readonly string _configPath;
+    private readonly Func<RunSummary, bool> _isHostAlive;
+    private readonly Func<string, Task<IReadOnlyList<TicketFile>>> _loadTickets;
+    private readonly Func<DateTimeOffset> _now;
+
     private readonly RunsProjection _projection = new();
     private readonly Dictionary<string, RunItemViewModel> _items = [];
     private readonly Dictionary<string, List<EventLineViewModel>> _lines = [];
+    private GalleyConfig _config = new();
+    private DateTimeOffset _lastBacklogLoad = DateTimeOffset.MinValue;
     private bool _refreshing;
+    private bool _rebuildingRows;
+    private string? _selectedRowKey;
 
-    public string EventLogPath { get; } = eventLogPath;
+    public MainWindowViewModel(
+        IEventLog eventLog,
+        string eventLogPath,
+        string configPath,
+        Func<RunSummary, bool>? isHostAlive = null,
+        Func<string, Task<IReadOnlyList<TicketFile>>>? loadTickets = null,
+        Func<DateTimeOffset>? now = null)
+    {
+        _eventLog = eventLog;
+        _configPath = configPath;
+        _isHostAlive = isHostAlive ?? HostProcess.IsAlive;
+        _loadTickets = loadTickets ?? (path => TicketStore.LoadAsync(path));
+        _now = now ?? (() => DateTimeOffset.Now);
+        EventLogPath = eventLogPath;
+    }
 
-    /// <summary>Newest first.</summary>
-    public ObservableCollection<RunItemViewModel> Runs { get; } = [];
+    public string EventLogPath { get; }
 
-    public ObservableCollection<EventLineViewModel> Lines { get; } = [];
+    // ── Navigation ────────────────────────────────────────────────────────────
+
+    public ObservableCollection<ProjectViewModel> Projects { get; } = [];
+
+    /// <summary>Null means the "All projects" overview.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView))]
+    public partial ProjectViewModel? SelectedProject { get; set; }
+
+    public bool IsAllProjects => SelectedProject is null;
+    public bool IsProjectView => SelectedProject is not null;
+
+    /// <summary>Tickets waiting for the owner, across all projects.</summary>
+    public ObservableCollection<PlanRowViewModel> NeedsYouRows { get; } = [];
+
+    // ── Selected ticket ───────────────────────────────────────────────────────
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelection))]
+    [NotifyPropertyChangedFor(nameof(HasTicket), nameof(TicketIntent), nameof(HasIntent), nameof(TicketSource))]
+    public partial PlanRowViewModel? SelectedRow { get; set; }
+
+    public bool HasTicket => SelectedRow is { IsTicket: true };
+    public IReadOnlyList<string> TicketIntent => SelectedRow?.Item?.Intent ?? [];
+    public bool HasIntent => TicketIntent.Count > 0;
+    public string TicketSource => SelectedRow?.Item?.SourcePath ?? "ticket file not found; known from its runs";
+
+    public ObservableCollection<RunItemViewModel> TicketRuns { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRun))]
     public partial RunItemViewModel? SelectedRun { get; set; }
 
-    [ObservableProperty]
-    public partial string StatusText { get; set; } = "Loading…";
+    public bool HasRun => SelectedRun is not null;
 
-    public bool HasSelection => SelectedRun is not null;
+    public ObservableCollection<EventLineViewModel> Lines { get; } = [];
 
     /// <summary>Raised after lines were added to the selected run's log (the view scrolls to the end).</summary>
     public event EventHandler? LinesAppended;
 
-    /// <summary>Reads events added since the last refresh. Safe to call often.</summary>
+    // ── Header ────────────────────────────────────────────────────────────────
+
+    public ObservableCollection<LimitBarViewModel> Limits { get; } = [];
+
+    [ObservableProperty] public partial string CostToday { get; set; } = "$0.00";
+    [ObservableProperty] public partial string Budget { get; set; } = "";
+    [ObservableProperty] public partial double BudgetFraction { get; set; }
+    [ObservableProperty] public partial bool IsOverBudget { get; set; }
+    [ObservableProperty] public partial string CostWeek { get; set; } = "";
+    [ObservableProperty] public partial string StatusText { get; set; } = "Loading…";
+
+    // ── Commands ──────────────────────────────────────────────────────────────
+
+    [RelayCommand]
+    private void ShowAllProjects() => SelectedProject = null;
+
+    [RelayCommand]
+    private void SelectProject(ProjectViewModel? project) => SelectedProject = project;
+
+    /// <summary>Opens a ticket from the overview: switches to its project and selects it.</summary>
+    [RelayCommand]
+    private void Open(PlanRowViewModel? row)
+    {
+        if (row?.Item is null || Projects.FirstOrDefault(p => p.Name == row.ProjectName) is not { } project)
+        {
+            return;
+        }
+
+        SelectedProject = project;
+        SelectedRow = project.Rows.FirstOrDefault(r => r.Key == row.Key);
+    }
+
+    /// <summary>Adds a folder as a project (its git repository root). Returns an error message, or null.</summary>
+    public async Task<string?> AddProjectAsync(string folder)
+    {
+        var (exitCode, root, _) = await GitCli.TryRunAsync(folder, "rev-parse", "--show-toplevel");
+        if (exitCode != 0)
+        {
+            return $"{folder} is not a git repository. Galley runs agents in git worktrees, so a project must be a git repository.";
+        }
+
+        var path = ProjectPaths.Normalize(root);
+        _config = (await GalleyConfig.LoadAsync(_configPath)).WithProject(new ProjectConfig { Path = path });
+        await _config.SaveAsync(_configPath);
+        _lastBacklogLoad = DateTimeOffset.MinValue;
+        await RefreshAsync();
+        SelectedProject = Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, path));
+        return null;
+    }
+
+    // ── Refresh ───────────────────────────────────────────────────────────────
+
+    /// <summary>Reads what changed since the last refresh. Safe to call often.</summary>
     public async Task RefreshAsync()
     {
         if (_refreshing)
@@ -46,34 +160,221 @@ public sealed partial class MainWindowViewModel(IEventLog eventLog, string event
         _refreshing = true;
         try
         {
-            var appendedToSelection = false;
-            await foreach (var stored in eventLog.ReadAfterAsync(_projection.LastSequence))
+            var appended = false;
+            await foreach (var stored in _eventLog.ReadAfterAsync(_projection.LastSequence))
             {
-                appendedToSelection |= Apply(stored);
+                appended |= Apply(stored);
             }
 
-            foreach (var item in Runs)
+            if (_now() - _lastBacklogLoad >= BacklogReloadInterval)
+            {
+                await ReloadBacklogAsync();
+            }
+
+            RebuildPlans();
+            RefreshHeader();
+            SyncTicketRuns();
+
+            foreach (var item in _items.Values)
             {
                 item.Tick();
             }
 
-            SelectedRun ??= Runs.FirstOrDefault();
+            var running = _projection.Runs.Count(r => r.Status == RunStatus.Running && _isHostAlive(r));
+            var registered = Projects.Count(p => p.IsRegistered);
+            StatusText = $"{registered} project{(registered == 1 ? "" : "s")} · {running} running · updated {_now():HH:mm:ss}";
 
-            var running = Runs.Count(r => r.IsRunning);
-            StatusText = $"{Runs.Count} runs · {running} running · updated {DateTime.Now:HH:mm:ss}";
-
-            if (appendedToSelection)
+            if (appended)
             {
                 LinesAppended?.Invoke(this, EventArgs.Empty);
             }
         }
         catch (Exception e)
         {
-            StatusText = $"Cannot read the event log: {e.Message}";
+            StatusText = $"Cannot refresh: {e.Message}";
         }
         finally
         {
             _refreshing = false;
+        }
+    }
+
+    private async Task ReloadBacklogAsync()
+    {
+        _lastBacklogLoad = _now();
+        _config = await GalleyConfig.LoadAsync(_configPath);
+        SyncProjects();
+        foreach (var project in Projects.Where(p => p.IsRegistered))
+        {
+            project.TicketFiles = await _loadTickets(project.Path);
+        }
+    }
+
+    /// <summary>Registered projects first (config order), then repositories known only from runs.</summary>
+    private void SyncProjects()
+    {
+        var wanted = _config.Projects
+            .Select(c => (Path: ProjectPaths.Normalize(c.Path), Config: (ProjectConfig?)c))
+            .ToList();
+        foreach (var run in _projection.Runs.OrderByDescending(r => r.StartedAt))
+        {
+            var path = ProjectPaths.Normalize(run.RepositoryRoot ?? run.WorkingDirectory);
+            if (!wanted.Any(w => ProjectPaths.Same(w.Path, path)))
+            {
+                wanted.Add((path, null));
+            }
+        }
+
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var (path, config) = wanted[i];
+            var existing = Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, path));
+            if (existing is null)
+            {
+                Projects.Insert(i, new ProjectViewModel(path, config));
+                continue;
+            }
+
+            if (existing.Config != config)
+            {
+                existing.SetConfig(config);
+            }
+
+            var index = Projects.IndexOf(existing);
+            if (index != i)
+            {
+                Projects.Move(index, i);
+            }
+        }
+
+        while (Projects.Count > wanted.Count)
+        {
+            var removed = Projects[^1];
+            Projects.RemoveAt(Projects.Count - 1);
+            if (SelectedProject == removed)
+            {
+                SelectedProject = null;
+            }
+        }
+    }
+
+    private void RebuildPlans()
+    {
+        SyncProjects();
+        var zone = TimeZoneInfo.Local;
+        var now = _now();
+
+        _rebuildingRows = true;
+        try
+        {
+            foreach (var project in Projects)
+            {
+                var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path)).ToList();
+                project.SetPlan(Plan.Build(project.TicketFiles, runs, _isHostAlive), CostSummary.Of(runs, now, zone).TodayUsd);
+            }
+        }
+        finally
+        {
+            _rebuildingRows = false;
+        }
+
+        // Keep the selected ticket selected across rebuilds; otherwise pick the first ticket.
+        var rows = SelectedProject?.Rows;
+        var keep = rows?.FirstOrDefault(r => r.Key == _selectedRowKey) ?? rows?.FirstOrDefault(r => r.IsTicket);
+        if (SelectedRow != keep)
+        {
+            SelectedRow = keep;
+        }
+
+        NeedsYouRows.Clear();
+        foreach (var project in Projects)
+        {
+            foreach (var item in project.Items.Where(i => i.State == TicketState.NeedsYou).OrderByDescending(i => i.LatestRun?.FinishedAt))
+            {
+                NeedsYouRows.Add(PlanRowViewModel.ForTicket(item, project.Name));
+            }
+        }
+    }
+
+    private void RefreshHeader()
+    {
+        var costs = CostSummary.Of(_projection.Runs, _now(), TimeZoneInfo.Local);
+        var budget = _config.DailyBudgetUsd;
+        CostToday = Money(costs.TodayUsd);
+        Budget = "/ " + Money(budget) + " today";
+        BudgetFraction = budget > 0 ? (double)Math.Min(1m, costs.TodayUsd / budget) : 0;
+        IsOverBudget = costs.TodayUsd > budget;
+        CostWeek = Money(costs.Last7DaysUsd) + " in 7 days";
+
+        Limits.Clear();
+        if (_projection.Limits.TryGetValue("claude-code", out var limits))
+        {
+            foreach (var window in limits.Windows)
+            {
+                Limits.Add(new LimitBarViewModel(
+                    "claude " + window.Name switch { "five_hour" => "5h", "seven_day" => "7d", var other => other },
+                    Math.Clamp(window.Utilization, 0, 1),
+                    $"{window.Utilization:P0}",
+                    window.ResetsAt is { } at ? "resets " + at.ToLocalTime().ToString(at - _now() < TimeSpan.FromDays(1) ? "HH:mm" : "ddd HH:mm", CultureInfo.InvariantCulture) : ""));
+            }
+        }
+    }
+
+    // ── Selection ─────────────────────────────────────────────────────────────
+
+    partial void OnSelectedProjectChanged(ProjectViewModel? value)
+    {
+        _selectedRowKey = null;
+        SelectedRow = value?.Rows.FirstOrDefault(r => r.IsTicket);
+    }
+
+    partial void OnSelectedRowChanged(PlanRowViewModel? oldValue, PlanRowViewModel? newValue)
+    {
+        if (_rebuildingRows)
+        {
+            return; // the list is being rebuilt; the selection is restored afterwards
+        }
+
+        if (newValue is { IsHeader: true })
+        {
+            SelectedRow = oldValue is { IsTicket: true } ? oldValue : null; // headers are not selectable
+            return;
+        }
+
+        _selectedRowKey = newValue?.Key;
+        TicketRuns.Clear();
+        SyncTicketRuns();
+    }
+
+    /// <summary>The selected ticket's runs, newest first; the newest is selected by default.</summary>
+    private void SyncTicketRuns()
+    {
+        var wanted = SelectedRow?.Item is { } item && SelectedProject is { } project
+            ? _items.Values
+                .Where(r => r.TicketId == item.TicketId && Plan.BelongsTo(r.Summary, project.Path))
+                .OrderByDescending(r => r.Summary.StartedAt)
+                .ToList()
+            : [];
+
+        if (!wanted.SequenceEqual(TicketRuns))
+        {
+            var selected = SelectedRun;
+            var previous = TicketRuns.ToList();
+            TicketRuns.Clear();
+            foreach (var run in wanted)
+            {
+                TicketRuns.Add(run);
+            }
+
+            // A new run of this ticket takes the selection; otherwise keep what the owner picked.
+            var newRunAppeared = wanted.Count > 0 && !previous.Contains(wanted[0]);
+            SelectedRun = selected is not null && wanted.Contains(selected) && !newRunAppeared
+                ? selected
+                : wanted.FirstOrDefault();
+        }
+        else if (SelectedRun is null && wanted.Count > 0)
+        {
+            SelectedRun = wanted[0];
         }
     }
 
@@ -106,10 +407,9 @@ public sealed partial class MainWindowViewModel(IEventLog eventLog, string event
         }
         else
         {
-            item = new RunItemViewModel(summary);
+            item = new RunItemViewModel(summary, _isHostAlive);
             _items[summary.RunId] = item;
             _lines[summary.RunId] = [];
-            Runs.Insert(0, item);
         }
 
         if (EventLineViewModel.From(stored.Event) is not { } line)
@@ -126,4 +426,6 @@ public sealed partial class MainWindowViewModel(IEventLog eventLog, string event
 
         return false;
     }
+
+    private static string Money(decimal usd) => "$" + usd.ToString("0.00", CultureInfo.InvariantCulture);
 }

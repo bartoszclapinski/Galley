@@ -29,7 +29,9 @@ title: Add multiplication to calc.py
 
 Events go to `~/.galley/galley.sqlite` (override with `GALLEY_HOME`); the agent's raw output to `~/.galley/runs/<run-id>/native.ndjson`.
 
-Watch runs in the desktop app (Avalonia; reads the same event log and updates live):
+A project's backlog lives in the project itself, in `.galley/tickets/*.md`. Projects are listed in `~/.galley/projects.json` (add them from the desktop app).
+
+Watch everything in the desktop app (Avalonia; reads the same event log and updates live): projects, each project's plan grouped into *needs you / running / planned / failed*, ticket intent, runs and their logs, Claude usage limits and today's cost against a daily budget:
 
 ```
 dotnet run --project src/Galley.Desktop

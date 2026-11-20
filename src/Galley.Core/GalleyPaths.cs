@@ -11,6 +11,9 @@ public static class GalleyPaths
 
     public static string EventLog => Path.Combine(Home, "galley.sqlite");
 
+    /// <summary>Projects and settings.</summary>
+    public static string Config => Path.Combine(Home, "projects.json");
+
     /// <summary>Run worktrees live here, outside the projects: worktrees/&lt;repo&gt;/&lt;run-id&gt;.</summary>
     public static string Worktrees => Path.Combine(Home, "worktrees");
 }

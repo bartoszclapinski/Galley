@@ -3,8 +3,9 @@
         xmlns:vm="using:Galley.Desktop.ViewModels"
         x:Class="Galley.Desktop.MainWindow"
         x:DataType="vm:MainWindowViewModel"
+        x:Name="Root"
         Title="Galley"
-        Width="1280" Height="800" MinWidth="900" MinHeight="500"
+        Width="1400" Height="860" MinWidth="1000" MinHeight="560"
         Background="#FAFAF8">
 
     <Window.Styles>
@@ -12,11 +13,21 @@
             <Setter Property="Foreground" Value="#6B6B6B" />
             <Setter Property="FontSize" Value="12" />
         </Style>
-        <Style Selector="TextBlock.mono">
+        <Style Selector="TextBlock.caps">
+            <Setter Property="Foreground" Value="#6B6B6B" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="LetterSpacing" Value="0.5" />
+        </Style>
+        <Style Selector="TextBlock.mono, SelectableTextBlock.mono">
             <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Menlo, monospace" />
         </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
 
-        <!-- Run list selection: quiet, not the system accent -->
+        <!-- Quiet list selection instead of the system accent -->
         <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="#F4F4F1" />
         </Style>
@@ -27,11 +38,44 @@
             <Setter Property="Background" Value="#E5E5DF" />
         </Style>
 
-        <!-- Status pill -->
+        <!-- Plan: group headers are not selectable -->
+        <Style Selector="ListBox.plan > ListBoxItem" x:DataType="vm:PlanRowViewModel">
+            <Setter Property="IsEnabled" Value="{Binding IsTicket}" />
+            <Setter Property="Padding" Value="12,6" />
+        </Style>
+
+        <!-- Navigation buttons and cards -->
+        <Style Selector="Button.nav">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="CornerRadius" Value="4" />
+        </Style>
+        <Style Selector="Button.nav.active">
+            <Setter Property="Background" Value="#ECECE7" />
+        </Style>
+        <Style Selector="Button.card">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#E4E4E0" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="16,14" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.row">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="12,8" />
+        </Style>
+
+        <!-- State pills (runs and tickets) -->
         <Style Selector="Border.pill">
             <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Padding" Value="6,1" />
             <Setter Property="Background" Value="#ECECEA" />
+            <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="Border.pill TextBlock">
             <Setter Property="FontSize" Value="11" />
@@ -42,18 +86,35 @@
         <Style Selector="Border.pill.running TextBlock"><Setter Property="Foreground" Value="#1D5FA3" /></Style>
         <Style Selector="Border.pill.completed"><Setter Property="Background" Value="#DFF2E3" /></Style>
         <Style Selector="Border.pill.completed TextBlock"><Setter Property="Foreground" Value="#23733A" /></Style>
+        <Style Selector="Border.pill.needs"><Setter Property="Background" Value="#FFF0C2" /></Style>
+        <Style Selector="Border.pill.needs TextBlock"><Setter Property="Foreground" Value="#7A5600" /></Style>
         <Style Selector="Border.pill.failed"><Setter Property="Background" Value="#FBE1DE" /></Style>
         <Style Selector="Border.pill.failed TextBlock"><Setter Property="Foreground" Value="#A8321F" /></Style>
         <Style Selector="Border.pill.abandoned"><Setter Property="Background" Value="#FCEBD3" /></Style>
         <Style Selector="Border.pill.abandoned TextBlock"><Setter Property="Foreground" Value="#9A5A0B" /></Style>
 
-        <!-- Log lines -->
-        <Style Selector="TextBlock.marker">
-            <Setter Property="Foreground" Value="#9A9A9A" />
+        <!-- Header bars -->
+        <Style Selector="ProgressBar.bar">
+            <Setter Property="Height" Value="5" />
+            <Setter Property="MinHeight" Value="5" />
+            <Setter Property="Width" Value="80" />
+            <Setter Property="MinWidth" Value="80" />
+            <Setter Property="Minimum" Value="0" />
+            <Setter Property="Maximum" Value="1" />
+            <Setter Property="Background" Value="#E4E4E0" />
+            <Setter Property="Foreground" Value="#2D2D2D" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="3" />
         </Style>
+        <Style Selector="ProgressBar.bar.high">
+            <Setter Property="Foreground" Value="#C0392B" />
+        </Style>
+
+        <!-- Log lines -->
+        <Style Selector="TextBlock.marker"><Setter Property="Foreground" Value="#9A9A9A" /></Style>
+        <Style Selector="TextBlock.marker.error"><Setter Property="Foreground" Value="#A8321F" /></Style>
         <Style Selector="TextBlock.line.tool"><Setter Property="Foreground" Value="#2D2D2D" /></Style>
         <Style Selector="TextBlock.line.error"><Setter Property="Foreground" Value="#A8321F" /></Style>
-        <Style Selector="TextBlock.marker.error"><Setter Property="Foreground" Value="#A8321F" /></Style>
         <Style Selector="TextBlock.line.summary"><Setter Property="Foreground" Value="#23733A" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
         <Style Selector="TextBlock.line.info"><Setter Property="Foreground" Value="#6B6B6B" /></Style>
         <Style Selector="Border.message">
@@ -65,47 +126,67 @@
     </Window.Styles>
 
     <DockPanel>
-        <!-- Top bar -->
+        <!-- ═══ Header: name · limits · cost ═══ -->
         <Border DockPanel.Dock="Top" Background="White" BorderBrush="#E4E4E0" BorderThickness="0,0,0,1" Padding="16,10">
             <DockPanel>
                 <TextBlock Text="Galley" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
-                <TextBlock Classes="muted" Text="{Binding StatusText}" VerticalAlignment="Center"
-                           HorizontalAlignment="Right" />
+                <StackPanel Orientation="Horizontal" Spacing="22" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <ItemsControl ItemsSource="{Binding Limits}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="22" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:LimitBarViewModel">
+                                <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="{Binding Resets}">
+                                    <TextBlock Classes="muted mono" Text="{Binding Label}" VerticalAlignment="Center" />
+                                    <ProgressBar Classes="bar" Classes.high="{Binding IsHigh}" Value="{Binding Fraction}" />
+                                    <TextBlock Classes="muted mono" Text="{Binding Percent}" VerticalAlignment="Center" />
+                                    <TextBlock Classes="muted" Text="{Binding Resets}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="{Binding CostWeek}">
+                        <TextBlock Classes="mono" FontWeight="SemiBold" Text="{Binding CostToday}" VerticalAlignment="Center" />
+                        <TextBlock Classes="muted mono" Text="{Binding Budget}" VerticalAlignment="Center" />
+                        <ProgressBar Classes="bar" Classes.high="{Binding IsOverBudget}" Value="{Binding BudgetFraction}" />
+                    </StackPanel>
+                </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- Bottom bar -->
+        <!-- ═══ Status bar ═══ -->
         <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E4E4E0" BorderThickness="0,1,0,0" Padding="16,4">
-            <TextBlock Classes="muted mono" FontSize="11" Text="{Binding EventLogPath, StringFormat='event log: {0}'}" />
+            <DockPanel>
+                <TextBlock Classes="muted" FontSize="11" Text="{Binding StatusText}" />
+                <TextBlock Classes="muted mono" FontSize="11" HorizontalAlignment="Right"
+                           Text="{Binding EventLogPath, StringFormat='event log: {0}'}" />
+            </DockPanel>
         </Border>
 
-        <Grid ColumnDefinitions="380,1,*">
-            <!-- Run list -->
+        <Grid ColumnDefinitions="230,1,*">
+            <!-- ═══ Navigation ═══ -->
             <DockPanel Grid.Column="0" Background="White">
-                <TextBlock DockPanel.Dock="Top" Classes="muted" Text="RUNS" FontWeight="SemiBold" Margin="16,12,16,6" />
-                <TextBlock DockPanel.Dock="Top" Classes="muted" Margin="16,0" TextWrapping="Wrap"
-                           IsVisible="{Binding !Runs.Count}"
-                           Text="No runs yet. Start one with: galley run &lt;ticket.md&gt;" />
-                <ListBox ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun}" Background="Transparent">
+                <Button DockPanel.Dock="Bottom" Classes="nav" Margin="8" Click="AddProject_Click">
+                    <TextBlock Text="+ Add project" />
+                </Button>
+                <StackPanel DockPanel.Dock="Top" Margin="8,10,8,0" Spacing="2">
+                    <Button Classes="nav" Classes.active="{Binding IsAllProjects}" Command="{Binding ShowAllProjectsCommand}">
+                        <TextBlock Text="All projects" FontWeight="SemiBold" />
+                    </Button>
+                    <TextBlock Classes="caps" Text="PROJECTS" Margin="12,14,0,4" />
+                </StackPanel>
+                <ListBox ItemsSource="{Binding Projects}" SelectedItem="{Binding SelectedProject}"
+                         Background="Transparent" Margin="8,0">
                     <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vm:RunItemViewModel">
-                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" Margin="4,6">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Classes="mono" Text="{Binding TicketId}" FontWeight="SemiBold" />
-                                    <Border Classes="pill"
-                                            Classes.running="{Binding IsRunning}"
-                                            Classes.completed="{Binding IsCompleted}"
-                                            Classes.failed="{Binding IsFailed}"
-                                            Classes.abandoned="{Binding IsAbandoned}">
-                                        <TextBlock Text="{Binding StatusText}" />
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock Grid.Column="1" Classes="mono" Text="{Binding Duration}" HorizontalAlignment="Right" />
-                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding TicketTitle}"
-                                           TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
-                                <TextBlock Grid.Row="2" Classes="muted" Text="{Binding AgentLine}" Margin="0,2,0,0" />
-                                <TextBlock Grid.Row="2" Grid.Column="1" Classes="muted mono" Text="{Binding Cost}"
-                                           HorizontalAlignment="Right" Margin="0,2,0,0" />
+                        <DataTemplate x:DataType="vm:ProjectViewModel">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <Border Grid.Column="1" Classes="pill needs" IsVisible="{Binding HasNeedsYou}">
+                                    <TextBlock Text="{Binding NeedsYou}" />
+                                </Border>
+                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted" FontSize="11"
+                                           Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -114,60 +195,198 @@
 
             <Border Grid.Column="1" Background="#E4E4E0" />
 
-            <!-- Selected run -->
-            <DockPanel Grid.Column="2" IsVisible="{Binding HasSelection}">
-                <Border DockPanel.Dock="Top" Padding="20,14" BorderBrush="#E4E4E0" BorderThickness="0,0,0,1">
-                    <StackPanel Spacing="4">
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                            <TextBlock Classes="mono" FontSize="16" FontWeight="SemiBold" Text="{Binding SelectedRun.TicketId}" />
-                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding SelectedRun.TicketTitle}" />
-                        </StackPanel>
-                        <TextBlock Classes="muted mono" Text="{Binding SelectedRun.RunId}" />
-                        <TextBlock Classes="muted">
-                            <Run Text="{Binding SelectedRun.AgentLine}" />
-                            <Run Text=" · started " />
-                            <Run Text="{Binding SelectedRun.Started}" />
-                            <Run Text=" · " />
-                            <Run Text="{Binding SelectedRun.Duration}" />
-                            <Run Text=" · " />
-                            <Run Text="{Binding SelectedRun.Activity}" />
-                            <Run Text=" · " />
-                            <Run Text="{Binding SelectedRun.Cost}" />
-                        </TextBlock>
-                        <TextBlock Classes="muted mono">
-                            <Run Text="{Binding SelectedRun.Branch}" FontWeight="SemiBold" Foreground="#2D2D2D" />
-                            <Run Text="  " />
-                            <Run Text="{Binding SelectedRun.Changes}" />
-                        </TextBlock>
-                        <SelectableTextBlock Classes="muted mono" FontSize="12" Foreground="#6B6B6B"
-                                             Text="{Binding SelectedRun.Location}" />
-                    </StackPanel>
-                </Border>
-
-                <ScrollViewer x:Name="LogScroller" Padding="20,10">
-                    <ItemsControl ItemsSource="{Binding Lines}">
+            <!-- ═══ All projects ═══ -->
+            <ScrollViewer Grid.Column="2" IsVisible="{Binding IsAllProjects}" Padding="24,18">
+                <StackPanel Spacing="14">
+                    <TextBlock Classes="title" Text="All projects" />
+                    <TextBlock Classes="muted" IsVisible="{Binding !Projects.Count}" TextWrapping="Wrap"
+                               Text="No projects yet. Add a git repository with “+ Add project”, then put Markdown tickets in its .galley/tickets folder." />
+                    <ItemsControl ItemsSource="{Binding Projects}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel ItemSpacing="12" LineSpacing="12" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:EventLineViewModel">
-                                <Grid ColumnDefinitions="70,18,*" Margin="0,1">
-                                    <TextBlock Classes="muted mono" Text="{Binding Time}" />
-                                    <TextBlock Grid.Column="1" Classes="marker mono" Classes.error="{Binding IsError}"
-                                               Text="{Binding Marker}" />
-                                    <TextBlock Grid.Column="2" Classes="line mono" TextWrapping="Wrap"
-                                               IsVisible="{Binding !IsMessage}"
-                                               Classes.tool="{Binding IsTool}"
-                                               Classes.error="{Binding IsError}"
-                                               Classes.summary="{Binding IsSummary}"
-                                               Classes.info="{Binding !IsTool}"
-                                               Text="{Binding Text}" />
-                                    <Border Grid.Column="2" Classes="message" IsVisible="{Binding IsMessage}">
-                                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
-                                    </Border>
-                                </Grid>
+                            <DataTemplate x:DataType="vm:ProjectViewModel">
+                                <Button Classes="card" Width="300"
+                                        Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).SelectProjectCommand}"
+                                        CommandParameter="{Binding}">
+                                    <StackPanel Spacing="8">
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Classes="pill needs" IsVisible="{Binding HasNeedsYou}">
+                                                <TextBlock Text="{Binding NeedsYou, StringFormat='{}{0} need you'}" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                        <TextBlock Classes="muted mono" FontSize="11" Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                                        <Grid ColumnDefinitions="*,*,*,*">
+                                            <StackPanel Grid.Column="0"><TextBlock FontSize="18" FontWeight="SemiBold" Text="{Binding Running}" /><TextBlock Classes="muted" Text="running" /></StackPanel>
+                                            <StackPanel Grid.Column="1"><TextBlock FontSize="18" FontWeight="SemiBold" Text="{Binding NeedsYou}" /><TextBlock Classes="muted" Text="need you" /></StackPanel>
+                                            <StackPanel Grid.Column="2"><TextBlock FontSize="18" FontWeight="SemiBold" Text="{Binding Planned}" /><TextBlock Classes="muted" Text="planned" /></StackPanel>
+                                            <StackPanel Grid.Column="3"><TextBlock FontSize="18" FontWeight="SemiBold" Text="{Binding Failed}" /><TextBlock Classes="muted" Text="failed" /></StackPanel>
+                                        </Grid>
+                                        <TextBlock Classes="muted mono" Text="{Binding CostToday}" />
+                                    </StackPanel>
+                                </Button>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </ScrollViewer>
-            </DockPanel>
+
+                    <TextBlock Classes="caps" Text="NEEDS YOU · ALL PROJECTS" Margin="0,12,0,0" />
+                    <TextBlock Classes="muted" Text="Nothing waiting on you." IsVisible="{Binding !NeedsYouRows.Count}" />
+                    <Border Background="White" BorderBrush="#E4E4E0" BorderThickness="1" CornerRadius="6"
+                            IsVisible="{Binding NeedsYouRows.Count}">
+                        <ItemsControl ItemsSource="{Binding NeedsYouRows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PlanRowViewModel">
+                                    <Button Classes="row"
+                                            Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).OpenCommand}"
+                                            CommandParameter="{Binding}">
+                                        <Grid ColumnDefinitions="140,80,*,Auto,Auto" ColumnSpacing="12">
+                                            <TextBlock Classes="muted" Text="{Binding ProjectName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Classes="mono" FontWeight="SemiBold" Text="{Binding TicketId}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="3" Classes="muted" Text="{Binding When}" VerticalAlignment="Center" />
+                                            <Border Grid.Column="4" Classes="pill needs"><TextBlock Text="{Binding StateText}" /></Border>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- ═══ One project: plan + ticket ═══ -->
+            <Grid Grid.Column="2" IsVisible="{Binding IsProjectView}" ColumnDefinitions="480,1,*">
+                <DockPanel Grid.Column="0">
+                    <StackPanel DockPanel.Dock="Top" Margin="20,16,20,8" Spacing="3">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Classes="muted mono" Text="{Binding SelectedProject.CostToday}" VerticalAlignment="Bottom" />
+                            <TextBlock Classes="title" Text="{Binding SelectedProject.Name}" />
+                        </DockPanel>
+                        <TextBlock Classes="muted mono" FontSize="11" Text="{Binding SelectedProject.Path}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="muted" Text="{Binding SelectedProject.Hint}" TextWrapping="Wrap"
+                                   IsVisible="{Binding SelectedProject.Hint, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,8,0,0" />
+                        <TextBlock Foreground="#A8321F" FontSize="12" Text="{Binding SelectedProject.BrokenFilesText}" TextWrapping="Wrap"
+                                   IsVisible="{Binding SelectedProject.BrokenFilesText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    </StackPanel>
+                    <ListBox Classes="plan" ItemsSource="{Binding SelectedProject.Rows}" SelectedItem="{Binding SelectedRow}"
+                             Background="Transparent" Margin="8,0,8,8">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:PlanRowViewModel">
+                                <Panel>
+                                    <TextBlock Classes="caps" Text="{Binding Header}" IsVisible="{Binding IsHeader}" Margin="0,10,0,0" />
+                                    <Grid IsVisible="{Binding IsTicket}" ColumnDefinitions="72,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8">
+                                        <TextBlock Classes="mono" FontWeight="SemiBold" Text="{Binding TicketId}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <Border Grid.Column="2" Classes="pill"
+                                                Classes.needs="{Binding IsNeedsYou}"
+                                                Classes.running="{Binding IsRunning}"
+                                                Classes.failed="{Binding IsFailed}"
+                                                Classes.abandoned="{Binding IsAbandoned}">
+                                            <TextBlock Text="{Binding StateText}" />
+                                        </Border>
+                                        <TextBlock Grid.Row="1" Grid.Column="1" Classes="muted" Margin="0,2,0,0">
+                                            <Run Text="{Binding When}" />
+                                            <Run Text="  " />
+                                            <Run Text="{Binding Runs}" />
+                                        </TextBlock>
+                                        <TextBlock Grid.Row="1" Grid.Column="2" Classes="muted mono" Text="{Binding Cost}" HorizontalAlignment="Right" Margin="0,2,0,0" />
+                                    </Grid>
+                                </Panel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+
+                <Border Grid.Column="1" Background="#E4E4E0" />
+
+                <!-- Ticket detail -->
+                <DockPanel Grid.Column="2" IsVisible="{Binding HasTicket}">
+                    <Border DockPanel.Dock="Top" Padding="20,14" BorderBrush="#E4E4E0" BorderThickness="0,0,0,1">
+                        <StackPanel Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock Classes="mono" FontSize="16" FontWeight="SemiBold" Text="{Binding SelectedRow.TicketId}" />
+                                <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding SelectedRow.Title}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock Classes="muted mono" FontSize="11" Text="{Binding TicketSource}" TextTrimming="CharacterEllipsis" />
+
+                            <StackPanel IsVisible="{Binding HasIntent}" Spacing="2" Margin="0,6,0,0">
+                                <TextBlock Classes="caps" Text="INTENT" />
+                                <ItemsControl ItemsSource="{Binding TicketIntent}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <TextBlock TextWrapping="Wrap" Text="{Binding StringFormat='•  {0}'}" Margin="0,1" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <TextBlock Classes="muted" Text="Not run yet." IsVisible="{Binding !TicketRuns.Count}" Margin="0,6,0,0" />
+
+                            <StackPanel IsVisible="{Binding HasRun}" Spacing="4" Margin="0,8,0,0">
+                                <DockPanel>
+                                    <TextBlock Classes="caps" Text="RUN" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <ComboBox ItemsSource="{Binding TicketRuns}" SelectedItem="{Binding SelectedRun}" MinWidth="360">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:RunItemViewModel">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <Border Classes="pill"
+                                                            Classes.running="{Binding IsRunning}"
+                                                            Classes.completed="{Binding IsCompleted}"
+                                                            Classes.failed="{Binding IsFailed}"
+                                                            Classes.abandoned="{Binding IsAbandoned}">
+                                                        <TextBlock Text="{Binding StatusText}" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Started}" VerticalAlignment="Center" />
+                                                    <TextBlock Classes="muted mono" Text="{Binding Duration}" VerticalAlignment="Center" />
+                                                    <TextBlock Classes="muted mono" Text="{Binding Cost}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </DockPanel>
+                                <TextBlock Classes="muted">
+                                    <Run Text="{Binding SelectedRun.AgentLine}" />
+                                    <Run Text=" · " />
+                                    <Run Text="{Binding SelectedRun.Activity}" />
+                                    <Run Text=" · " />
+                                    <Run Text="{Binding SelectedRun.Cost}" />
+                                </TextBlock>
+                                <TextBlock Classes="muted mono">
+                                    <Run Text="{Binding SelectedRun.Branch}" FontWeight="SemiBold" Foreground="#2D2D2D" />
+                                    <Run Text="  " />
+                                    <Run Text="{Binding SelectedRun.Changes}" />
+                                </TextBlock>
+                                <SelectableTextBlock Classes="mono" FontSize="11" Foreground="#6B6B6B" Text="{Binding SelectedRun.Location}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <ScrollViewer x:Name="LogScroller" Padding="20,10" IsVisible="{Binding HasRun}">
+                        <ItemsControl ItemsSource="{Binding Lines}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:EventLineViewModel">
+                                    <Grid ColumnDefinitions="70,18,*" Margin="0,1">
+                                        <TextBlock Classes="muted mono" Text="{Binding Time}" />
+                                        <TextBlock Grid.Column="1" Classes="marker mono" Classes.error="{Binding IsError}" Text="{Binding Marker}" />
+                                        <TextBlock Grid.Column="2" Classes="line mono" TextWrapping="Wrap"
+                                                   IsVisible="{Binding !IsMessage}"
+                                                   Classes.tool="{Binding IsTool}"
+                                                   Classes.error="{Binding IsError}"
+                                                   Classes.summary="{Binding IsSummary}"
+                                                   Classes.info="{Binding !IsTool}"
+                                                   Text="{Binding Text}" />
+                                        <Border Grid.Column="2" Classes="message" IsVisible="{Binding IsMessage}">
+                                            <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Grid>
         </Grid>
     </DockPanel>
 </Window>

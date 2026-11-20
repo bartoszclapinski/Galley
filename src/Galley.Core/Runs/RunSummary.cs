@@ -20,6 +20,7 @@ public sealed record RunSummary
     public string? Model { get; init; }
     public required string WorkingDirectory { get; init; }
     public int? HostProcessId { get; init; }
+    public string? RepositoryRoot { get; init; }
     public string? Branch { get; init; }
     public string? WorktreePath { get; init; }
     public string? Commit { get; init; }
@@ -44,7 +45,12 @@ public sealed class RunsProjection
 {
     private readonly Dictionary<string, RunSummary> _runs = [];
 
+    private readonly Dictionary<string, LimitsReported> _limits = [];
+
     public long LastSequence { get; private set; }
+
+    /// <summary>The latest usage limits reported by each agent.</summary>
+    public IReadOnlyDictionary<string, LimitsReported> Limits => _limits;
 
     public IReadOnlyCollection<RunSummary> Runs => _runs.Values;
 
@@ -55,6 +61,12 @@ public sealed class RunsProjection
     {
         LastSequence = Math.Max(LastSequence, stored.Sequence);
         var e = stored.Event;
+
+        if (e is LimitsReported limits
+            && (!_limits.TryGetValue(limits.Agent, out var known) || known.OccurredAt <= limits.OccurredAt))
+        {
+            _limits[limits.Agent] = limits;
+        }
 
         if (e is RunStarted started)
         {
@@ -80,7 +92,7 @@ public sealed class RunsProjection
         run = run with { LastEventAt = e.OccurredAt };
         run = e switch
         {
-            WorktreeCreated w => run with { Branch = w.Branch, WorktreePath = w.Path },
+            WorktreeCreated w => run with { RepositoryRoot = w.RepositoryRoot, Branch = w.Branch, WorktreePath = w.Path },
             AgentSessionStarted s => run with { Model = s.Model ?? run.Model },
             ChangesCommitted c => run with
             {

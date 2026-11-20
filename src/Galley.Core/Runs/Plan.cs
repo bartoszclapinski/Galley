@@ -1,0 +1,127 @@
+using Galley.Core.Projects;
+using Galley.Core.Tickets;
+
+namespace Galley.Core.Runs;
+
+/// <summary>Where a ticket stands, derived from its runs.</summary>
+public enum TicketState
+{
+    /// <summary>The last run finished successfully; its result waits for the owner's judgement.</summary>
+    NeedsYou,
+    Running,
+    Planned,
+    Failed,
+    Stopped,
+
+    /// <summary>The last run is still "running" in the log but its host process is gone.</summary>
+    Abandoned,
+}
+
+/// <summary>One ticket in a project's plan.</summary>
+public sealed record PlanItem
+{
+    public required string TicketId { get; init; }
+    public required string Title { get; init; }
+    public required TicketState State { get; init; }
+
+    /// <summary>The ticket file, or null when only runs remember the ticket (file removed or never in the backlog).</summary>
+    public string? SourcePath { get; init; }
+
+    /// <summary>The ticket's Intent lines (empty when the ticket file is gone).</summary>
+    public IReadOnlyList<string> Intent { get; init; } = [];
+
+    public RunSummary? LatestRun { get; init; }
+    public int RunCount { get; init; }
+    public decimal TotalCostUsd { get; init; }
+}
+
+public static class Plan
+{
+    /// <summary>
+    /// Builds a project's plan from its ticket files and its runs. Tickets that only appear in runs
+    /// are included too, so nothing that ever ran disappears from view.
+    /// </summary>
+    public static IReadOnlyList<PlanItem> Build(
+        IEnumerable<TicketFile> ticketFiles,
+        IEnumerable<RunSummary> projectRuns,
+        Func<RunSummary, bool> isHostAlive)
+    {
+        var runsByTicket = projectRuns
+            .GroupBy(r => r.TicketId)
+            .ToDictionary(g => g.Key, g => g.OrderBy(r => r.StartedAt).ToList());
+
+        var items = new Dictionary<string, PlanItem>();
+        foreach (var file in ticketFiles)
+        {
+            if (file.Ticket is { } ticket && !items.ContainsKey(ticket.Id))
+            {
+                items[ticket.Id] = Item(ticket.Id, ticket.Title, file.Path, runsByTicket.GetValueOrDefault(ticket.Id), isHostAlive)
+                    with { Intent = ticket.Intent };
+            }
+        }
+
+        foreach (var (ticketId, runs) in runsByTicket)
+        {
+            if (!items.ContainsKey(ticketId))
+            {
+                items[ticketId] = Item(ticketId, runs[^1].TicketTitle, null, runs, isHostAlive);
+            }
+        }
+
+        return items.Values.ToList();
+    }
+
+    /// <summary>Runs that belong to a project: started for it, or worktrees of its repository.</summary>
+    public static bool BelongsTo(RunSummary run, string projectPath) =>
+        ProjectPaths.Same(run.RepositoryRoot ?? run.WorkingDirectory, projectPath);
+
+    public static TicketState StateOf(RunSummary? latest, Func<RunSummary, bool> isHostAlive) => latest?.Status switch
+    {
+        null => TicketState.Planned,
+        RunStatus.Running => isHostAlive(latest) ? TicketState.Running : TicketState.Abandoned,
+        RunStatus.Completed => TicketState.NeedsYou,
+        RunStatus.Stopped => TicketState.Stopped,
+        _ => TicketState.Failed,
+    };
+
+    private static PlanItem Item(string ticketId, string title, string? sourcePath, List<RunSummary>? runs, Func<RunSummary, bool> isHostAlive)
+    {
+        var latest = runs?[^1];
+        return new PlanItem
+        {
+            TicketId = ticketId,
+            Title = title,
+            State = StateOf(latest, isHostAlive),
+            SourcePath = sourcePath,
+            LatestRun = latest,
+            RunCount = runs?.Count ?? 0,
+            TotalCostUsd = runs?.Sum(r => r.CostUsd ?? 0) ?? 0,
+        };
+    }
+}
+
+/// <summary>Spending, summed from run summaries.</summary>
+public sealed record CostSummary(decimal TodayUsd, decimal Last7DaysUsd)
+{
+    public static CostSummary Of(IEnumerable<RunSummary> runs, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
+        decimal day = 0, week = 0;
+        foreach (var run in runs)
+        {
+            var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(run.StartedAt, zone).DateTime);
+            var cost = run.CostUsd ?? 0;
+            if (date == today)
+            {
+                day += cost;
+            }
+
+            if (date > today.AddDays(-7) && date <= today)
+            {
+                week += cost;
+            }
+        }
+
+        return new CostSummary(day, week);
+    }
+}

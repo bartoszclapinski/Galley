@@ -1,76 +1,195 @@
 using Galley.Core.Events;
+using Galley.Core.Projects;
+using Galley.Core.Tickets;
 using Galley.Desktop.ViewModels;
 
 namespace Galley.Core.Tests.Desktop;
 
-public sealed class MainWindowViewModelTests
+public sealed class MainWindowViewModelTests : IDisposable
 {
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "galley-vm-tests", Guid.NewGuid().ToString("N"));
     private readonly ListEventLog _log = new();
+    private readonly Dictionary<string, IReadOnlyList<TicketFile>> _tickets = new(StringComparer.OrdinalIgnoreCase);
+    private DateTimeOffset _now = new(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
 
-    private static RunStarted Started(string runId, string ticketId) => new()
+    private string ConfigPath => Path.Combine(_dir, "projects.json");
+    private string Api => Path.Combine(_dir, "api");
+    private string Web => Path.Combine(_dir, "web");
+
+    public void Dispose()
     {
-        RunId = runId, TicketId = ticketId, TicketTitle = "Title " + ticketId, Agent = "claude-code", WorkingDirectory = @"C:\repo",
-    };
+        if (Directory.Exists(_dir))
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+    }
 
-    [Fact]
-    public async Task Shows_newest_run_first_and_selects_it_when_nothing_is_selected()
+    private async Task<MainWindowViewModel> CreateAsync(params string[] projects)
     {
-        _log.Add(Started("r1", "T-1"));
-        _log.Add(Started("r2", "T-2"));
-        var vm = new MainWindowViewModel(_log, "galley.sqlite");
-
+        var config = projects.Aggregate(new GalleyConfig { DailyBudgetUsd = 10m }, (c, p) => c.WithProject(new ProjectConfig { Path = p }));
+        await config.SaveAsync(ConfigPath);
+        var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath,
+            isHostAlive: _ => true,
+            loadTickets: path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []),
+            now: () => _now);
         await vm.RefreshAsync();
+        return vm;
+    }
 
-        Assert.Equal(["T-2", "T-1"], vm.Runs.Select(r => r.TicketId));
-        Assert.Equal("T-2", vm.SelectedRun?.TicketId);
-        Assert.Contains("2 runs · 2 running", vm.StatusText);
+    private void Tickets(string project, params string[] ids) =>
+        _tickets[project] = ids.Select(id => new TicketFile($"{project}/.galley/tickets/{id}.md", new Ticket { Id = id, Title = "Title " + id, Intent = ["works"] }, null)).ToList();
+
+    private void Run(string runId, string project, string ticket, RunOutcome? outcome, decimal cost = 0)
+    {
+        _log.Add(new RunStarted { RunId = runId, OccurredAt = _now, TicketId = ticket, TicketTitle = "Run " + ticket, Agent = "claude-code", WorkingDirectory = project });
+        _log.Add(new WorktreeCreated { RunId = runId, OccurredAt = _now, RepositoryRoot = project, Path = $"/wt/{runId}", Branch = "galley/" + runId, BaseRef = "HEAD", BaseCommit = "b" });
+        _log.Add(new ToolCall { RunId = runId, OccurredAt = _now, ToolCallId = "t", ToolName = "Read", InputJson = """{"file_path":"calc.py"}""" });
+        if (outcome is { } o)
+        {
+            _log.Add(new UsageReported { RunId = runId, OccurredAt = _now, CostUsd = cost });
+            _log.Add(new RunFinished { RunId = runId, OccurredAt = _now, Outcome = o });
+        }
     }
 
     [Fact]
-    public async Task New_events_update_the_run_and_append_to_the_selected_log()
+    public async Task Starts_on_the_overview_with_registered_projects()
     {
-        _log.Add(Started("r1", "T-1"));
-        var vm = new MainWindowViewModel(_log, "galley.sqlite");
-        await vm.RefreshAsync();
-        var appended = 0;
-        vm.LinesAppended += (_, _) => appended++;
+        var vm = await CreateAsync(Api, Web);
 
-        _log.Add(new ToolCall { RunId = "r1", ToolCallId = "a", ToolName = "Read", InputJson = """{"file_path":"C:\\repo\\calc.py"}""" });
-        _log.Add(new ToolResult { RunId = "r1", ToolCallId = "a", Output = "ok" });
-        _log.Add(new RunFinished { RunId = "r1", Outcome = RunOutcome.Completed });
-        await vm.RefreshAsync();
-
-        Assert.Equal(["Run started: T-1 Title T-1", "Read  calc.py", "Completed"], vm.Lines.Select(l => l.Text));
-        Assert.True(vm.SelectedRun!.IsCompleted);
-        Assert.Equal(1, appended);
+        Assert.True(vm.IsAllProjects);
+        Assert.Equal(["api", "web"], vm.Projects.Select(p => p.Name));
+        Assert.All(vm.Projects, p => Assert.True(p.IsRegistered));
     }
 
     [Fact]
-    public async Task Events_of_another_run_do_not_touch_the_selected_log()
+    public async Task Plan_groups_tickets_by_state_with_needs_you_first()
     {
-        _log.Add(Started("r1", "T-1"));
-        var vm = new MainWindowViewModel(_log, "galley.sqlite");
+        Tickets(Api, "T-1", "T-2", "T-3", "T-4");
+        Run("r2", Api, "T-2", RunOutcome.Completed);
+        Run("r3", Api, "T-3", outcome: null);
+        Run("r4", Api, "T-4", RunOutcome.Failed);
+        var vm = await CreateAsync(Api);
+
+        vm.SelectedProject = vm.Projects[0];
+
+        Assert.Equal(
+            ["NEEDS YOU · 1", "T-2", "RUNNING · 1", "T-3", "PLANNED · 1", "T-1", "FAILED OR STOPPED · 1", "T-4"],
+            vm.SelectedProject.Rows.Select(r => r.IsHeader ? r.Header : r.TicketId));
+        Assert.Equal("T-2", vm.SelectedRow?.TicketId); // first ticket is selected
+    }
+
+    [Fact]
+    public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
+    {
+        Tickets(Api, "T-1");
+        Run("old", Api, "T-1", RunOutcome.Failed);
+        _now = _now.AddMinutes(5);
+        Run("new", Api, "T-1", RunOutcome.Completed);
+        var vm = await CreateAsync(Api);
+
+        vm.SelectedProject = vm.Projects[0];
+
+        Assert.Equal(["works"], vm.TicketIntent);
+        Assert.Equal(["new", "old"], vm.TicketRuns.Select(r => r.RunId));
+        Assert.Equal("new", vm.SelectedRun?.RunId);
+        Assert.Contains(vm.Lines, l => l.Text == "Read  calc.py");
+    }
+
+    [Fact]
+    public async Task Selection_survives_refreshes_and_a_new_run_of_the_ticket_takes_over()
+    {
+        Tickets(Api, "T-1", "T-2");
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-2");
+
+        Run("r1", Api, "T-2", outcome: null);
         await vm.RefreshAsync();
 
-        _log.Add(Started("r2", "T-2"));
-        _log.Add(new AgentMessage { RunId = "r2", Text = "hello" });
-        await vm.RefreshAsync();
+        Assert.Equal("T-2", vm.SelectedRow?.TicketId); // T-2 moved from Planned to Running and stayed selected
+        Assert.Equal("r1", vm.SelectedRun?.RunId);
+    }
 
-        Assert.Equal("T-1", vm.SelectedRun?.TicketId);
-        Assert.Single(vm.Lines);
+    [Fact]
+    public async Task Group_headers_cannot_be_selected()
+    {
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
 
-        vm.SelectedRun = vm.Runs.First(r => r.TicketId == "T-2");
-        Assert.Equal(["Run started: T-2 Title T-2", "hello"], vm.Lines.Select(l => l.Text));
+        vm.SelectedRow = vm.SelectedProject.Rows.First(r => r.IsHeader);
+
+        Assert.Equal("T-1", vm.SelectedRow?.TicketId);
+    }
+
+    [Fact]
+    public async Task Overview_lists_tickets_that_need_you_across_projects_and_opens_them()
+    {
+        Tickets(Api, "T-1");
+        Tickets(Web, "W-1");
+        Run("a", Api, "T-1", RunOutcome.Completed);
+        Run("w", Web, "W-1", RunOutcome.Completed);
+        var vm = await CreateAsync(Api, Web);
+
+        Assert.Equal(["T-1", "W-1"], vm.NeedsYouRows.Select(r => r.TicketId).Order());
+
+        vm.OpenCommand.Execute(vm.NeedsYouRows.Single(r => r.TicketId == "W-1"));
+
+        Assert.Equal("web", vm.SelectedProject?.Name);
+        Assert.Equal("W-1", vm.SelectedRow?.TicketId);
+    }
+
+    [Fact]
+    public async Task Repositories_known_only_from_runs_appear_as_unregistered_projects()
+    {
+        Run("x", Web, "X-1", RunOutcome.Completed);
+        var vm = await CreateAsync(Api);
+
+        Assert.Equal(["api", "web"], vm.Projects.Select(p => p.Name));
+        Assert.False(vm.Projects[1].IsRegistered);
+        Assert.Equal("X-1", vm.Projects[1].Items.Single().TicketId);
+    }
+
+    [Fact]
+    public async Task Header_shows_cost_against_the_daily_budget_and_limits()
+    {
+        Run("a", Api, "T-1", RunOutcome.Completed, cost: 2.5m);
+        _log.Add(new LimitsReported
+        {
+            RunId = "a", Agent = "claude-code",
+            Windows = [new LimitWindow { Name = "five_hour", Utilization = 0.62, ResetsAt = _now.AddHours(2) }, new LimitWindow { Name = "seven_day", Utilization = 0.9 }],
+        });
+        var vm = await CreateAsync(Api);
+
+        Assert.Equal("$2.50", vm.CostToday);
+        Assert.Equal("/ $10.00 today", vm.Budget);
+        Assert.Equal(0.25, vm.BudgetFraction, 3);
+        Assert.False(vm.IsOverBudget);
+        Assert.Collection(vm.Limits,
+            l => { Assert.Equal("claude 5h", l.Label); Assert.False(l.IsHigh); Assert.StartsWith("resets ", l.Resets); },
+            l => { Assert.Equal("claude 7d", l.Label); Assert.True(l.IsHigh); });
+    }
+
+    [Fact]
+    public async Task Adding_a_folder_that_is_not_a_repository_is_refused()
+    {
+        var vm = await CreateAsync();
+        Directory.CreateDirectory(Path.Combine(_dir, "plain"));
+
+        var error = await vm.AddProjectAsync(Path.Combine(_dir, "plain"));
+
+        Assert.Contains("not a git repository", error);
+        Assert.Empty((await GalleyConfig.LoadAsync(ConfigPath)).Projects);
     }
 
     [Fact]
     public async Task A_broken_log_is_reported_in_the_status_instead_of_crashing()
     {
-        var vm = new MainWindowViewModel(new BrokenEventLog(), "galley.sqlite");
+        var vm = new MainWindowViewModel(new BrokenEventLog(), "galley.sqlite", ConfigPath, _ => true);
 
         await vm.RefreshAsync();
 
-        Assert.StartsWith("Cannot read the event log", vm.StatusText);
+        Assert.StartsWith("Cannot refresh", vm.StatusText);
     }
 
     private sealed class ListEventLog : IEventLog
