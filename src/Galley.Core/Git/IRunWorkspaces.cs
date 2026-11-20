@@ -22,4 +22,7 @@ public interface IRunWorkspaces
     /// branch. Returns the files left with conflicts (empty when the merge went through cleanly).
     /// </summary>
     Task<IReadOnlyList<string>> MergeBaseBranchAsync(RunWorkspace workspace, string baseBranch, CancellationToken cancellationToken = default);
+
+    /// <summary>The unified diff of everything the workspace's branch changed compared with its base branch.</summary>
+    Task<string> DiffAsync(RunWorkspace workspace, CancellationToken cancellationToken = default);
 }

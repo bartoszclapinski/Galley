@@ -19,6 +19,15 @@ public sealed record ProjectConfig
     /// <summary>Extra tools agents may use without asking, e.g. "Bash(dotnet test:*)".</summary>
     public IReadOnlyList<string> Allow { get; init; } = [];
 
+    /// <summary>
+    /// Command that checks a run's result, e.g. "dotnet test"; run in the worktree after the agent
+    /// finishes. A failing check blocks Merge unless the owner overrides it.
+    /// </summary>
+    public string? Check { get; init; }
+
+    /// <summary>The reviewer's model; null = automatic (a different model than the author's), "off" = no review.</summary>
+    public string? ReviewModel { get; init; }
+
     /// <summary>How pull requests are merged: "merge" (default), "squash" or "rebase".</summary>
     public string MergeMethod { get; init; } = "merge";
 

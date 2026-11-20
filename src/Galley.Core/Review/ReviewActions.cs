@@ -34,8 +34,11 @@ public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests
         return pr;
     }
 
-    /// <summary>Merges the ticket's pull request on GitHub and records the ticket as done.</summary>
-    public async Task MergeAsync(PlanItem item, string method, string decidedBy = "desktop")
+    /// <summary>
+    /// Merges the ticket's pull request on GitHub and records the ticket as done. The note records
+    /// why, e.g. that the owner merged despite a failing check.
+    /// </summary>
+    public async Task MergeAsync(PlanItem item, string method, string decidedBy = "desktop", string? note = null)
     {
         var run = LatestFinishedRun(item);
         var number = item.PullRequestNumber ?? throw new InvalidOperationException($"{item.TicketId} has no pull request to merge.");
@@ -43,7 +46,7 @@ public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests
         await eventLog.AppendAsync(new TicketDecided
         {
             RunId = run.RunId, TicketId = item.TicketId, Decision = TicketDecision.Merged, DecidedBy = decidedBy,
-            PullRequestNumber = number, MergeCommit = mergeCommit,
+            PullRequestNumber = number, MergeCommit = mergeCommit, Note = note,
         });
     }
 
@@ -100,17 +103,63 @@ public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests
         return status;
     }
 
-    /// <summary>The pull request description: what was asked, what the agent reports, and what it cost.</summary>
+    /// <summary>
+    /// The pull request description: what was asked (ticked where the reviewer found it met), the check,
+    /// the reviewer's findings, what the agent reports, and what it cost.
+    /// </summary>
     public static string Description(PlanItem item)
     {
         var run = item.LatestRun;
+        var review = run?.Review is { Error: null } r ? r : null;
         var text = new StringBuilder();
         if (item.Intent.Count > 0)
         {
             text.AppendLine("## Intent").AppendLine();
-            foreach (var line in item.Intent)
+            for (var i = 0; i < item.Intent.Count; i++)
             {
-                text.AppendLine($"- [ ] {line}");
+                var verdict = review?.Intent.ElementAtOrDefault(i);
+                var tick = verdict?.Status == IntentStatus.Met ? "x" : " ";
+                var judged = verdict is null ? "" : $" — _{verdict.Status.ToString().ToLowerInvariant()}: {verdict.Reason}_";
+                text.AppendLine($"- [{tick}] {item.Intent[i]}{judged}");
+            }
+
+            text.AppendLine();
+        }
+
+        if (run?.Check is { } check)
+        {
+            text.AppendLine("## Check").AppendLine()
+                .AppendLine($"`{check.Command}` {(check.Passed ? "passed" : "**failed**")} ({(check.DurationMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)} s)");
+            if (!check.Passed && check.Output.Length > 0)
+            {
+                text.AppendLine().AppendLine("```").AppendLine(check.Output).AppendLine("```");
+            }
+
+            text.AppendLine();
+        }
+
+        if (run?.Review is { } reviewed)
+        {
+            text.AppendLine($"## Review ({reviewed.Model ?? reviewed.Agent})").AppendLine();
+            if (reviewed.Error is not null)
+            {
+                text.AppendLine($"No review: {reviewed.Error}");
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(reviewed.Summary))
+                {
+                    text.AppendLine(reviewed.Summary);
+                }
+
+                if (reviewed.Findings.Count > 0)
+                {
+                    text.AppendLine();
+                    foreach (var finding in reviewed.Findings)
+                    {
+                        text.AppendLine($"- {finding}");
+                    }
+                }
             }
 
             text.AppendLine();

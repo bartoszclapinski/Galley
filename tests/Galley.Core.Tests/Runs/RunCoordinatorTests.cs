@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Galley.Core.Agents;
 using Galley.Core.Events;
 using Galley.Core.Git;
+using Galley.Core.Review;
 using Galley.Core.Runs;
 using Galley.Core.Tickets;
 
@@ -241,16 +242,163 @@ public sealed class RunCoordinatorTests
         Assert.DoesNotContain("Intent line", RunCoordinator.BuildPrompt(Ticket with { Intent = [], Body = "Tidy up." }));
     }
 
-    private sealed class FakeAdapter(Func<string, RunEvent[]> events, Action? beforeEvents = null) : IAgentAdapter
+    // ── Check and review ──────────────────────────────────────────────────────
+
+    private const string ReviewJson = """
+        {"intent":[{"line":1,"status":"met","reason":"sub is in calc.py"}],"findings":["No test for negatives."],"summary":"Fine."}
+        """;
+
+    private static FakeAdapter AuthorAndReviewer(decimal authorCost = 0.10m, string reviewAnswer = ReviewJson) => new(
+        id => [
+            new UsageReported { RunId = id, CostUsd = authorCost },
+            new RunFinished { RunId = id, Outcome = RunOutcome.Completed },
+        ],
+        review: id => [
+            new AgentSessionStarted { RunId = id, SessionId = "s", Model = "claude-sonnet-x" },
+            new AgentMessage { RunId = id, Text = "looking" },
+            new UsageReported { RunId = id, CostUsd = 0.03m },
+            new RunFinished { RunId = id, Outcome = RunOutcome.Completed, Summary = reviewAnswer },
+        ]);
+
+    [Fact]
+    public async Task A_completed_run_is_checked_then_reviewed_before_it_finishes()
     {
-        public AgentRunRequest? LastRequest { get; private set; }
+        var checks = new FakeChecks(passed: false);
+        var adapter = AuthorAndReviewer();
+        var coordinator = new RunCoordinator(_log, adapter, _workspaces, "home", checks: checks);
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { Check = "dotnet test", ReviewModel = "sonnet" }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Equal(("dotnet test", FakeWorkspaces.WorktreePath), checks.Ran);
+        Assert.Contains("Galley runs the project's check `dotnet test`", adapter.Requests[0].Prompt);
+        var types = events.Select(e => e.GetType().Name).ToList();
+        Assert.Equal(["ChangesCommitted", "CheckFinished", "ReviewFinished", "RunFinished"], types.Skip(types.IndexOf("ChangesCommitted")));
+        Assert.DoesNotContain(events, e => e is AgentMessage { Text: "looking" }); // the reviewer's chatter is not recorded
+
+        var review = Assert.Single(events.OfType<ReviewFinished>());
+        Assert.Equal(("claude-sonnet-x", 0.03m), (review.Model, review.CostUsd));
+        Assert.Equal(IntentStatus.Met, Assert.Single(review.Intent).Status);
+        Assert.Equal(["No test for negatives."], review.Findings);
+        Assert.Contains("FAILED", adapter.Requests[1].Prompt); // the reviewer knows the check failed
+    }
+
+    [Fact]
+    public async Task The_reviewer_is_read_only_answers_in_json_and_spends_only_what_is_left_of_the_budget()
+    {
+        var adapter = AuthorAndReviewer(authorCost: 0.20m);
+
+        await Coordinator(adapter).RunAsync(Ticket, Settings with { ReviewModel = "sonnet" }).ToListAsync();
+
+        var review = adapter.Requests[1];
+        Assert.True(review.ReadOnly);
+        Assert.Equal(IntentReview.Schema, review.OutputSchema);
+        Assert.Equal("sonnet", review.Model);
+        Assert.Equal(0.30m, review.MaxBudgetUsd);
+        Assert.Equal(FakeWorkspaces.WorktreePath, review.WorkingDirectory);
+        Assert.Contains("+def sub", review.Prompt);
+        Assert.Contains("1. sub(5, 3) returns 2", review.Prompt);
+        Assert.Equal(Path.Combine("home", "runs", review.RunId, "review.ndjson"), review.NativeLogPath);
+    }
+
+    [Fact]
+    public async Task No_review_when_the_budget_is_used_up_and_the_reason_is_recorded()
+    {
+        var adapter = AuthorAndReviewer(authorCost: 0.48m);
+
+        var events = (await Coordinator(adapter).RunAsync(Ticket, Settings with { ReviewModel = "sonnet" }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Single(adapter.Requests);
+        Assert.Contains("Skipped", Assert.Single(events.OfType<ReviewFinished>()).Error);
+    }
+
+    [Fact]
+    public async Task An_unreadable_review_answer_is_recorded_as_an_error()
+    {
+        var adapter = AuthorAndReviewer(reviewAnswer: "I think it is fine");
+
+        var events = (await Coordinator(adapter).RunAsync(Ticket, Settings with { ReviewModel = "sonnet" }).ToListAsync()).Select(s => s.Event).ToList();
+
+        var review = Assert.Single(events.OfType<ReviewFinished>());
+        Assert.NotNull(review.Error);
+        Assert.Equal(0.03m, review.CostUsd);
+    }
+
+    [Fact]
+    public async Task Nothing_changed_means_nothing_to_review()
+    {
+        _workspaces.Diff = "";
+        var adapter = AuthorAndReviewer();
+
+        var events = (await Coordinator(adapter).RunAsync(Ticket, Settings with { ReviewModel = "sonnet" }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Single(adapter.Requests);
+        Assert.DoesNotContain(events, e => e is ReviewFinished);
+    }
+
+    [Theory]
+    [InlineData(RunOutcome.Failed)]
+    [InlineData(RunOutcome.Stopped)]
+    public async Task Unfinished_work_is_neither_checked_nor_reviewed(RunOutcome outcome)
+    {
+        var checks = new FakeChecks(passed: true);
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = outcome }]);
+        var coordinator = new RunCoordinator(_log, adapter, _workspaces, "home", checks: checks);
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { Check = "dotnet test", ReviewModel = "sonnet" }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Null(checks.Ran);
+        Assert.Single(adapter.Requests);
+        Assert.DoesNotContain(events, e => e is CheckFinished or ReviewFinished);
+    }
+
+    [Fact]
+    public void A_later_round_hears_about_the_failed_check_and_the_reviewers_objections()
+    {
+        var resume = Round2(@"C:\wt") with
+        {
+            PreviousCheck = new CheckFinished { RunId = "p", Command = "pytest", Passed = false, ExitCode = 1, Output = "FAILED test_sub" },
+            PreviousReview = new ReviewFinished
+            {
+                RunId = "p", Agent = "claude-code",
+                Intent = [
+                    new IntentVerdict { Line = "sub(5, 3) returns 2", Status = IntentStatus.Partly, Reason = "Returns 2.0." },
+                    new IntentVerdict { Line = "fine line", Status = IntentStatus.Met, Reason = "ok" },
+                ],
+                Findings = ["calc.pyc was committed."],
+            },
+        };
+
+        var prompt = RunCoordinator.BuildPrompt(Ticket, resume);
+
+        Assert.Contains("`pytest` failed", prompt);
+        Assert.Contains("FAILED test_sub", prompt);
+        Assert.Contains("Intent \"sub(5, 3) returns 2\": partly. Returns 2.0.", prompt);
+        Assert.DoesNotContain("fine line", prompt);
+        Assert.Contains("- calc.pyc was committed.", prompt);
+    }
+
+    private sealed class FakeChecks(bool passed) : ICheckRunner
+    {
+        public (string Command, string Directory)? Ran { get; private set; }
+
+        public Task<CheckFinished> RunAsync(string runId, string command, string workingDirectory, CancellationToken cancellationToken = default)
+        {
+            Ran = (command, workingDirectory);
+            return Task.FromResult(new CheckFinished { RunId = runId, Command = command, Passed = passed, ExitCode = passed ? 0 : 1, Output = "1 failed" });
+        }
+    }
+
+    private sealed class FakeAdapter(Func<string, RunEvent[]> events, Action? beforeEvents = null, Func<string, RunEvent[]>? review = null) : IAgentAdapter
+    {
+        public List<AgentRunRequest> Requests { get; } = [];
+        public AgentRunRequest? LastRequest => Requests.LastOrDefault();
         public string Name => "fake";
 
         public async IAsyncEnumerable<RunEvent> RunAsync(AgentRunRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            LastRequest = request;
+            Requests.Add(request);
             beforeEvents?.Invoke();
-            foreach (var e in events(request.RunId))
+            foreach (var e in (request.ReadOnly && review is not null ? review : events)(request.RunId))
             {
                 await Task.Yield();
                 yield return e;
@@ -321,6 +469,10 @@ public sealed class RunCoordinatorTests
             CommitMessage = message;
             return CommitError is not null ? throw new GitException(CommitError) : Task.FromResult(NextCommit);
         }
+
+        public string Diff { get; set; } = "diff --git a/calc.py b/calc.py\n+def sub(a, b):";
+
+        public Task<string> DiffAsync(RunWorkspace workspace, CancellationToken cancellationToken = default) => Task.FromResult(Diff);
 
         public List<string> MergedBaseBranches { get; } = [];
         public IReadOnlyList<string> NextConflicts { get; set; } = [];

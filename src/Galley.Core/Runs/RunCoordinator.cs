@@ -3,6 +3,7 @@ using System.Text;
 using Galley.Core.Agents;
 using Galley.Core.Events;
 using Galley.Core.Git;
+using Galley.Core.Review;
 using Galley.Core.Tickets;
 
 namespace Galley.Core.Runs;
@@ -23,6 +24,12 @@ public sealed record RunSettings
 
     /// <summary>Set when the owner sent earlier work back: the run continues on the same branch.</summary>
     public ContinueRun? Continue { get; init; }
+
+    /// <summary>The project's check command (e.g. "dotnet test"), run in the worktree after the agent finishes.</summary>
+    public string? Check { get; init; }
+
+    /// <summary>Model of the reviewer that judges the result against the Intent; null = no review.</summary>
+    public string? ReviewModel { get; init; }
 }
 
 /// <summary>A later round of a ticket: same worktree and branch, plus the owner's note.</summary>
@@ -38,12 +45,18 @@ public sealed record ContinueRun
 
     /// <summary>Push the new commits when done (the branch already has a pull request).</summary>
     public bool PushWhenDone { get; init; }
+
+    /// <summary>What the check and the reviewer said about the previous round, passed on to the agent.</summary>
+    public CheckFinished? PreviousCheck { get; init; }
+
+    public ReviewFinished? PreviousReview { get; init; }
 }
 
 /// <summary>
 /// Runs an agent on a ticket in its own worktree: records every event in the log first, then
 /// hands it on (e.g. to the terminal), so whatever is shown is exactly what is stored.
 /// When the agent stops, every change is committed on the run's branch, so nothing is lost.
+/// A completed run is then checked: the project's check command, then a read-only reviewer.
 /// </summary>
 public sealed class RunCoordinator(
     IEventLog eventLog,
@@ -51,9 +64,11 @@ public sealed class RunCoordinator(
     IRunWorkspaces workspaces,
     string galleyHome,
     TimeSpan? stopPollInterval = null,
-    IPullRequests? pullRequests = null)
+    IPullRequests? pullRequests = null,
+    ICheckRunner? checks = null)
 {
     private readonly TimeSpan _stopPollInterval = stopPollInterval ?? TimeSpan.FromSeconds(1);
+    private readonly ICheckRunner _checks = checks ?? new ShellCheckRunner();
 
     public async IAsyncEnumerable<StoredEvent> RunAsync(
         Ticket ticket,
@@ -131,7 +146,7 @@ public sealed class RunCoordinator(
             var request = new AgentRunRequest
             {
                 RunId = runId,
-                Prompt = BuildPrompt(ticket, resume, conflicts),
+                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check),
                 WorkingDirectory = workspace.Path,
                 Model = settings.Model,
                 MaxBudgetUsd = settings.MaxBudgetUsd,
@@ -139,6 +154,7 @@ public sealed class RunCoordinator(
             };
 
             RunFinished? finished = null;
+            decimal authorCost = 0;
             await foreach (var @event in adapter.RunAsync(request, stop.Token).WithCancellation(CancellationToken.None))
             {
                 if (@event is RunFinished f)
@@ -147,12 +163,14 @@ public sealed class RunCoordinator(
                     continue;
                 }
 
+                if (@event is UsageReported { CostUsd: { } cost })
+                {
+                    authorCost = cost;
+                }
+
                 // Recording is not cancellable: once the agent produced an event, it belongs in the log.
                 yield return await RecordAsync(@event);
             }
-
-            await watcherDone.CancelAsync();
-            await watcher;
 
             finished ??= new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = "The agent ended without reporting a result." };
 
@@ -212,6 +230,29 @@ public sealed class RunCoordinator(
                 }
             }
 
+            // Checks only make sense for work the agent finished; a stop request skips them.
+            if (finished.Outcome == RunOutcome.Completed && !stop.IsCancellationRequested)
+            {
+                CheckFinished? check = null;
+                if (!string.IsNullOrWhiteSpace(settings.Check))
+                {
+                    check = await _checks.RunAsync(runId, settings.Check.Trim(), workspace.Path, stop.Token);
+                    if (!stop.IsCancellationRequested)
+                    {
+                        yield return await RecordAsync(check);
+                    }
+                }
+
+                if (settings.ReviewModel is { } reviewModel && !stop.IsCancellationRequested
+                    && await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, stop.Token) is { } review)
+                {
+                    yield return await RecordAsync(review);
+                }
+            }
+
+            await watcherDone.CancelAsync();
+            await watcher;
+
             yield return await RecordAsync(finished with { OccurredAt = DateTimeOffset.UtcNow });
         }
         finally
@@ -221,7 +262,7 @@ public sealed class RunCoordinator(
         }
     }
 
-    public static string BuildPrompt(Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null)
+    public static string BuildPrompt(Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are working on ticket {ticket.Id}: {ticket.Title}")
@@ -236,6 +277,31 @@ public sealed class RunCoordinator(
             if (!string.IsNullOrWhiteSpace(resume.Note))
             {
                 prompt.AppendLine("The owner's note:").AppendLine(resume.Note.Trim());
+            }
+
+            if (resume.PreviousCheck is { Passed: false } failed)
+            {
+                prompt.AppendLine()
+                    .AppendLine($"The project's check `{failed.Command}` failed after the previous round. Its last output lines:")
+                    .AppendLine("```").AppendLine(failed.Output).AppendLine("```");
+            }
+
+            if (resume.PreviousReview is { Error: null } review)
+            {
+                var open = review.Intent.Where(v => v.Status != IntentStatus.Met).ToList();
+                if (open.Count > 0 || review.Findings.Count > 0)
+                {
+                    prompt.AppendLine().AppendLine("A reviewer checked the previous round:");
+                    foreach (var verdict in open)
+                    {
+                        prompt.AppendLine($"- Intent \"{verdict.Line}\": {verdict.Status.ToString().ToLowerInvariant()}. {verdict.Reason}".TrimEnd());
+                    }
+
+                    foreach (var finding in review.Findings)
+                    {
+                        prompt.AppendLine($"- {finding}");
+                    }
+                }
             }
         }
 
@@ -254,10 +320,80 @@ public sealed class RunCoordinator(
                 .AppendLine("When you finish, list each Intent line and say whether it is met, partly met or missed, and how you checked it.");
         }
 
+        if (!string.IsNullOrWhiteSpace(check))
+        {
+            prompt.AppendLine()
+                .AppendLine($"When you finish, Galley runs the project's check `{check.Trim()}`; the work is accepted only if it passes.");
+        }
+
         prompt.AppendLine()
             .AppendLine("Do not commit: Galley commits your changes on this run's branch when you finish.");
 
         return prompt.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Runs the reviewer: the same kind of agent, on another model, read-only, answering in a fixed JSON
+    /// shape. Its own messages are not recorded; only its verdict is. It spends what is left of the run's
+    /// budget, never more. Returns null when there is nothing to review or the run was stopped.
+    /// </summary>
+    private async Task<ReviewFinished?> ReviewAsync(
+        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal budget, CheckFinished? check, CancellationToken stop)
+    {
+        if (budget < IntentReview.MinBudgetUsd)
+        {
+            return IntentReview.Failed(runId, adapter.Name, model, null,
+                $"Skipped: only ${Math.Max(budget, 0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} of the run's budget was left for the review.");
+        }
+
+        string diff;
+        try
+        {
+            diff = await workspaces.DiffAsync(workspace, CancellationToken.None);
+        }
+        catch (GitException e)
+        {
+            return IntentReview.Failed(runId, adapter.Name, model, null, $"Could not read the changes: {e.Message}");
+        }
+
+        if (diff.Trim().Length == 0)
+        {
+            return null;
+        }
+
+        var request = new AgentRunRequest
+        {
+            RunId = runId,
+            Prompt = IntentReview.BuildPrompt(ticket, diff, check),
+            WorkingDirectory = workspace.Path,
+            Model = model,
+            MaxBudgetUsd = budget,
+            NativeLogPath = Path.Combine(galleyHome, "runs", runId, "review.ndjson"),
+            ReadOnly = true,
+            OutputSchema = IntentReview.Schema,
+        };
+
+        RunFinished? end = null;
+        decimal? cost = null;
+        var actualModel = model;
+        await foreach (var @event in adapter.RunAsync(request, stop).WithCancellation(CancellationToken.None))
+        {
+            switch (@event)
+            {
+                case AgentSessionStarted { Model: { } m }: actualModel = m; break;
+                case UsageReported u: cost = u.CostUsd; break;
+                case RunFinished f: end = f; break;
+            }
+        }
+
+        if (stop.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        return end is { Outcome: RunOutcome.Completed, Summary: { Length: > 0 } json }
+            ? IntentReview.Parse(runId, adapter.Name, actualModel, ticket.Intent, json, cost)
+            : IntentReview.Failed(runId, adapter.Name, actualModel, cost, end?.Error ?? "The reviewer ended without an answer.");
     }
 
     private async Task WatchForStopRequestAsync(string runId, long afterSequence, CancellationTokenSource stop, CancellationToken done)

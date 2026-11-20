@@ -100,7 +100,7 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         vm.SelectedProject = vm.Projects[0];
 
-        Assert.Equal(["works"], vm.TicketIntent);
+        Assert.Equal(["works"], vm.TicketIntent.Select(l => l.Text));
         Assert.Equal(["new", "old"], vm.TicketRuns.Select(r => r.RunId));
         Assert.Equal("new", vm.SelectedRun?.RunId);
         Assert.Contains(vm.Lines, l => l.Text == "Read  calc.py");
@@ -210,6 +210,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal($"{Api}/.galley/tickets/T-1.md", request.TicketPath);
         Assert.Equal(Api, request.ProjectPath);
         Assert.Equal(("sonnet", 0.75m), (request.Model, request.BudgetUsd));
+        Assert.Equal("opus", request.ReviewModel); // automatic: a different model than the author's
         Assert.Equal(["Bash(dotnet test:*)"], request.Allow);
         Assert.StartsWith("Starting T-1", vm.StatusText);
     }
@@ -271,6 +272,27 @@ public sealed class MainWindowViewModelTests : IDisposable
         });
 
         Assert.Equal(["run", "/p/.galley/tickets/T-1.md", "--cwd", "/p", "--budget", "0.5", "--model", "haiku", "--allow", "Bash(npm test:*)"], args);
+    }
+
+    [Fact]
+    public async Task The_reviewer_model_is_prefilled_from_the_project_shown_when_automatic_and_passed_to_the_run()
+    {
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "haiku", ReviewModel = "opus" });
+        vm.SelectedProject = vm.Projects[0];
+        Assert.Equal("opus", vm.StartReviewModel);
+
+        vm.StartReviewModel = "";
+        Assert.Equal("auto: sonnet", vm.ReviewModelPlaceholder);
+        vm.StartRunCommand.Execute(null);
+        Assert.Equal("sonnet", _launcher.Started[^1].ReviewModel);
+
+        vm.StartReviewModel = "off";
+        vm.StartRunCommand.Execute(null);
+        Assert.Equal("off", _launcher.Started[^1].ReviewModel);
+
+        var args = ProcessRunLauncher.BuildArguments(_launcher.Started[^1]);
+        Assert.Equal("off", args[args.ToList().IndexOf("--review-model") + 1]);
     }
 
     // ── Review ────────────────────────────────────────────────────────────────
@@ -403,6 +425,54 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         Assert.Null(vm.ConfirmText);
         Assert.Single(_github.Merged);
+    }
+
+    [Fact]
+    public async Task The_reviewers_verdicts_and_the_check_are_shown_with_the_decision()
+    {
+        Finished(pullRequest: 5);
+        _log.Add(new CheckFinished { RunId = "r1", OccurredAt = _now, Command = "npm test", Passed = true, ExitCode = 0, DurationMs = 2300 });
+        _log.Add(new ReviewFinished
+        {
+            RunId = "r1", OccurredAt = _now, Agent = "claude-code", Model = "sonnet", CostUsd = 0.04m, Summary = "Good.",
+            Intent = [new IntentVerdict { Line = "works", Status = IntentStatus.Partly, Reason = "No test." }],
+            Findings = ["Leftover debug print."],
+        });
+        var vm = await OnTicketAsync();
+
+        var line = Assert.Single(vm.TicketIntent);
+        Assert.Equal(("works", "partly", "No test."), (line.Text, line.StatusText, line.Reason));
+        Assert.Equal("Check passed · npm test · 2.3 s", vm.CheckText);
+        Assert.StartsWith("Review by sonnet · $0.04 · 0/1 intent lines met", vm.ReviewText);
+        Assert.Equal(["Leftover debug print."], vm.ReviewFindings);
+        Assert.Equal("Merge", vm.MergeLabel);
+    }
+
+    [Fact]
+    public async Task A_failed_check_does_not_block_merge_but_always_asks_and_is_recorded()
+    {
+        Finished(pullRequest: 5);
+        _log.Add(new CheckFinished { RunId = "r1", OccurredAt = _now, Command = "npm test", Passed = false, ExitCode = 1, Output = "1 failing" });
+        Tickets(Api, "T-1");
+        await new GalleyConfig { Confirm = new ConfirmSettings { Merge = false } }.WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
+        var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
+            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add);
+        await vm.RefreshAsync();
+        vm.SelectedProject = vm.Projects[0];
+
+        Assert.True(vm.CanMerge);
+        Assert.Equal("Merge anyway", vm.MergeLabel);
+        Assert.Contains("check failed", vm.MergeBlockedReason);
+        Assert.True(vm.HasCheckOutput);
+
+        await vm.MergeCommand.ExecuteAsync(null);
+        Assert.Contains("FAILED", vm.ConfirmText); // asked although merge confirmations are off
+        Assert.Empty(_github.Merged);
+
+        await vm.ConfirmCommand.ExecuteAsync(null);
+
+        Assert.Single(_github.Merged);
+        Assert.Contains(_log.Events, e => e.Event is TicketDecided { Decision: TicketDecision.Merged, Note: "Merged although the check npm test failed." });
     }
 
     [Fact]

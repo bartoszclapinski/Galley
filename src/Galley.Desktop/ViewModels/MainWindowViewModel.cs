@@ -91,7 +91,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public partial PlanRowViewModel? SelectedRow { get; set; }
 
     public bool HasTicket => SelectedRow is { IsTicket: true };
-    public IReadOnlyList<string> TicketIntent => SelectedRow?.Item?.Intent ?? [];
+    public IReadOnlyList<IntentLineViewModel> TicketIntent => IntentLineViewModel.Of(SelectedRow?.Item);
     public bool HasIntent => TicketIntent.Count > 0;
     public string TicketSource => SelectedRow?.Item?.SourcePath ?? "ticket file not found; known from its runs";
 
@@ -109,8 +109,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Model for the next run; empty = Claude Code's default. Prefilled from the project.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason))]
+    [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason), nameof(ReviewModelPlaceholder))]
     public partial string StartModel { get; set; } = "";
+
+    /// <summary>
+    /// The reviewer's model for the next run, or "off". Empty = automatic: a different model than the
+    /// author's (shown as the placeholder). Prefilled from the project.
+    /// </summary>
+    [ObservableProperty]
+    public partial string StartReviewModel { get; set; } = "";
+
+    public string ReviewModelPlaceholder => "auto: " + IntentReview.ReviewerModel(Trimmed(StartModel), null);
+
+    /// <summary>What the reviewer will actually run on; always passed explicitly, so what the field shows is what runs.</summary>
+    private string? ReviewModelForLaunch => IntentReview.ReviewerModel(Trimmed(StartModel), Trimmed(StartReviewModel)) ?? IntentReview.Off;
+
+    private static string? Trimmed(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>Spending limit for the next run, in USD. Prefilled from the project.</summary>
     [ObservableProperty]
@@ -171,6 +185,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     TicketPath = ticketPath,
                     ProjectPath = SelectedProject.Path,
                     Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
+                    ReviewModel = ReviewModelForLaunch,
                     BudgetUsd = budget,
                     Allow = project.Allow,
                 },
@@ -436,6 +451,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             // Another ticket: prefill run settings from its project, forget the half-made decision.
             StartModel = SelectedProject?.Config?.Model ?? "";
+            StartReviewModel = SelectedProject?.Config?.ReviewModel ?? "";
             StartBudget = (SelectedProject?.Config?.BudgetUsd ?? 1.00m).ToString("0.00", CultureInfo.InvariantCulture);
             DecisionNote = "";
             CancelConfirm();

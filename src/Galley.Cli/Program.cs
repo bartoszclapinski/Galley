@@ -5,6 +5,8 @@ using Galley.Cli;
 using Galley.Core;
 using Galley.Core.Events;
 using Galley.Core.Git;
+using Galley.Core.Projects;
+using Galley.Core.Review;
 using Galley.Core.Runs;
 using Galley.Core.Tickets;
 
@@ -23,11 +25,16 @@ if (args.Length < 2 || args[0] != "run")
           --model <name>    model, e.g. haiku, sonnet, opus (default: Claude Code's default)
           --budget <usd>    spending limit per run (default: 1.00)
           --allow <tool>    extra tool the agent may use without asking, e.g. "Bash(dotnet test:*)"; repeatable
+          --review-model <name>  the reviewer's model, or "off" (default: the project's review_model,
+                            else a different model than the author's)
 
         Sending work back (one ticket):
           --continue <run-id>  continue that run's work on the same branch and worktree (next round)
           --note <text>        the owner's note for the agent
           --merge-base         first merge the latest base branch into the run's branch (to resolve PR conflicts)
+
+        After a completed run, the project's "check" command and a reviewer on another model run
+        automatically, as set for the project in projects.json ("check", "review_model").
 
         GALLEY_HOME sets where Galley keeps its data (default: ~/.galley).
         """);
@@ -102,8 +109,15 @@ if (options.ContinueRunId is { } previousRunId)
         Note = options.Note,
         MergeBaseBranch = options.MergeBase,
         PushWhenDone = sameBranch.Any(r => r.PullRequestNumber is not null),
+        PreviousCheck = previous.Check,
+        PreviousReview = previous.Review,
     };
 }
+
+var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
+var projectPath = resume?.Workspace.RepositoryRoot ?? options.WorkingDirectory;
+var project = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, projectPath));
+
 var claudeOptions = new ClaudeCodeOptions();
 claudeOptions = claudeOptions with { AllowedTools = [.. claudeOptions.AllowedTools, .. options.ExtraTools] };
 var coordinator = new RunCoordinator(
@@ -131,6 +145,8 @@ var settings = new RunSettings
     Model = options.Model,
     MaxBudgetUsd = options.BudgetUsd,
     Continue = resume,
+    Check = project?.Check,
+    ReviewModel = IntentReview.ReviewerModel(options.Model, options.ReviewModel ?? project?.ReviewModel),
 };
 
 var output = new object();
@@ -176,11 +192,12 @@ internal sealed record RunArguments(
     IReadOnlyList<string> ExtraTools,
     string? ContinueRunId,
     string? Note,
-    bool MergeBase)
+    bool MergeBase,
+    string? ReviewModel)
 {
     public static RunArguments Parse(string[] args)
     {
-        string? model = null, baseRef = null, continueRunId = null, note = null;
+        string? model = null, baseRef = null, continueRunId = null, note = null, reviewModel = null;
         var mergeBase = false;
         var tickets = new List<string>();
         var workingDirectory = Directory.GetCurrentDirectory();
@@ -205,6 +222,7 @@ internal sealed record RunArguments(
                 case "--continue": continueRunId = Value(); break;
                 case "--note": note = Value(); break;
                 case "--merge-base": mergeBase = true; break;
+                case "--review-model": reviewModel = Value(); break;
                 case var arg when arg.StartsWith("--", StringComparison.Ordinal): throw new ArgumentException($"unknown option {arg}");
                 case var arg: tickets.Add(arg); break;
             }
@@ -220,6 +238,6 @@ internal sealed record RunArguments(
             throw new ArgumentException($"working directory does not exist: {workingDirectory}");
         }
 
-        return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools, continueRunId, note, mergeBase);
+        return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools, continueRunId, note, mergeBase, reviewModel);
     }
 }

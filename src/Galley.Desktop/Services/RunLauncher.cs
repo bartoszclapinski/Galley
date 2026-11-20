@@ -9,6 +9,10 @@ public sealed record LaunchRequest
     public required string TicketPath { get; init; }
     public required string ProjectPath { get; init; }
     public string? Model { get; init; }
+
+    /// <summary>The reviewer's model, or "off"; null = galley run decides (project setting, else automatic).</summary>
+    public string? ReviewModel { get; init; }
+
     public required decimal BudgetUsd { get; init; }
     public IReadOnlyList<string> Allow { get; init; } = [];
 
@@ -79,6 +83,11 @@ public sealed class ProcessRunLauncher : IRunLauncher
         if (!string.IsNullOrWhiteSpace(request.Model))
         {
             args.AddRange(["--model", request.Model.Trim()]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ReviewModel))
+        {
+            args.AddRange(["--review-model", request.ReviewModel.Trim()]);
         }
 
         foreach (var tool in request.Allow)

@@ -18,6 +18,33 @@ public sealed class ClaudeCodeAdapterTests
         Assert.Contains("Could not start", finished.Error);
     }
 
+    [Fact]
+    public void A_read_only_run_gets_only_reading_tools_and_the_answer_schema()
+    {
+        var adapter = new ClaudeCodeAdapter(new ClaudeCodeOptions { AllowedTools = ["Read", "Edit", "Bash(python:*)"] });
+
+        var args = adapter.BuildStartInfo(Request(".") with { ReadOnly = true, OutputSchema = "{\"type\":\"object\"}" }, Guid.Empty).ArgumentList.ToList();
+
+        Assert.Equal("dontAsk", args[args.IndexOf("--permission-mode") + 1]);
+        Assert.Equal("Read,Grep,Glob", args[args.IndexOf("--tools") + 1]);
+        Assert.Equal("{\"type\":\"object\"}", args[args.IndexOf("--json-schema") + 1]);
+        Assert.DoesNotContain("--allowedTools", args);
+        Assert.DoesNotContain("Edit", args);
+    }
+
+    [Fact]
+    public void A_normal_run_keeps_its_permission_mode_and_allowed_tools_last()
+    {
+        var adapter = new ClaudeCodeAdapter(new ClaudeCodeOptions { AllowedTools = ["Read", "Edit"] });
+
+        var args = adapter.BuildStartInfo(Request("."), Guid.Empty).ArgumentList.ToList();
+
+        Assert.Equal("acceptEdits", args[args.IndexOf("--permission-mode") + 1]);
+        Assert.DoesNotContain("--tools", args);
+        Assert.DoesNotContain("--json-schema", args);
+        Assert.Equal(["--allowedTools", "Read", "Edit"], args[^3..]);
+    }
+
     /// <summary>
     /// Runs the real Claude Code on a throwaway git repo. Costs a few cents, so it only runs
     /// when GALLEY_LIVE_TESTS=1.

@@ -13,6 +13,15 @@ public sealed record AgentRunRequest
 
     /// <summary>If set, the agent's native output is copied here line by line, unchanged.</summary>
     public string? NativeLogPath { get; init; }
+
+    /// <summary>The agent may only read (files, search); it cannot edit files or run commands.</summary>
+    public bool ReadOnly { get; init; }
+
+    /// <summary>
+    /// JSON Schema the agent's final answer must follow; the answer (JSON text) then comes in
+    /// <see cref="RunFinished.Summary"/>.
+    /// </summary>
+    public string? OutputSchema { get; init; }
 }
 
 /// <summary>

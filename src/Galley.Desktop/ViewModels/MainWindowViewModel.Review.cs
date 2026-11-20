@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Galley.Core.Events;
 using Galley.Core.Git;
 using Galley.Core.Review;
 using Galley.Core.Runs;
@@ -40,6 +41,27 @@ public sealed record DiffLineViewModel(string Text, DiffLineKind Kind)
             _ when line.StartsWith('-') => DiffLineKind.Removed,
             _ => DiffLineKind.Context,
         }));
+}
+
+/// <summary>One Intent line with the reviewer's verdict, if the latest run was reviewed.</summary>
+public sealed record IntentLineViewModel(string Text, IntentStatus? Status, string? Reason)
+{
+    public bool IsJudged => Status is not null;
+    public bool IsMet => Status == IntentStatus.Met;
+    public bool IsPartly => Status == IntentStatus.Partly;
+    public bool IsMissed => Status == IntentStatus.Missed;
+    public string StatusText => Status?.ToString().ToLowerInvariant() ?? "";
+    public bool HasReason => !string.IsNullOrWhiteSpace(Reason);
+
+    /// <summary>Verdicts belong to the lines they were given for; if the ticket's Intent changed since, they are not shown.</summary>
+    public static IReadOnlyList<IntentLineViewModel> Of(PlanItem? item)
+    {
+        var verdicts = item?.LatestRun?.Review is { Error: null } review ? review.Intent : [];
+        return (item?.Intent ?? []).Select((line, i) =>
+            verdicts.ElementAtOrDefault(i) is { } v && v.Line == line
+                ? new IntentLineViewModel(line, v.Status, v.Reason)
+                : new IntentLineViewModel(line, null, null)).ToList();
+    }
 }
 
 /// <summary>Review of the selected ticket: its changes, its pull request and the owner's decision.</summary>
@@ -113,9 +135,49 @@ public sealed partial class MainWindowViewModel
 
     public bool CanMerge => !IsBusy && Ticket is { State: TicketState.InReview } && !PullRequestHasConflicts;
 
-    public string? MergeBlockedReason => Ticket is { State: TicketState.InReview } && PullRequestHasConflicts
-        ? "The pull request conflicts with the base branch. Send it back: the agent merges the latest base branch and resolves the conflicts."
+    public string? MergeBlockedReason => Ticket is not { State: TicketState.InReview } ? null
+        : PullRequestHasConflicts ? "The pull request conflicts with the base branch. Send it back: the agent merges the latest base branch and resolves the conflicts."
+        : CheckFailed ? "The check failed. Send it back, or merge anyway: you will be asked to confirm."
         : null;
+
+    public string MergeLabel => CheckFailed ? "Merge anyway" : "Merge";
+
+    // ── Check and reviewer ────────────────────────────────────────────────────
+
+    private CheckFinished? LatestCheck => Ticket?.LatestRun is { Status: not RunStatus.Running } run ? run.Check : null;
+    private ReviewFinished? LatestReview => Ticket?.LatestRun is { Status: not RunStatus.Running } run ? run.Review : null;
+
+    public bool HasCheck => LatestCheck is not null;
+    public bool CheckPassed => LatestCheck?.Passed == true;
+    public bool CheckFailed => LatestCheck is { Passed: false };
+
+    public string CheckText => LatestCheck switch
+    {
+        null => "",
+        { Passed: true } c => $"Check passed · {c.Command} · {Seconds(c.DurationMs)}",
+        { TimedOut: true } c => $"Check timed out · {c.Command} · {Seconds(c.DurationMs)}",
+        { ExitCode: { } code } c => $"Check failed · {c.Command} · exit {code}",
+        var c => $"Check failed · {c.Command}",
+    };
+
+    public string CheckOutput => LatestCheck?.Output ?? "";
+    public bool HasCheckOutput => CheckFailed && CheckOutput.Length > 0;
+
+    public bool HasReview => LatestReview is not null;
+
+    public string ReviewText => LatestReview switch
+    {
+        null => "",
+        { Error: { } error } r => $"No review ({r.Model ?? r.Agent}): {error}",
+        var r => $"Review by {r.Model ?? r.Agent} · {Money(r.CostUsd ?? 0)}"
+            + (r.Intent.Count > 0 ? $" · {r.Intent.Count(v => v.Status == IntentStatus.Met)}/{r.Intent.Count} intent lines met" : "")
+            + (string.IsNullOrWhiteSpace(r.Summary) ? "" : $"\n{r.Summary}"),
+    };
+
+    public IReadOnlyList<string> ReviewFindings => LatestReview?.Findings ?? [];
+    public bool HasReviewFindings => ReviewFindings.Count > 0;
+
+    private static string Seconds(long ms) => (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s";
 
     public bool CanSendBack => !IsBusy && IsOpenForDecision && SendBackBlockedReason is null;
 
@@ -144,14 +206,19 @@ public sealed partial class MainWindowViewModel
             StatusText = $"Opened pull request #{pr.Number}.";
         });
 
+    /// <summary>A failed check never stops the owner, but merging over it always takes a confirmation.</summary>
     [RelayCommand]
-    private Task Merge() => RequestAsync(_config.Confirm.Merge,
-        () => $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. This cannot be undone.",
+    private Task Merge() => RequestAsync(_config.Confirm.Merge || CheckFailed,
+        () => (CheckFailed ? $"The check {LatestCheck!.Command} FAILED. " : "")
+            + $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. This cannot be undone.",
         async () =>
         {
-            await _review.MergeAsync(Ticket!, MergeMethod);
+            var note = CheckFailed ? Join($"Merged although the check {LatestCheck!.Command} failed.", NoteOrNull()) : NoteOrNull();
+            await _review.MergeAsync(Ticket!, MergeMethod, note: note);
             StatusText = $"Merged {Ticket?.TicketId}.";
         });
+
+    private static string Join(string first, string? second) => second is null ? first : $"{first} {second}";
 
     [RelayCommand]
     private Task SendBack() => RequestAsync(_config.Confirm.SendBack,
@@ -168,6 +235,7 @@ public sealed partial class MainWindowViewModel
                     TicketPath = item.SourcePath!,
                     ProjectPath = SelectedProject!.Path,
                     Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
+                    ReviewModel = ReviewModelForLaunch,
                     BudgetUsd = budget,
                     Allow = SelectedProject.Config?.Allow ?? [],
                     ContinueRunId = run.RunId,
@@ -360,7 +428,9 @@ public sealed partial class MainWindowViewModel
     {
         foreach (var name in (string[])[nameof(HasPullRequest), nameof(PullRequestUrl), nameof(PullRequestText), nameof(PullRequestHasConflicts),
                      nameof(HasDecisions), nameof(CanOpenPr), nameof(CanMerge), nameof(MergeBlockedReason), nameof(CanSendBack),
-                     nameof(SendBackBlockedReason), nameof(CanDrop)])
+                     nameof(SendBackBlockedReason), nameof(CanDrop), nameof(MergeLabel), nameof(TicketIntent), nameof(HasIntent),
+                     nameof(HasCheck), nameof(CheckPassed), nameof(CheckFailed), nameof(CheckText), nameof(CheckOutput), nameof(HasCheckOutput),
+                     nameof(HasReview), nameof(ReviewText), nameof(ReviewFindings), nameof(HasReviewFindings)])
         {
             OnPropertyChanged(name);
         }

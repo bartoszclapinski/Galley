@@ -1,0 +1,160 @@
+using System.Text;
+using System.Text.Json;
+using Galley.Core.Events;
+using Galley.Core.Tickets;
+
+namespace Galley.Core.Review;
+
+/// <summary>
+/// The reviewer: a second agent on a different model, with read-only tools, that judges a run's
+/// changes against the ticket's Intent, line by line. This class holds what it is asked and how its
+/// answer is read; the agent itself runs through the usual adapter.
+/// </summary>
+public static class IntentReview
+{
+    /// <summary>Longer diffs are cut; the reviewer can read the files for the rest.</summary>
+    public const int MaxDiffChars = 60_000;
+
+    /// <summary>A review is skipped when less than this is left of the run's budget.</summary>
+    public const decimal MinBudgetUsd = 0.05m;
+
+    /// <summary>The value of <c>review_model</c> that turns reviews off for a project.</summary>
+    public const string Off = "off";
+
+    public const string Schema = """
+        {"type":"object","properties":{
+          "intent":{"type":"array","items":{"type":"object","properties":{
+            "line":{"type":"integer","description":"number of the Intent line, starting at 1"},
+            "status":{"type":"string","enum":["met","partly","missed"]},
+            "reason":{"type":"string","description":"one sentence, pointing at the code"}},
+            "required":["line","status","reason"]}},
+          "findings":{"type":"array","items":{"type":"string"},"description":"real problems beyond the Intent; empty if none"},
+          "summary":{"type":"string","description":"one or two sentences"}},
+          "required":["intent","findings","summary"]}
+        """;
+
+    /// <summary>
+    /// The reviewer's model: the one set for the project, or else a different model than the author's,
+    /// so the work is not judged by the same model that wrote it. Null means no review.
+    /// </summary>
+    public static string? ReviewerModel(string? authorModel, string? configured)
+    {
+        if (configured is not null)
+        {
+            return string.Equals(configured.Trim(), Off, StringComparison.OrdinalIgnoreCase) ? null : configured.Trim();
+        }
+
+        var author = authorModel?.ToLowerInvariant() ?? "";
+        return author.Contains("sonnet") ? "opus" : "sonnet";
+    }
+
+    public static string BuildPrompt(Ticket ticket, string diff, CheckFinished? check)
+    {
+        var prompt = new StringBuilder()
+            .AppendLine($"You are reviewing another agent's work on ticket {ticket.Id}: {ticket.Title}")
+            .AppendLine("You can only read; do not try to change anything.")
+            .AppendLine()
+            .AppendLine("The ticket:")
+            .AppendLine(ticket.Body.Trim())
+            .AppendLine();
+
+        if (ticket.Intent.Count > 0)
+        {
+            prompt.AppendLine("Intent lines to judge:");
+            for (var i = 0; i < ticket.Intent.Count; i++)
+            {
+                prompt.AppendLine($"{i + 1}. {ticket.Intent[i]}");
+            }
+
+            prompt.AppendLine();
+        }
+
+        if (check is not null)
+        {
+            prompt.AppendLine($"The project's check `{check.Command}` {(check.Passed ? "passed" : "FAILED")} after the agent finished.");
+            if (!check.Passed && check.Output.Length > 0)
+            {
+                prompt.AppendLine("Its last output lines:").AppendLine("```").AppendLine(check.Output).AppendLine("```");
+            }
+
+            prompt.AppendLine();
+        }
+
+        var shown = diff.Length > MaxDiffChars ? diff[..MaxDiffChars] : diff;
+        prompt.AppendLine("The changes on this branch compared with its base branch:")
+            .AppendLine("```diff")
+            .AppendLine(shown.TrimEnd())
+            .AppendLine("```");
+        if (shown.Length < diff.Length)
+        {
+            prompt.AppendLine($"(The diff was cut after {MaxDiffChars} characters; read the changed files for the rest.)");
+        }
+
+        prompt.AppendLine()
+            .AppendLine("The working directory is this branch's checkout; read files when the diff alone is not enough.")
+            .AppendLine("For every Intent line say: met (fully done, visible in the code), partly, or missed, with a one-sentence reason.")
+            .AppendLine("Judge what the code does, not what the agent claims. Then list real problems in the changes beyond the Intent")
+            .AppendLine("(bugs, missed edge cases, leftover or unrelated files); leave the list empty when there are none. Do not invent problems.");
+
+        return prompt.ToString().TrimEnd();
+    }
+
+    /// <summary>Reads the reviewer's JSON answer. Intent lines it skipped count as missed.</summary>
+    public static ReviewFinished Parse(string runId, string agent, string? model, IReadOnlyList<string> intent, string json, decimal? costUsd)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            var verdicts = new Dictionary<int, IntentVerdict>();
+            if (root.TryGetProperty("intent", out var lines) && lines.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var line in lines.EnumerateArray())
+                {
+                    if (line.TryGetProperty("line", out var number) && number.TryGetInt32(out var n) && n >= 1 && n <= intent.Count
+                        && line.TryGetProperty("status", out var status) && ParseStatus(status.GetString()) is { } s)
+                    {
+                        verdicts[n] = new IntentVerdict
+                        {
+                            Line = intent[n - 1],
+                            Status = s,
+                            Reason = line.TryGetProperty("reason", out var reason) ? reason.GetString() : null,
+                        };
+                    }
+                }
+            }
+
+            var findings = root.TryGetProperty("findings", out var f) && f.ValueKind == JsonValueKind.Array
+                ? f.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).ToList()
+                : [];
+
+            return new ReviewFinished
+            {
+                RunId = runId,
+                Agent = agent,
+                Model = model,
+                CostUsd = costUsd,
+                Intent = intent.Select((line, i) => verdicts.GetValueOrDefault(i + 1)
+                    ?? new IntentVerdict { Line = line, Status = IntentStatus.Missed, Reason = "The reviewer did not judge this line." }).ToList(),
+                Findings = findings,
+                Summary = root.TryGetProperty("summary", out var summary) ? summary.GetString()?.Trim() : null,
+            };
+        }
+        catch (JsonException)
+        {
+            return Failed(runId, agent, model, costUsd, "The reviewer's answer was not valid JSON.");
+        }
+    }
+
+    public static ReviewFinished Failed(string runId, string agent, string? model, decimal? costUsd, string error) =>
+        new() { RunId = runId, Agent = agent, Model = model, CostUsd = costUsd, Error = error };
+
+    private static IntentStatus? ParseStatus(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "met" => IntentStatus.Met,
+        "partly" => IntentStatus.Partly,
+        "missed" => IntentStatus.Missed,
+        _ => null,
+    };
+}

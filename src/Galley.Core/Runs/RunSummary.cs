@@ -50,6 +50,12 @@ public sealed record RunSummary
     public string? PullRequestUrl { get; init; }
     public DateTimeOffset? PushedAt { get; init; }
     public TicketDecided? Decision { get; init; }
+
+    /// <summary>The project's check after this run (null: not configured, or the run did not complete).</summary>
+    public CheckFinished? Check { get; init; }
+
+    /// <summary>The reviewer's verdict on this run.</summary>
+    public ReviewFinished? Review { get; init; }
 }
 
 /// <summary>
@@ -122,6 +128,10 @@ public sealed class RunsProjection
             BranchPushed => run with { PushedAt = e.OccurredAt },
             PullRequestOpened pr => run with { PullRequestNumber = pr.Number, PullRequestUrl = pr.Url },
             TicketDecided d => run with { Decision = d },
+            CheckFinished c => run with { Check = c },
+
+            // The review is part of the run, so its cost is too (the author's cost comes first, in usage).
+            ReviewFinished r => run with { Review = r, CostUsd = (run.CostUsd ?? 0) + (r.CostUsd ?? 0) },
             AgentSessionStarted s => run with { Model = s.Model ?? run.Model },
             ChangesCommitted c => run with
             {

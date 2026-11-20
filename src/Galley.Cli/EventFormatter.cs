@@ -17,6 +17,11 @@ public static class EventFormatter
         BranchPushed p => $"  pushed {Short(p.Commit)} to origin/{p.Branch}",
         PullRequestOpened pr => $"  pull request #{pr.Number}: {pr.Url}",
         TicketDecided d => $"  decision: {d.Decision.ToString().ToLowerInvariant()} by {d.DecidedBy}{(d.Note is null ? "" : $" ({d.Note})")}",
+        CheckFinished c => c.Passed
+            ? $"  check passed: {c.Command} ({Seconds(c.DurationMs)})"
+            : $"  check FAILED: {c.Command} ({(c.TimedOut ? "timed out" : $"exit {c.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "?"}")})\n{Indent(Tail(c.Output, 15))}",
+        ReviewFinished { Error: { } error } r => $"  review ({r.Model ?? r.Agent}): not done: {error}",
+        ReviewFinished r => FormatReview(r),
         AgentSessionStarted s => $"  session {s.SessionId} | Claude Code {s.AgentVersion} | {s.Model}",
         ToolCall c => $"  > {c.ToolName} {ToolInput.Describe(c.InputJson)}",
         ToolResult { IsError: true } r => $"    ! {ToolInput.FirstLine(r.Output)}",
@@ -28,6 +33,16 @@ public static class EventFormatter
         RunFinished f => $"done: FAILED{(f.Error is null ? "" : $" ({f.Error})")}",
         _ => "",
     };
+
+    private static string FormatReview(ReviewFinished r)
+    {
+        var lines = new List<string> { $"  review ({r.Model ?? r.Agent}, {Cost(r.CostUsd)}): {r.Intent.Count(v => v.Status == IntentStatus.Met)}/{r.Intent.Count} intent lines met" };
+        lines.AddRange(r.Intent.Select(v => $"    [{v.Status.ToString().ToLowerInvariant()}] {v.Line}{(v.Status == IntentStatus.Met || v.Reason is null ? "" : $" ({v.Reason})")}"));
+        lines.AddRange(r.Findings.Select(f => $"    finding: {f}"));
+        return string.Join("\n", lines);
+    }
+
+    private static string Tail(string text, int count) => string.Join("\n", text.Split('\n').TakeLast(count));
 
     private static string Short(string commit) => commit[..Math.Min(8, commit.Length)];
 

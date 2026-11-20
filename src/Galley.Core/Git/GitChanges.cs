@@ -44,5 +44,9 @@ public static class GitChanges
     public static Task<string> FileDiffAsync(string repositoryRoot, string baseRef, string branch, string path) =>
         GitCli.RunAsync(repositoryRoot, "diff", "--no-color", $"{baseRef}...{branch}", "--", path);
 
+    /// <summary>The unified diff of the whole branch.</summary>
+    public static Task<string> DiffAsync(string repositoryRoot, string baseRef, string branch) =>
+        GitCli.RunAsync(repositoryRoot, "diff", "--no-color", $"{baseRef}...{branch}");
+
     private static int? Count(string value) => int.TryParse(value, out var n) ? n : null;
 }

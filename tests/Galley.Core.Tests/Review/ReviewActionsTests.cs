@@ -42,6 +42,29 @@ public sealed class ReviewActionsTests
     }
 
     [Fact]
+    public void The_description_ticks_intent_the_reviewer_found_met_and_shows_the_check_and_findings()
+    {
+        var run = Finished() with
+        {
+            Check = new CheckFinished { RunId = "T-1-run", Command = "pytest -q", Passed = false, ExitCode = 1, DurationMs = 1500, Output = "1 failed" },
+            Review = new ReviewFinished
+            {
+                RunId = "T-1-run", Agent = "claude-code", Model = "sonnet", Summary = "Close.",
+                Intent = [new IntentVerdict { Line = "sub(5, 3) == 2", Status = IntentStatus.Met, Reason = "calc.py:5" }],
+                Findings = ["No negative test."],
+            },
+        };
+
+        var body = ReviewActions.Description(Item(run));
+
+        Assert.Contains("- [x] sub(5, 3) == 2 — _met: calc.py:5_", body);
+        Assert.Contains("`pytest -q` **failed** (1.5 s)", body);
+        Assert.Contains("1 failed", body);
+        Assert.Contains("## Review (sonnet)", body);
+        Assert.Contains("- No negative test.", body);
+    }
+
+    [Fact]
     public async Task Without_a_known_base_branch_the_repository_default_is_used()
     {
         await Actions.OpenPullRequestAsync(Item(Finished(baseBranch: null)));

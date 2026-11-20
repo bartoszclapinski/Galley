@@ -101,6 +101,12 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
         return match.Success ? int.Parse(match.Groups[1].Value) : 0;
     }
 
+    public async Task<string> DiffAsync(RunWorkspace workspace, CancellationToken cancellationToken = default)
+    {
+        var baseRef = await GitChanges.BaseRefAsync(workspace.RepositoryRoot, workspace.BaseBranch, workspace.BaseCommit);
+        return await GitChanges.DiffAsync(workspace.RepositoryRoot, baseRef, workspace.Branch);
+    }
+
     [GeneratedRegex("[^A-Za-z0-9._-]")]
     private static partial Regex UnsafeChars();
 }

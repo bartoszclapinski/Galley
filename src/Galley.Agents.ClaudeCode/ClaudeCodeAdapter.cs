@@ -27,6 +27,8 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
 {
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+    private static readonly string[] ReadOnlyTools = ["Read", "Grep", "Glob"];
+
     public string Name => "claude-code";
 
     public async IAsyncEnumerable<RunEvent> RunAsync(
@@ -77,7 +79,7 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
         }
     }
 
-    private ProcessStartInfo BuildStartInfo(AgentRunRequest request, Guid sessionId)
+    internal ProcessStartInfo BuildStartInfo(AgentRunRequest request, Guid sessionId)
     {
         var info = new ProcessStartInfo(options.ExecutablePath)
         {
@@ -92,10 +94,23 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
             CreateNoWindow = true,
         };
 
+        // Read-only: only the reading tools exist in the session at all, and anything else is refused without asking.
         foreach (var arg in (string[])["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                     "--session-id", sessionId.ToString(), "--permission-mode", options.PermissionMode])
+                     "--session-id", sessionId.ToString(), "--permission-mode", request.ReadOnly ? "dontAsk" : options.PermissionMode])
         {
             info.ArgumentList.Add(arg);
+        }
+
+        if (request.ReadOnly)
+        {
+            info.ArgumentList.Add("--tools");
+            info.ArgumentList.Add(string.Join(",", ReadOnlyTools));
+        }
+
+        if (request.OutputSchema is not null)
+        {
+            info.ArgumentList.Add("--json-schema");
+            info.ArgumentList.Add(request.OutputSchema);
         }
 
         if (request.Model is not null)
@@ -111,7 +126,7 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
         }
 
         // --allowedTools takes a variable number of values, so it must stay the last option.
-        if (options.AllowedTools.Count > 0)
+        if (!request.ReadOnly && options.AllowedTools.Count > 0)
         {
             info.ArgumentList.Add("--allowedTools");
             foreach (var tool in options.AllowedTools)

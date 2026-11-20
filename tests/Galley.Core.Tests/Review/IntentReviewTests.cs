@@ -1,0 +1,145 @@
+using Galley.Core.Events;
+using Galley.Core.Review;
+using Galley.Core.Runs;
+using Galley.Core.Tickets;
+
+namespace Galley.Core.Tests.Review;
+
+public sealed class IntentReviewTests
+{
+    private static readonly IReadOnlyList<string> Intent = ["mul(a, b) returns a * b", "div by zero raises ValueError"];
+
+    [Fact]
+    public void Verdicts_are_matched_to_intent_lines_by_number()
+    {
+        var review = IntentReview.Parse("r1", "claude-code", "sonnet", Intent, """
+            {"intent":[
+              {"line":2,"status":"partly","reason":"Raises ZeroDivisionError."},
+              {"line":1,"status":"met","reason":"calc.py:4"}],
+             "findings":["  __pycache__ was committed. ", ""],
+             "summary":"Mostly there."}
+            """, 0.04m);
+
+        Assert.Null(review.Error);
+        Assert.Collection(review.Intent,
+            v => Assert.Equal((Intent[0], IntentStatus.Met, "calc.py:4"), (v.Line, v.Status, v.Reason)),
+            v => Assert.Equal((Intent[1], IntentStatus.Partly), (v.Line, v.Status)));
+        Assert.Equal(["__pycache__ was committed."], review.Findings);
+        Assert.Equal(("Mostly there.", 0.04m), (review.Summary, review.CostUsd));
+    }
+
+    [Fact]
+    public void A_line_the_reviewer_skipped_counts_as_missed()
+    {
+        var review = IntentReview.Parse("r1", "claude-code", null, Intent,
+            """{"intent":[{"line":1,"status":"met","reason":"ok"},{"line":7,"status":"met","reason":"no such line"}],"findings":[],"summary":""}""", null);
+
+        Assert.Equal([IntentStatus.Met, IntentStatus.Missed], review.Intent.Select(v => v.Status));
+    }
+
+    [Fact]
+    public void An_answer_that_is_not_json_is_an_error()
+    {
+        var review = IntentReview.Parse("r1", "claude-code", null, Intent, "Looks good to me!", 0.01m);
+
+        Assert.NotNull(review.Error);
+        Assert.Empty(review.Intent);
+        Assert.Equal(0.01m, review.CostUsd);
+    }
+
+    [Theory]
+    [InlineData("haiku", null, "sonnet")]
+    [InlineData("claude-haiku-4-5", null, "sonnet")]
+    [InlineData("sonnet", null, "opus")]
+    [InlineData("opus", null, "sonnet")]
+    [InlineData(null, null, "sonnet")]
+    [InlineData("haiku", "opus", "opus")]
+    [InlineData("haiku", "off", null)]
+    [InlineData("haiku", "OFF", null)]
+    public void The_reviewer_uses_another_model_than_the_author_unless_set(string? author, string? configured, string? expected) =>
+        Assert.Equal(expected, IntentReview.ReviewerModel(author, configured));
+
+    [Fact]
+    public void The_prompt_numbers_the_intent_and_cuts_long_diffs()
+    {
+        var ticket = new Ticket { Id = "T-1", Title = "Calc", Intent = Intent, Body = "## Intent\n- x" };
+
+        var prompt = IntentReview.BuildPrompt(ticket, new string('+', IntentReview.MaxDiffChars + 10), check: null);
+
+        Assert.Contains("1. mul(a, b) returns a * b", prompt);
+        Assert.Contains("2. div by zero raises ValueError", prompt);
+        Assert.Contains("The diff was cut", prompt);
+    }
+
+    [Fact]
+    public void The_projection_keeps_the_check_and_review_and_adds_the_review_cost_to_the_run()
+    {
+        var projection = new RunsProjection();
+        var sequence = 0;
+        void Apply(RunEvent e) => projection.Apply(new StoredEvent(++sequence, e));
+
+        Apply(new RunStarted { RunId = "r1", TicketId = "T-1", TicketTitle = "Calc", Agent = "claude-code", WorkingDirectory = "C:\\p" });
+        Apply(new UsageReported { RunId = "r1", CostUsd = 0.10m });
+        Apply(new CheckFinished { RunId = "r1", Command = "pytest", Passed = true, ExitCode = 0 });
+        Apply(new ReviewFinished { RunId = "r1", Agent = "claude-code", CostUsd = 0.05m });
+
+        var run = projection.Find("r1")!;
+        Assert.True(run.Check!.Passed);
+        Assert.NotNull(run.Review);
+        Assert.Equal(0.15m, run.CostUsd);
+    }
+
+    [Fact]
+    public void Check_and_review_events_survive_a_round_trip_through_json()
+    {
+        var review = new ReviewFinished
+        {
+            RunId = "r1", Agent = "claude-code", Model = "sonnet",
+            Intent = [new IntentVerdict { Line = "a", Status = IntentStatus.Partly, Reason = "b" }],
+            Findings = ["c"],
+        };
+
+        var json = EventJson.Serialize(review);
+        var back = Assert.IsType<ReviewFinished>(EventJson.Deserialize(json));
+
+        Assert.Contains("\"type\":\"review_finished\"", json);
+        Assert.Contains("\"status\":\"partly\"", json);
+        Assert.Equal(IntentStatus.Partly, Assert.Single(back.Intent).Status);
+        Assert.IsType<CheckFinished>(EventJson.Deserialize(EventJson.Serialize(new CheckFinished { RunId = "r1", Command = "x", Passed = true })));
+    }
+}
+
+public sealed class ShellCheckRunnerTests
+{
+    [Fact]
+    public async Task A_passing_command_reports_its_output()
+    {
+        var result = await new ShellCheckRunner().RunAsync("r1", "echo all good", Path.GetTempPath());
+
+        Assert.True(result.Passed);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("all good", result.Output);
+    }
+
+    [Fact]
+    public async Task A_failing_command_reports_its_exit_code_and_error_output()
+    {
+        var result = await new ShellCheckRunner().RunAsync("r1", "echo broken 1>&2 && exit 3", Path.GetTempPath());
+
+        Assert.False(result.Passed);
+        Assert.Equal(3, result.ExitCode);
+        Assert.Contains("broken", result.Output);
+    }
+
+    [Fact]
+    public async Task A_check_that_takes_too_long_is_cut_off()
+    {
+        var command = OperatingSystem.IsWindows() ? "ping -n 30 127.0.0.1 >nul" : "sleep 30";
+
+        var result = await new ShellCheckRunner(TimeSpan.FromMilliseconds(500)).RunAsync("r1", command, Path.GetTempPath());
+
+        Assert.False(result.Passed);
+        Assert.True(result.TimedOut);
+        Assert.Null(result.ExitCode);
+    }
+}

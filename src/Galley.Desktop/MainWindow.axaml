@@ -164,6 +164,13 @@
         <Style Selector="Border.pill.review TextBlock"><Setter Property="Foreground" Value="#5B3FA0" /></Style>
         <Style Selector="Border.pill.done"><Setter Property="Background" Value="#DFF2E3" /></Style>
         <Style Selector="Border.pill.done TextBlock"><Setter Property="Foreground" Value="#23733A" /></Style>
+        <Style Selector="Border.pill.met"><Setter Property="Background" Value="#DFF2E3" /></Style>
+        <Style Selector="Border.pill.met TextBlock"><Setter Property="Foreground" Value="#23733A" /></Style>
+        <Style Selector="Border.pill.partly"><Setter Property="Background" Value="#FFF0C2" /></Style>
+        <Style Selector="Border.pill.partly TextBlock"><Setter Property="Foreground" Value="#7A5600" /></Style>
+        <Style Selector="Border.pill.missed"><Setter Property="Background" Value="#FBE1DE" /></Style>
+        <Style Selector="Border.pill.missed TextBlock"><Setter Property="Foreground" Value="#A8321F" /></Style>
+        <Style Selector="TextBlock.passed"><Setter Property="Foreground" Value="#23733A" /></Style>
 
         <!-- Header bars -->
         <Style Selector="ProgressBar.bar">
@@ -391,8 +398,18 @@
                                 <TextBlock Classes="caps" Text="INTENT" />
                                 <ItemsControl ItemsSource="{Binding TicketIntent}">
                                     <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="x:String">
-                                            <TextBlock TextWrapping="Wrap" Text="{Binding StringFormat='•  {0}'}" Margin="0,1" />
+                                        <DataTemplate x:DataType="vm:IntentLineViewModel">
+                                            <Grid ColumnDefinitions="64,*" Margin="0,2">
+                                                <TextBlock Text="•" IsVisible="{Binding !IsJudged}" HorizontalAlignment="Left" Margin="4,0,0,0" />
+                                                <Border Classes="pill" IsVisible="{Binding IsJudged}" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                        Classes.met="{Binding IsMet}" Classes.partly="{Binding IsPartly}" Classes.missed="{Binding IsMissed}">
+                                                    <TextBlock Text="{Binding StatusText}" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding Text}" />
+                                                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding Reason}" IsVisible="{Binding HasReason}" />
+                                                </StackPanel>
+                                            </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -401,6 +418,9 @@
                             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
                                 <TextBlock Classes="caps" Text="MODEL" VerticalAlignment="Center" />
                                 <TextBox Classes="field" Width="110" Text="{Binding StartModel}" PlaceholderText="default" />
+                                <TextBlock Classes="caps" Text="REVIEWER" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                <TextBox Classes="field" Width="110" Text="{Binding StartReviewModel}" PlaceholderText="{Binding ReviewModelPlaceholder}"
+                                         ToolTip.Tip="The reviewer's model; empty = a different model than the author's; off = no review" />
                                 <TextBlock Classes="caps" Text="BUDGET $" VerticalAlignment="Center" Margin="6,0,0,0" />
                                 <TextBox Classes="field" Width="70" Text="{Binding StartBudget}" />
                                 <Button Classes="primary" Content="Run" Command="{Binding StartRunCommand}" IsEnabled="{Binding CanStart}" Margin="6,0,0,0" />
@@ -456,12 +476,31 @@
                                         <TextBlock Text="{Binding PullRequestText}" FontWeight="SemiBold" VerticalAlignment="Center"
                                                    Classes.conflict="{Binding PullRequestHasConflicts}" />
                                     </DockPanel>
+                                    <StackPanel Spacing="4" IsVisible="{Binding HasCheck}">
+                                        <TextBlock Text="{Binding CheckText}" FontWeight="SemiBold"
+                                                   Classes.passed="{Binding CheckPassed}" Classes.conflict="{Binding CheckFailed}" />
+                                        <Expander Header="Check output" IsVisible="{Binding HasCheckOutput}" HorizontalAlignment="Stretch">
+                                            <ScrollViewer MaxHeight="180">
+                                                <SelectableTextBlock Classes="mono" FontSize="11" Text="{Binding CheckOutput}" TextWrapping="Wrap" />
+                                            </ScrollViewer>
+                                        </Expander>
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" IsVisible="{Binding HasReview}">
+                                        <SelectableTextBlock Text="{Binding ReviewText}" TextWrapping="Wrap" />
+                                        <ItemsControl ItemsSource="{Binding ReviewFindings}" IsVisible="{Binding HasReviewFindings}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <TextBlock TextWrapping="Wrap" Text="{Binding StringFormat='⚠  {0}'}" Margin="0,1" Foreground="#8A5A00" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
                                     <TextBox Text="{Binding DecisionNote}" AcceptsReturn="True" TextWrapping="Wrap" Height="54"
                                              PlaceholderText="Note: what to fix (sent to the agent with Send back) or why you drop it" />
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <Button Classes="primary" Content="Open PR" Command="{Binding OpenPrCommand}"
                                                 IsEnabled="{Binding CanOpenPr}" IsVisible="{Binding !HasPullRequest}" />
-                                        <Button Classes="primary" Content="Merge" Command="{Binding MergeCommand}"
+                                        <Button Classes="primary" Content="{Binding MergeLabel}" Command="{Binding MergeCommand}"
                                                 IsEnabled="{Binding CanMerge}" IsVisible="{Binding HasPullRequest}" />
                                         <Button Classes="secondary" Content="Send back" Command="{Binding SendBackCommand}" IsEnabled="{Binding CanSendBack}" />
                                         <Button Classes="danger" Content="Drop" Command="{Binding DropCommand}" IsEnabled="{Binding CanDrop}" />

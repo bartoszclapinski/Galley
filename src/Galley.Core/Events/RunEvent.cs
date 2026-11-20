@@ -20,6 +20,8 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(BaseBranchMerged), "base_branch_merged")]
 [JsonDerivedType(typeof(BranchPushed), "branch_pushed")]
 [JsonDerivedType(typeof(PullRequestOpened), "pull_request_opened")]
+[JsonDerivedType(typeof(CheckFinished), "check_finished")]
+[JsonDerivedType(typeof(ReviewFinished), "review_finished")]
 [JsonDerivedType(typeof(TicketDecided), "ticket_decided")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
@@ -169,6 +171,57 @@ public sealed record PullRequestOpened : RunEvent
     public required string Url { get; init; }
     public required string Branch { get; init; }
     public required string BaseBranch { get; init; }
+}
+
+/// <summary>The project's check command (e.g. its tests) ran in the run's worktree after the agent finished.</summary>
+public sealed record CheckFinished : RunEvent
+{
+    public required string Command { get; init; }
+    public required bool Passed { get; init; }
+
+    /// <summary>Null when the command could not start or was cut off.</summary>
+    public int? ExitCode { get; init; }
+
+    public bool TimedOut { get; init; }
+    public long DurationMs { get; init; }
+
+    /// <summary>The last lines of the command's output (stdout and stderr together).</summary>
+    public string Output { get; init; } = "";
+}
+
+public enum IntentStatus
+{
+    Met,
+    Partly,
+    Missed,
+}
+
+/// <summary>The reviewer's judgement of one Intent line.</summary>
+public sealed record IntentVerdict
+{
+    public required string Line { get; init; }
+    public required IntentStatus Status { get; init; }
+    public string? Reason { get; init; }
+}
+
+/// <summary>
+/// A second agent, on a different model and with read-only tools, compared the run's changes with
+/// the ticket's Intent.
+/// </summary>
+public sealed record ReviewFinished : RunEvent
+{
+    public required string Agent { get; init; }
+    public string? Model { get; init; }
+    public IReadOnlyList<IntentVerdict> Intent { get; init; } = [];
+
+    /// <summary>Problems the reviewer found beyond the Intent lines (bugs, risks, leftovers).</summary>
+    public IReadOnlyList<string> Findings { get; init; } = [];
+
+    public string? Summary { get; init; }
+    public decimal? CostUsd { get; init; }
+
+    /// <summary>Set when the review could not be done; the other fields are then empty.</summary>
+    public string? Error { get; init; }
 }
 
 public enum TicketDecision
