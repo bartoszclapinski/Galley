@@ -16,8 +16,13 @@ public sealed record ClaudeCodeOptions
     /// <summary>Claude Code permission mode. Never a mode that bypasses permissions.</summary>
     public string PermissionMode { get; init; } = "acceptEdits";
 
-    /// <summary>Tools the agent may use without asking, in Claude Code syntax, e.g. "Bash(dotnet test:*)".</summary>
-    public IReadOnlyList<string> AllowedTools { get; init; } = ["Read", "Edit", "Write", "Glob", "Grep"];
+    /// <summary>
+    /// Extra tools the agent may use without asking, in Claude Code syntax, e.g. "Bash(dotnet test:*)".
+    /// None by default: with acceptEdits Claude Code reads and edits freely inside its working directory
+    /// (the run's worktree) and is refused anything outside it. A bare "Read" or "Edit" here would allow
+    /// every path on the machine, so Galley never adds them.
+    /// </summary>
+    public IReadOnlyList<string> AllowedTools { get; init; } = [];
 }
 
 /// <summary>

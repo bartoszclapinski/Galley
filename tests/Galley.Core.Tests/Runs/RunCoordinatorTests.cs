@@ -352,6 +352,36 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task The_reviewer_can_be_another_agent()
+    {
+        var author = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+        var reviewer = AuthorAndReviewer();
+        var coordinator = new RunCoordinator(_log, author, _workspaces, "home", reviewer: reviewer);
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { ReviewModel = "opus" }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Single(author.Requests);
+        Assert.True(Assert.Single(reviewer.Requests).ReadOnly);
+        Assert.Equal("fake", Assert.Single(events.OfType<ReviewFinished>()).Agent);
+        Assert.Equal("fake", Assert.IsType<RunStarted>(events[0]).Agent);
+    }
+
+    [Fact]
+    public async Task At_the_time_limit_the_agent_is_stopped_its_work_committed_and_the_run_failed()
+    {
+        var coordinator = new RunCoordinator(_log, new UntilCancelledAdapter(), _workspaces, "home", TimeSpan.FromMilliseconds(10));
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { TimeLimit = TimeSpan.FromMilliseconds(200), ReviewModel = "opus" })
+            .ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Contains(events, e => e is ChangesCommitted);
+        Assert.DoesNotContain(events, e => e is ReviewFinished);
+        var finished = Assert.IsType<RunFinished>(events.Last());
+        Assert.Equal(RunOutcome.Failed, finished.Outcome);
+        Assert.Contains("time limit", finished.Error);
+    }
+
+    [Fact]
     public void A_later_round_hears_about_the_failed_check_and_the_reviewers_objections()
     {
         var resume = Round2(@"C:\wt") with

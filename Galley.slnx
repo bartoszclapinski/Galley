@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Galley.Agents.ClaudeCode/Galley.Agents.ClaudeCode.csproj" />
+    <Project Path="src/Galley.Agents.Cursor/Galley.Agents.Cursor.csproj" />
     <Project Path="src/Galley.Cli/Galley.Cli.csproj" />
     <Project Path="src/Galley.Core/Galley.Core.csproj" />
     <Project Path="src/Galley.Desktop/Galley.Desktop.csproj" />

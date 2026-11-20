@@ -275,6 +275,31 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Agents_come_from_the_project_and_cursor_runs_are_not_held_by_the_usd_budget()
+    {
+        Tickets(Api, "T-1");
+        Run("old", Web, "T-9", RunOutcome.Completed, cost: 25m); // today's USD budget (20) is used up
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Agent = "cursor", Model = "composer-2.5", ReviewAgent = "cursor" });
+        vm.SelectedProject = vm.Projects.Single(p => p.Path == Api);
+
+        Assert.Equal(("cursor", "cursor"), (vm.StartAgent, vm.StartReviewAgent));
+        Assert.False(vm.BudgetApplies);
+        Assert.Equal("auto: claude-opus-5-5-high", vm.ReviewModelPlaceholder);
+        Assert.True(vm.CanStart);
+
+        vm.StartRunCommand.Execute(null);
+        var request = _launcher.Started[^1];
+        Assert.Equal(("cursor", "composer-2.5", "cursor", "claude-opus-5-5-high"), (request.Agent, request.Model, request.ReviewAgent, request.ReviewModel));
+        var args = ProcessRunLauncher.BuildArguments(request).ToList();
+        Assert.Equal("cursor", args[args.IndexOf("--agent") + 1]);
+        Assert.Equal("cursor", args[args.IndexOf("--review-agent") + 1]);
+
+        vm.StartReviewAgent = "claude-code"; // a Claude reviewer spends USD again
+        Assert.False(vm.CanStart);
+        Assert.Contains("budget", vm.StartBlockedReason);
+    }
+
+    [Fact]
     public async Task The_reviewer_model_is_prefilled_from_the_project_shown_when_automatic_and_passed_to_the_run()
     {
         Tickets(Api, "T-1");

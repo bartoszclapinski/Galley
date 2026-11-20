@@ -169,7 +169,7 @@ public sealed partial class MainWindowViewModel
     {
         null => "",
         { Error: { } error } r => $"No review ({r.Model ?? r.Agent}): {error}",
-        var r => $"Review by {r.Model ?? r.Agent} · {Money(r.CostUsd ?? 0)}"
+        var r => $"Review by {r.Model ?? r.Agent}{(r.CostUsd is { } cost ? $" · {Money(cost)}" : "")}"
             + (r.Intent.Count > 0 ? $" · {r.Intent.Count(v => v.Status == IntentStatus.Met)}/{r.Intent.Count} intent lines met" : "")
             + (string.IsNullOrWhiteSpace(r.Summary) ? "" : $"\n{r.Summary}"),
     };
@@ -188,7 +188,7 @@ public sealed partial class MainWindowViewModel
         { SourcePath: null } => "The ticket file is gone; a new round needs it.",
         { LatestRun.WorktreePath: null } => "The last run has no worktree to continue in.",
         _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project first.",
-        _ when _costTodayUsd >= _config.DailyBudgetUsd => $"Today's budget ({Money(_config.DailyBudgetUsd)}) is used up.",
+        _ when SpendsUsd && _costTodayUsd >= _config.DailyBudgetUsd => $"Today's budget ({Money(_config.DailyBudgetUsd)}) is used up.",
         _ when !TryParseBudget(StartBudget, out _) => "Budget must be a positive amount in USD, e.g. 1.00.",
         _ => null,
     };
@@ -234,7 +234,9 @@ public sealed partial class MainWindowViewModel
                 {
                     TicketPath = item.SourcePath!,
                     ProjectPath = SelectedProject!.Path,
+                    Agent = StartAgent,
                     Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
+                    ReviewAgent = StartReviewAgent,
                     ReviewModel = ReviewModelForLaunch,
                     BudgetUsd = budget,
                     Allow = SelectedProject.Config?.Allow ?? [],

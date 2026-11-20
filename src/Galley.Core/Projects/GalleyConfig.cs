@@ -11,6 +11,9 @@ public sealed record ProjectConfig
     /// <summary>Display name; defaults to the folder name.</summary>
     public string? Name { get; init; }
 
+    /// <summary>The agent that does the work: "claude-code" (default) or "cursor".</summary>
+    public string? Agent { get; init; }
+
     /// <summary>Defaults for runs started from the app.</summary>
     public string? Model { get; init; }
 
@@ -27,6 +30,12 @@ public sealed record ProjectConfig
 
     /// <summary>The reviewer's model; null = automatic (a different model than the author's), "off" = no review.</summary>
     public string? ReviewModel { get; init; }
+
+    /// <summary>The reviewer's agent: "claude-code" (default) or "cursor".</summary>
+    public string? ReviewAgent { get; init; }
+
+    /// <summary>Longest a run may work, in minutes; default 20 for agents that report no cost, else no limit.</summary>
+    public int? TimeLimitMinutes { get; init; }
 
     /// <summary>How pull requests are merged: "merge" (default), "squash" or "rebase".</summary>
     public string MergeMethod { get; init; } = "merge";
@@ -51,6 +60,9 @@ public sealed record ConfirmSettings
 public sealed record GalleyConfig
 {
     public decimal DailyBudgetUsd { get; init; } = 20m;
+
+    /// <summary>The Cursor CLI: "agent" on PATH (default), its launcher or its install directory.</summary>
+    public string? CursorCli { get; init; }
     public ConfirmSettings Confirm { get; init; } = new();
     public IReadOnlyList<ProjectConfig> Projects { get; init; } = [];
 

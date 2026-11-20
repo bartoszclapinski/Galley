@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -25,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Galley.Core\Galley.Core.csproj" />
     <ProjectReference Include="..\..\src\Galley.Agents.ClaudeCode\Galley.Agents.ClaudeCode.csproj" />
+    <ProjectReference Include="..\..\src\Galley.Agents.Cursor\Galley.Agents.Cursor.csproj" />
     <ProjectReference Include="..\..\src\Galley.Cli\Galley.Cli.csproj" />
     <ProjectReference Include="..\..\src\Galley.Desktop\Galley.Desktop.csproj" />
   </ItemGroup>

@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Galley.Core\Galley.Core.csproj" />
     <ProjectReference Include="..\Galley.Agents.ClaudeCode\Galley.Agents.ClaudeCode.csproj" />
+    <ProjectReference Include="..\Galley.Agents.Cursor\Galley.Agents.Cursor.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

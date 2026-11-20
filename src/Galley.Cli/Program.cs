@@ -1,8 +1,10 @@
 ﻿using System.Globalization;
 using System.Text;
 using Galley.Agents.ClaudeCode;
+using Galley.Agents.Cursor;
 using Galley.Cli;
 using Galley.Core;
+using Galley.Core.Agents;
 using Galley.Core.Events;
 using Galley.Core.Git;
 using Galley.Core.Projects;
@@ -22,9 +24,12 @@ if (args.Length < 2 || args[0] != "run")
 
           --cwd <dir>       the project (a git repository) to work on (default: current directory)
           --base <ref>      where run branches start (default: the project's current HEAD)
-          --model <name>    model, e.g. haiku, sonnet, opus (default: Claude Code's default)
-          --budget <usd>    spending limit per run (default: 1.00)
+          --agent <name>    claude-code or cursor (default: the project's agent, else claude-code)
+          --model <name>    model, e.g. haiku, sonnet, opus; composer-2.5 for cursor (default: the agent's default)
+          --budget <usd>    spending limit per run (default: 1.00; Cursor reports no cost, see --time-limit)
+          --time-limit <min>  longest the agent may work (default: 20 for cursor, none for claude-code)
           --allow <tool>    extra tool the agent may use without asking, e.g. "Bash(dotnet test:*)"; repeatable
+          --review-agent <name>  the reviewer's agent (default: the project's review_agent, else claude-code)
           --review-model <name>  the reviewer's model, or "off" (default: the project's review_model,
                             else a different model than the author's)
 
@@ -61,6 +66,7 @@ var eventLog = await SqliteEventLog.OpenAsync(GalleyPaths.EventLog);
 var pullRequests = new GitHubPullRequests();
 
 ContinueRun? resume = null;
+string? previousAgent = null;
 if (options.ContinueRunId is { } previousRunId)
 {
     if (tickets.Count != 1)
@@ -100,6 +106,7 @@ if (options.ContinueRunId is { } previousRunId)
         }
     }
 
+    previousAgent = previous.Agent;
     var sameBranch = projection.Runs.Where(r => r.Branch == branch).ToList();
     resume = new ContinueRun
     {
@@ -118,14 +125,38 @@ var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
 var projectPath = resume?.Workspace.RepositoryRoot ?? options.WorkingDirectory;
 var project = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, projectPath));
 
-var claudeOptions = new ClaudeCodeOptions();
-claudeOptions = claudeOptions with { AllowedTools = [.. claudeOptions.AllowedTools, .. options.ExtraTools] };
+// A later round keeps the agent of the round it continues, unless told otherwise.
+var agent = options.Agent ?? previousAgent ?? project?.Agent ?? AgentNames.ClaudeCode;
+var reviewAgent = options.ReviewAgent ?? project?.ReviewAgent ?? AgentNames.ClaudeCode;
+foreach (var name in (string[])[agent, reviewAgent])
+{
+    if (!AgentNames.All.Contains(name))
+    {
+        Console.Error.WriteLine($"error: unknown agent '{name}' (known: {string.Join(", ", AgentNames.All)})");
+        return 2;
+    }
+}
+
+IAgentAdapter Adapter(string name)
+{
+    if (name == AgentNames.Cursor)
+    {
+        return new CursorAdapter(new CursorOptions { ExecutablePath = config.CursorCli ?? "agent", AllowedTools = options.ExtraTools });
+    }
+
+    var claudeOptions = new ClaudeCodeOptions();
+    return new ClaudeCodeAdapter(claudeOptions with { AllowedTools = [.. claudeOptions.AllowedTools, .. options.ExtraTools] });
+}
+
+var timeLimitMinutes = options.TimeLimitMinutes ?? project?.TimeLimitMinutes ?? (AgentNames.ReportsCost(agent) ? null : 20);
+
 var coordinator = new RunCoordinator(
     eventLog,
-    new ClaudeCodeAdapter(claudeOptions),
+    Adapter(agent),
     new GitWorktrees(GalleyPaths.Worktrees),
     GalleyPaths.Home,
-    pullRequests: pullRequests);
+    pullRequests: pullRequests,
+    reviewer: Adapter(reviewAgent));
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
@@ -146,7 +177,8 @@ var settings = new RunSettings
     MaxBudgetUsd = options.BudgetUsd,
     Continue = resume,
     Check = project?.Check,
-    ReviewModel = IntentReview.ReviewerModel(options.Model, options.ReviewModel ?? project?.ReviewModel),
+    ReviewModel = IntentReview.ReviewerModel(options.Model, options.ReviewModel ?? project?.ReviewModel, reviewAgent),
+    TimeLimit = timeLimitMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null,
 };
 
 var output = new object();
@@ -193,11 +225,15 @@ internal sealed record RunArguments(
     string? ContinueRunId,
     string? Note,
     bool MergeBase,
-    string? ReviewModel)
+    string? ReviewModel,
+    string? Agent,
+    string? ReviewAgent,
+    int? TimeLimitMinutes)
 {
     public static RunArguments Parse(string[] args)
     {
-        string? model = null, baseRef = null, continueRunId = null, note = null, reviewModel = null;
+        string? model = null, baseRef = null, continueRunId = null, note = null, reviewModel = null, agent = null, reviewAgent = null;
+        int? timeLimit = null;
         var mergeBase = false;
         var tickets = new List<string>();
         var workingDirectory = Directory.GetCurrentDirectory();
@@ -223,6 +259,13 @@ internal sealed record RunArguments(
                 case "--note": note = Value(); break;
                 case "--merge-base": mergeBase = true; break;
                 case "--review-model": reviewModel = Value(); break;
+                case "--agent": agent = Value(); break;
+                case "--review-agent": reviewAgent = Value(); break;
+                case "--time-limit":
+                    timeLimit = int.TryParse(Value(), NumberStyles.None, CultureInfo.InvariantCulture, out var t) && t > 0
+                        ? t
+                        : throw new ArgumentException("--time-limit must be a whole number of minutes, e.g. 20");
+                    break;
                 case var arg when arg.StartsWith("--", StringComparison.Ordinal): throw new ArgumentException($"unknown option {arg}");
                 case var arg: tickets.Add(arg); break;
             }
@@ -238,6 +281,6 @@ internal sealed record RunArguments(
             throw new ArgumentException($"working directory does not exist: {workingDirectory}");
         }
 
-        return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools, continueRunId, note, mergeBase, reviewModel);
+        return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools, continueRunId, note, mergeBase, reviewModel, agent, reviewAgent, timeLimit);
     }
 }

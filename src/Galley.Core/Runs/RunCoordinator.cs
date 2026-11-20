@@ -30,6 +30,12 @@ public sealed record RunSettings
 
     /// <summary>Model of the reviewer that judges the result against the Intent; null = no review.</summary>
     public string? ReviewModel { get; init; }
+
+    /// <summary>
+    /// The longest the agent may work; then it is stopped, its changes committed, and the run failed.
+    /// The hard limit for agents that report no cost (null = no limit).
+    /// </summary>
+    public TimeSpan? TimeLimit { get; init; }
 }
 
 /// <summary>A later round of a ticket: same worktree and branch, plus the owner's note.</summary>
@@ -65,8 +71,10 @@ public sealed class RunCoordinator(
     string galleyHome,
     TimeSpan? stopPollInterval = null,
     IPullRequests? pullRequests = null,
-    ICheckRunner? checks = null)
+    ICheckRunner? checks = null,
+    IAgentAdapter? reviewer = null)
 {
+    private readonly IAgentAdapter _reviewer = reviewer ?? adapter;
     private readonly TimeSpan _stopPollInterval = stopPollInterval ?? TimeSpan.FromSeconds(1);
     private readonly ICheckRunner _checks = checks ?? new ShellCheckRunner();
 
@@ -138,7 +146,13 @@ public sealed class RunCoordinator(
         }
 
         // The run stops when the caller cancels or when a stop_requested event for it appears in the log.
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var timeLimit = new CancellationTokenSource();
+        if (settings.TimeLimit is { } limit)
+        {
+            timeLimit.CancelAfter(limit);
+        }
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLimit.Token);
         using var watcherDone = new CancellationTokenSource();
         var watcher = WatchForStopRequestAsync(runId, started.Sequence, stop, watcherDone.Token);
         try
@@ -173,6 +187,14 @@ public sealed class RunCoordinator(
             }
 
             finished ??= new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = "The agent ended without reporting a result." };
+            if (timeLimit.IsCancellationRequested && finished.Outcome == RunOutcome.Stopped && !cancellationToken.IsCancellationRequested)
+            {
+                finished = finished with
+                {
+                    Outcome = RunOutcome.Failed,
+                    Error = $"Stopped at the time limit ({settings.TimeLimit!.Value.TotalMinutes:0} min); the work so far is committed.",
+                };
+            }
 
             CommitInfo? commit = null;
             string? commitError = null;
@@ -342,7 +364,7 @@ public sealed class RunCoordinator(
     {
         if (budget < IntentReview.MinBudgetUsd)
         {
-            return IntentReview.Failed(runId, adapter.Name, model, null,
+            return IntentReview.Failed(runId, _reviewer.Name, model, null,
                 $"Skipped: only ${Math.Max(budget, 0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} of the run's budget was left for the review.");
         }
 
@@ -353,7 +375,7 @@ public sealed class RunCoordinator(
         }
         catch (GitException e)
         {
-            return IntentReview.Failed(runId, adapter.Name, model, null, $"Could not read the changes: {e.Message}");
+            return IntentReview.Failed(runId, _reviewer.Name, model, null, $"Could not read the changes: {e.Message}");
         }
 
         if (diff.Trim().Length == 0)
@@ -376,7 +398,7 @@ public sealed class RunCoordinator(
         RunFinished? end = null;
         decimal? cost = null;
         var actualModel = model;
-        await foreach (var @event in adapter.RunAsync(request, stop).WithCancellation(CancellationToken.None))
+        await foreach (var @event in _reviewer.RunAsync(request, stop).WithCancellation(CancellationToken.None))
         {
             switch (@event)
             {
@@ -392,8 +414,8 @@ public sealed class RunCoordinator(
         }
 
         return end is { Outcome: RunOutcome.Completed, Summary: { Length: > 0 } json }
-            ? IntentReview.Parse(runId, adapter.Name, actualModel, ticket.Intent, json, cost)
-            : IntentReview.Failed(runId, adapter.Name, actualModel, cost, end?.Error ?? "The reviewer ended without an answer.");
+            ? IntentReview.Parse(runId, _reviewer.Name, actualModel, ticket.Intent, json, cost)
+            : IntentReview.Failed(runId, _reviewer.Name, actualModel, cost, end?.Error ?? "The reviewer ended without an answer.");
     }
 
     private async Task WatchForStopRequestAsync(string runId, long afterSequence, CancellationTokenSource stop, CancellationToken done)

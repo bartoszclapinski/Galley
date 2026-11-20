@@ -34,7 +34,17 @@ public sealed class RunItemViewModel(RunSummary summary, Func<RunSummary, bool>?
     /// <summary>Until now while running; until the last event for a finished or abandoned run.</summary>
     public string Duration => Format(
         (Summary.FinishedAt ?? (IsAbandoned ? Summary.LastEventAt : DateTimeOffset.UtcNow)) - Summary.StartedAt);
-    public string Cost => Summary.CostUsd is { } c ? "$" + c.ToString("0.000", CultureInfo.InvariantCulture) : "–";
+    /// <summary>USD when the agent reports it; else tokens (Cursor bills the plan and reports no cost).</summary>
+    public string Cost => Summary switch
+    {
+        { CostUsd: { } c } => "$" + c.ToString("0.000", CultureInfo.InvariantCulture),
+        { Tokens: > 0 } s => Tokens(s.Tokens),
+        _ => "–",
+    };
+
+    private static string Tokens(long n) => n >= 1000
+        ? (n / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + "k tokens"
+        : n.ToString(CultureInfo.InvariantCulture) + " tokens";
     public string Branch => Summary.Branch ?? "no branch";
     public string Location => Summary.WorktreePath ?? Summary.WorkingDirectory;
     public bool HasCommit => Summary.Commit is not null;

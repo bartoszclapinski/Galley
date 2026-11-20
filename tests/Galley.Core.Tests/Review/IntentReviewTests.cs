@@ -38,6 +38,16 @@ public sealed class IntentReviewTests
     }
 
     [Fact]
+    public void Json_wrapped_in_prose_or_a_code_fence_is_still_read()
+    {
+        var review = IntentReview.Parse("r1", "cursor", "claude-opus-5-5-high", Intent,
+            "**English:** fine.\n\n```json\n{\"intent\":[{\"line\":1,\"status\":\"met\",\"reason\":\"ok\"}],\"findings\":[],\"summary\":\"s\"}\n```", null);
+
+        Assert.Null(review.Error);
+        Assert.Equal(IntentStatus.Met, review.Intent[0].Status);
+    }
+
+    [Fact]
     public void An_answer_that_is_not_json_is_an_error()
     {
         var review = IntentReview.Parse("r1", "claude-code", null, Intent, "Looks good to me!", 0.01m);
@@ -56,8 +66,16 @@ public sealed class IntentReviewTests
     [InlineData("haiku", "opus", "opus")]
     [InlineData("haiku", "off", null)]
     [InlineData("haiku", "OFF", null)]
+    [InlineData("haiku", "", "sonnet")]
     public void The_reviewer_uses_another_model_than_the_author_unless_set(string? author, string? configured, string? expected) =>
         Assert.Equal(expected, IntentReview.ReviewerModel(author, configured));
+
+    [Theory]
+    [InlineData("composer-2.5", null, "claude-opus-5-5-high")]
+    [InlineData("claude-opus-5-5-high", null, "claude-sonnet-5-thinking-high")]
+    [InlineData("composer-2.5", "grok-4.7-high", "grok-4.7-high")]
+    public void A_cursor_reviewer_defaults_to_a_strong_model(string? author, string? configured, string expected) =>
+        Assert.Equal(expected, IntentReview.ReviewerModel(author, configured, "cursor"));
 
     [Fact]
     public void The_prompt_numbers_the_intent_and_cuts_long_diffs()

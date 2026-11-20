@@ -8,7 +8,12 @@ public sealed record LaunchRequest
 {
     public required string TicketPath { get; init; }
     public required string ProjectPath { get; init; }
+    /// <summary>"claude-code" or "cursor"; null = galley run decides (the project's agent).</summary>
+    public string? Agent { get; init; }
+
     public string? Model { get; init; }
+
+    public string? ReviewAgent { get; init; }
 
     /// <summary>The reviewer's model, or "off"; null = galley run decides (project setting, else automatic).</summary>
     public string? ReviewModel { get; init; }
@@ -79,6 +84,16 @@ public sealed class ProcessRunLauncher : IRunLauncher
             "--cwd", request.ProjectPath,
             "--budget", request.BudgetUsd.ToString(CultureInfo.InvariantCulture),
         };
+
+        if (!string.IsNullOrWhiteSpace(request.Agent))
+        {
+            args.AddRange(["--agent", request.Agent]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ReviewAgent))
+        {
+            args.AddRange(["--review-agent", request.ReviewAgent]);
+        }
 
         if (!string.IsNullOrWhiteSpace(request.Model))
         {

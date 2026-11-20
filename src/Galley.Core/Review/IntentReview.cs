@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Galley.Core.Agents;
 using Galley.Core.Events;
 using Galley.Core.Tickets;
 
@@ -37,16 +38,24 @@ public static class IntentReview
     /// The reviewer's model: the one set for the project, or else a different model than the author's,
     /// so the work is not judged by the same model that wrote it. Null means no review.
     /// </summary>
-    public static string? ReviewerModel(string? authorModel, string? configured)
+    public static string? ReviewerModel(string? authorModel, string? configured, string reviewAgent = AgentNames.ClaudeCode)
     {
-        if (configured is not null)
+        if (!string.IsNullOrWhiteSpace(configured))
         {
             return string.Equals(configured.Trim(), Off, StringComparison.OrdinalIgnoreCase) ? null : configured.Trim();
         }
 
         var author = authorModel?.ToLowerInvariant() ?? "";
+        if (reviewAgent == AgentNames.Cursor)
+        {
+            return author.Contains("opus") ? "claude-sonnet-5-thinking-high" : CursorDefaultReviewer;
+        }
+
         return author.Contains("sonnet") ? "opus" : "sonnet";
     }
+
+    /// <summary>The reviewer is critical, so on Cursor it defaults to a strong model, not a fast one.</summary>
+    public const string CursorDefaultReviewer = "claude-opus-5-5-high";
 
     public static string BuildPrompt(Ticket ticket, string diff, CheckFinished? check)
     {
@@ -99,12 +108,15 @@ public static class IntentReview
         return prompt.ToString().TrimEnd();
     }
 
-    /// <summary>Reads the reviewer's JSON answer. Intent lines it skipped count as missed.</summary>
+    /// <summary>
+    /// Reads the reviewer's JSON answer. Agents without a structured-answer option may wrap the JSON in
+    /// prose or a code fence; the outermost object is used then. Intent lines it skipped count as missed.
+    /// </summary>
     public static ReviewFinished Parse(string runId, string agent, string? model, IReadOnlyList<string> intent, string json, decimal? costUsd)
     {
         try
         {
-            using var doc = JsonDocument.Parse(json);
+            using var doc = ParseObject(json);
             var root = doc.RootElement;
 
             var verdicts = new Dictionary<int, IntentVerdict>();
@@ -144,6 +156,24 @@ public static class IntentReview
         catch (JsonException)
         {
             return Failed(runId, agent, model, costUsd, "The reviewer's answer was not valid JSON.");
+        }
+    }
+
+    private static JsonDocument ParseObject(string text)
+    {
+        try
+        {
+            return JsonDocument.Parse(text);
+        }
+        catch (JsonException)
+        {
+            var (start, end) = (text.IndexOf('{'), text.LastIndexOf('}'));
+            if (start < 0 || end <= start)
+            {
+                throw;
+            }
+
+            return JsonDocument.Parse(text[start..(end + 1)]);
         }
     }
 

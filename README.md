@@ -4,7 +4,7 @@ A personal command center for a crew of AI coding agents (starting with Claude C
 
 Galley runs agents in parallel, each in its own git worktree. It shows live what they are doing and what it costs, watches for conflicts between them and orders the merges. Every result is checked against the intent behind the ticket, not only against passing tests. Agents also propose improvements to their own instructions. Critical decisions always stay with the human.
 
-> Status: early. `galley run` drives Claude Code on one or more tickets in parallel, each isolated in its own worktree; every event is logged and the desktop app follows runs live.
+> Status: early. `galley run` drives Claude Code or Cursor on one or more tickets in parallel, each isolated in its own worktree; every event is logged and the desktop app follows runs live.
 
 ## Try it
 
@@ -28,6 +28,8 @@ title: Add multiplication to calc.py
 ```
 
 Events go to `~/.galley/galley.sqlite` (override with `GALLEY_HOME`); the agent's raw output to `~/.galley/runs/<run-id>/native.ndjson`.
+
+**Agents.** Claude Code (`claude`, the default) or Cursor through the Cursor CLI (`agent`, using the models and limits of your Cursor plan, e.g. `composer-2.5` or `grok-4.7-high`): pick with `--agent cursor` / `--review-agent`, per project (`agent`, `review_agent`) or in the app. Cursor reports tokens but no cost, so a Cursor run is limited by time instead of money (`--time-limit`, `time_limit_minutes`, default 20 minutes) and does not count against the daily USD budget. Agents may read and edit only inside their worktree; shell commands run only when allowed (`allow`, translated into Cursor's `.cursor/cli.json` for the run). The Cursor CLI cannot be confined to a directory on Windows, so Galley watches every file operation and stops a Cursor run at the first one outside its worktree.
 
 A project's backlog lives in the project itself, in `.galley/tickets/*.md`. Projects are listed in `~/.galley/projects.json` (add them from the desktop app).
 
@@ -67,7 +69,7 @@ dotnet run --project src/Galley.Desktop
 3. A worktree per run, two agents in parallel.
 4. Dashboard: active runs, plan, costs, limits.
 5. Review: tests, a reviewer on another model, comparison with intent; accept, send back or drop.
-6. Cursor adapter.
+6. Cursor adapter: Cursor CLI as a second agent, chosen per run for the author and the reviewer.
 7. Retro: instruction change proposals, validated on earlier tickets.
 8. Assistant: voice control.
 

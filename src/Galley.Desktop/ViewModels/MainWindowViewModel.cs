@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Galley.Core.Agents;
 using Galley.Core.Events;
 using Galley.Core.Git;
 using Galley.Core.Projects;
@@ -107,7 +108,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // ── Start and stop ────────────────────────────────────────────────────────
 
-    /// <summary>Model for the next run; empty = Claude Code's default. Prefilled from the project.</summary>
+    /// <summary>The agents to choose from for a run and for its reviewer.</summary>
+    public IReadOnlyList<string> AgentChoices => AgentNames.All;
+
+    /// <summary>The agent for the next run. Prefilled from the project.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason), nameof(BudgetApplies))]
+    public partial string StartAgent { get; set; } = AgentNames.ClaudeCode;
+
+    /// <summary>The reviewer's agent for the next run. Prefilled from the project.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason), nameof(ReviewModelPlaceholder))]
+    public partial string StartReviewAgent { get; set; } = AgentNames.ClaudeCode;
+
+    /// <summary>The USD budget field matters only for agents that report cost; Cursor runs are limited by time.</summary>
+    public bool BudgetApplies => AgentNames.ReportsCost(StartAgent);
+
+    /// <summary>Model for the next run; empty = the agent's default. Prefilled from the project.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason), nameof(ReviewModelPlaceholder))]
     public partial string StartModel { get; set; } = "";
@@ -117,12 +134,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// author's (shown as the placeholder). Prefilled from the project.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason))]
     public partial string StartReviewModel { get; set; } = "";
 
-    public string ReviewModelPlaceholder => "auto: " + IntentReview.ReviewerModel(Trimmed(StartModel), null);
+    public string ReviewModelPlaceholder => "auto: " + IntentReview.ReviewerModel(Trimmed(StartModel), null, StartReviewAgent);
 
     /// <summary>What the reviewer will actually run on; always passed explicitly, so what the field shows is what runs.</summary>
-    private string? ReviewModelForLaunch => IntentReview.ReviewerModel(Trimmed(StartModel), Trimmed(StartReviewModel)) ?? IntentReview.Off;
+    private string? ReviewModelForLaunch => IntentReview.ReviewerModel(Trimmed(StartModel), Trimmed(StartReviewModel), StartReviewAgent) ?? IntentReview.Off;
+
+    /// <summary>The next run spends USD: its agent or its reviewer reports cost (Cursor does not; it uses the plan).</summary>
+    private bool SpendsUsd => AgentNames.ReportsCost(StartAgent)
+        || (ReviewModelForLaunch != IntentReview.Off && AgentNames.ReportsCost(StartReviewAgent));
+
+    private static string KnownAgent(string? name) => name is not null && AgentNames.All.Contains(name) ? name : AgentNames.ClaudeCode;
 
     private static string? Trimmed(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
@@ -138,7 +162,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         { SourcePath: null } => "The ticket file is gone; only its past runs remain.",
         { State: TicketState.Running } => "This ticket is already running.",
         _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project to run its tickets.",
-        _ when _costTodayUsd >= _config.DailyBudgetUsd => $"Today's budget ({Money(_config.DailyBudgetUsd)}) is used up. Raise daily_budget_usd in projects.json to continue.",
+        _ when SpendsUsd && _costTodayUsd >= _config.DailyBudgetUsd => $"Today's budget ({Money(_config.DailyBudgetUsd)}) is used up. Raise daily_budget_usd in projects.json, or run on Cursor's plan.",
         _ when !TryParseBudget(StartBudget, out _) => "Budget must be a positive amount in USD, e.g. 1.00.",
         _ => null,
     };
@@ -184,7 +208,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 {
                     TicketPath = ticketPath,
                     ProjectPath = SelectedProject.Path,
+                    Agent = StartAgent,
                     Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
+                    ReviewAgent = StartReviewAgent,
                     ReviewModel = ReviewModelForLaunch,
                     BudgetUsd = budget,
                     Allow = project.Allow,
@@ -450,7 +476,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (newValue?.Key != _selectedRowKey)
         {
             // Another ticket: prefill run settings from its project, forget the half-made decision.
+            StartAgent = KnownAgent(SelectedProject?.Config?.Agent);
             StartModel = SelectedProject?.Config?.Model ?? "";
+            StartReviewAgent = KnownAgent(SelectedProject?.Config?.ReviewAgent);
             StartReviewModel = SelectedProject?.Config?.ReviewModel ?? "";
             StartBudget = (SelectedProject?.Config?.BudgetUsd ?? 1.00m).ToString("0.00", CultureInfo.InvariantCulture);
             DecisionNote = "";

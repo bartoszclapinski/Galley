@@ -15,12 +15,12 @@ public static class ToolInput
                 return "";
             }
 
-            foreach (var key in (string[])["file_path", "description", "command", "pattern", "path", "url"])
+            foreach (var key in (string[])["file_path", "description", "command", "pattern", "globPattern", "path", "url"])
             {
                 if (doc.RootElement.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String)
                 {
                     var text = value.GetString()!;
-                    return key == "file_path" ? Path.GetFileName(text) : FirstLine(text);
+                    return key is "file_path" or "path" ? Path.GetFileName(Path.TrimEndingDirectorySeparator(text)) : FirstLine(text);
                 }
             }
         }

@@ -415,17 +415,24 @@
                                 </ItemsControl>
                             </StackPanel>
 
-                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
-                                <TextBlock Classes="caps" Text="MODEL" VerticalAlignment="Center" />
-                                <TextBox Classes="field" Width="110" Text="{Binding StartModel}" PlaceholderText="default" />
-                                <TextBlock Classes="caps" Text="REVIEWER" VerticalAlignment="Center" Margin="6,0,0,0" />
-                                <TextBox Classes="field" Width="110" Text="{Binding StartReviewModel}" PlaceholderText="{Binding ReviewModelPlaceholder}"
+                            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto" Margin="0,10,0,0">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Classes="caps" Text="AUTHOR" VerticalAlignment="Center" Margin="0,0,8,6" />
+                                <ComboBox Grid.Row="0" Grid.Column="1" Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding StartAgent}" Margin="0,0,8,6" />
+                                <TextBox Grid.Row="0" Grid.Column="2" Classes="field" Width="170" Text="{Binding StartModel}" PlaceholderText="default model" Margin="0,0,8,6"
+                                         ToolTip.Tip="Model, e.g. haiku / sonnet / opus for claude-code, composer-2.5 / grok-4.7-high for cursor" />
+                                <TextBlock Grid.Row="0" Grid.Column="3" Classes="caps" Text="BUDGET $" VerticalAlignment="Center" Margin="6,0,8,6" IsVisible="{Binding BudgetApplies}" />
+                                <TextBox Grid.Row="0" Grid.Column="4" Classes="field" Width="70" Text="{Binding StartBudget}" Margin="0,0,8,6" IsVisible="{Binding BudgetApplies}" />
+                                <TextBlock Grid.Row="0" Grid.Column="3" Grid.ColumnSpan="2" Classes="muted" Text="Cursor plan · time limit" VerticalAlignment="Center"
+                                           Margin="6,0,8,6" IsVisible="{Binding !BudgetApplies}" />
+                                <Button Grid.Row="0" Grid.Column="5" Grid.RowSpan="2" Classes="primary" Content="Run" Command="{Binding StartRunCommand}" IsEnabled="{Binding CanStart}"
+                                        VerticalAlignment="Center" Margin="6,0,8,0" />
+                                <TextBlock Grid.Row="0" Grid.Column="6" Grid.RowSpan="2" Classes="muted" Text="{Binding StartBlockedReason}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="320" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Classes="caps" Text="REVIEWER" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <ComboBox Grid.Row="1" Grid.Column="1" Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding StartReviewAgent}" Margin="0,0,8,0" />
+                                <TextBox Grid.Row="1" Grid.Column="2" Classes="field" Width="170" Text="{Binding StartReviewModel}" PlaceholderText="{Binding ReviewModelPlaceholder}" Margin="0,0,8,0"
                                          ToolTip.Tip="The reviewer's model; empty = a different model than the author's; off = no review" />
-                                <TextBlock Classes="caps" Text="BUDGET $" VerticalAlignment="Center" Margin="6,0,0,0" />
-                                <TextBox Classes="field" Width="70" Text="{Binding StartBudget}" />
-                                <Button Classes="primary" Content="Run" Command="{Binding StartRunCommand}" IsEnabled="{Binding CanStart}" Margin="6,0,0,0" />
-                                <TextBlock Classes="muted" Text="{Binding StartBlockedReason}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
-                            </StackPanel>
+                            </Grid>
 
                             <TextBlock Classes="muted" Text="Not run yet." IsVisible="{Binding !TicketRuns.Count}" Margin="0,6,0,0" />
 

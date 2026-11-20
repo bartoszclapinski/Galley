@@ -33,6 +33,10 @@ public sealed record RunSummary
     public DateTimeOffset LastEventAt { get; init; }
     public int ToolCalls { get; init; }
     public int Turns { get; init; }
+
+    /// <summary>Input and output tokens of the agent (cache reads not counted).</summary>
+    public long Tokens { get; init; }
+
     public decimal? CostUsd { get; init; }
     public string? Error { get; init; }
 
@@ -142,7 +146,7 @@ public sealed class RunsProjection
             },
             ToolCall => run with { ToolCalls = run.ToolCalls + 1 },
             StopRequested => run with { StopRequested = run.Status == RunStatus.Running },
-            UsageReported u => run with { Turns = u.Turns, CostUsd = u.CostUsd },
+            UsageReported u => run with { Turns = u.Turns, CostUsd = u.CostUsd, Tokens = u.InputTokens + u.OutputTokens },
             RunFinished f => run with
             {
                 Status = f.Outcome switch

@@ -2,6 +2,18 @@ using Galley.Core.Events;
 
 namespace Galley.Core.Agents;
 
+/// <summary>The agents Galley can run, by adapter name.</summary>
+public static class AgentNames
+{
+    public const string ClaudeCode = "claude-code";
+    public const string Cursor = "cursor";
+
+    public static readonly IReadOnlyList<string> All = [ClaudeCode, Cursor];
+
+    /// <summary>Agents billed through a subscription plan that report no cost in USD.</summary>
+    public static bool ReportsCost(string agent) => agent != Cursor;
+}
+
 /// <summary>What Galley asks an agent to do in one run.</summary>
 public sealed record AgentRunRequest
 {
