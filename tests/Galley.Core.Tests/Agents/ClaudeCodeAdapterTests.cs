@@ -48,6 +48,35 @@ public sealed class ClaudeCodeAdapterTests
         Assert.True(new FileInfo(nativeLog).Length > 0);
     }
 
+    [LiveFact]
+    public async Task Live_run_stops_when_cancelled()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "galley-live", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        using var stop = new CancellationTokenSource();
+        var adapter = new ClaudeCodeAdapter(new ClaudeCodeOptions());
+        var request = Request(directory) with
+        {
+            Prompt = "Write a 2000-word essay about the history of compilers into essay.md.",
+            Model = "haiku",
+            MaxBudgetUsd = 0.30m,
+        };
+
+        var events = new List<RunEvent>();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await foreach (var e in adapter.RunAsync(request, stop.Token))
+        {
+            events.Add(e);
+            if (e is AgentSessionStarted)
+            {
+                stop.Cancel();
+            }
+        }
+
+        Assert.Equal(RunOutcome.Stopped, Assert.IsType<RunFinished>(events.Last()).Outcome);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"stopping took {watch.Elapsed}");
+    }
+
     private static AgentRunRequest Request(string workingDirectory) => new()
     {
         RunId = "r1",

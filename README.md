@@ -4,7 +4,28 @@ A personal command center for a crew of AI coding agents (starting with Claude C
 
 Galley runs agents in parallel, each in its own git worktree. It shows live what they are doing and what it costs, watches for conflicts between them and orders the merges. Every result is checked against the intent behind the ticket, not only against passing tests. Agents also propose improvements to their own instructions. Critical decisions always stay with the human.
 
-> Status: design phase. No working code yet; stage 1 is in progress.
+> Status: early. Stage 1 works: `galley run` drives Claude Code on one ticket and logs every event.
+
+## Try it
+
+```
+dotnet run --project src/Galley.Cli -- run path/to/ticket.md --cwd path/to/repo --model haiku --budget 0.50
+```
+
+A ticket is a Markdown file:
+
+```markdown
+---
+id: T-001
+title: Add multiplication to calc.py
+---
+
+## Intent
+- calc.py has mul(a, b) returning a * b
+- a test covers it and passes
+```
+
+Events go to `~/.galley/galley.sqlite` (override with `GALLEY_HOME`); the agent's raw output to `~/.galley/runs/<run-id>/native.ndjson`.
 
 ![Active runs](docs/screenshots/concept-active-runs.png)
 
@@ -32,12 +53,13 @@ Galley runs agents in parallel, each in its own git worktree. It shows live what
 ## Plan
 
 1. One ticket, one agent (Claude Code), live log in the terminal.
-2. A worktree per run, two agents in parallel.
-3. Cursor adapter.
-4. Dashboard: active runs, plan, costs.
-5. Review: tests, a reviewer on another model, comparison with intent.
-6. Retro: instruction change proposals, validated on earlier tickets.
-7. Assistant: voice control.
+2. First UI: a read-only browser view of runs and their live log.
+3. A worktree per run, two agents in parallel.
+4. Dashboard: active runs, plan, costs, limits.
+5. Cursor adapter.
+6. Review: tests, a reviewer on another model, comparison with intent.
+7. Retro: instruction change proposals, validated on earlier tickets.
+8. Assistant: voice control.
 
 Stack: .NET 10 / C#, SQLite, ASP.NET Core + SignalR, xUnit. Agents are driven through their CLIs in headless mode with JSON streaming.
 
