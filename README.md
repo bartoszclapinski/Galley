@@ -53,7 +53,9 @@ Watch everything in the desktop app (Avalonia; reads the same event log and upda
 dotnet run --project src/Galley.Desktop
 ```
 
-![Active runs](docs/screenshots/concept-active-runs.png)
+![Runs: a finished ticket reviewed against its intent](docs/screenshots/app-runs.png)
+
+More screens under [Screenshots](#screenshots).
 
 ## Glossary
 
@@ -89,20 +91,13 @@ dotnet run --project src/Galley.Desktop
 
 Stack: .NET 10 / C#, SQLite, Avalonia (desktop UI for Windows, later Linux and macOS), xUnit. Agents are driven through their CLIs in headless mode with JSON streaming.
 
-## UI design
+## Screenshots
 
-Mockups of the direction chosen after three rounds of concepts: a live table of runs with a built-in branch graph. The mockups predate the current glossary and still use older, kitchen-themed labels; the layout is what counts.
-
-| | |
-|---|---|
-| ![Run detail](docs/screenshots/concept-run-detail.png) **Run detail:** step by step, stop with confirmation | ![Review](docs/screenshots/concept-review.png) **Review:** intent mapped to commits, reviewer findings, decision |
-| ![Retro](docs/screenshots/concept-retro.png) **Retro:** change proposals with evidence | ![Agent profiles](docs/screenshots/concept-agent-profiles.png) **Agent profiles:** tools, models, permissions and instructions |
-
-Clickable prototype:
+The desktop app on invented demo data (four made-up projects; no real code, costs or accounts).
 
 | | |
 |---|---|
-| ![All projects](docs/screenshots/prototype-projects.png) **Projects:** many projects, shared limits, assistant panel | ![Active runs](docs/screenshots/prototype-active-runs.png) **Active runs:** work within one project |
-
-![Workflow](docs/screenshots/prototype-workflow.png)
-**Workflow:** the stages of work and who decides at each stage.
+| ![All projects](docs/screenshots/app-projects.png) **All projects:** who is working, what needs you, shared limits and budget, the Assistant | ![Runs](docs/screenshots/app-running.png) **Runs:** one table per project with the branch graph; a running ticket shows its steps and live output |
+| ![Run detail](docs/screenshots/app-run-detail.png) **Run detail:** step by step, where the time went, redirect or stop | ![Review](docs/screenshots/app-runs.png) **Review:** intent line by line, the reviewer's findings, the check, overlaps, your decision |
+| ![Retro](docs/screenshots/app-retro.png) **Retro:** proposed changes with evidence, accepted or rejected by you | ![Agents](docs/screenshots/app-agents.png) **Agents:** who works on the project, what they may do, their instructions and track record |
+| ![Workflow](docs/screenshots/app-workflow.png) **Workflow:** the stages of work and who decides at each | ![Usage](docs/screenshots/app-usage.png) **Usage:** spend per day, by role and by project, and the agents' limits |
