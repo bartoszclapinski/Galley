@@ -144,7 +144,8 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal(["NEEDS ME · 3", "P1", "T-2", "T-1"], rows.Take(4).Select(r => r.IsHeader ? r.Header : r.TicketId));
         var proposal = rows[1];
         Assert.Equal(("Retro proposes: Describe the API", "proposal"), (proposal.Title, proposal.StateText));
-        Assert.Equal("T-1 · missing_context", Assert.Single(proposal.Proposal!.EvidenceCards).Title);
+        var evidence = Assert.Single(proposal.Proposal!.EvidenceCards);
+        Assert.Equal(("T-1", "missing_context", "did not know the API"), (evidence.Title, evidence.Cause, evidence.Note));
         Assert.Equal("asks you", rows[2].StateText);
         Assert.Equal(3, vm.SelectedProject.NeedsYou);
         Assert.Contains(vm.NeedsYouRows, r => r.Key == proposal.Key); // also on All projects
@@ -159,6 +160,30 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.RefreshAsync();
         Assert.Equal(["NEEDS ME · 1", "T-1"], vm.SelectedProject.Rows.Take(2).Select(r => r.IsHeader ? r.Header : r.TicketId));
         Assert.True(vm.SelectedProject.Rows[1].IsExpanded); // back to the selected ticket
+    }
+
+    [Fact]
+    public async Task Run_detail_folds_reads_into_one_step_and_times_each_step()
+    {
+        Tickets(Api, "T-1");
+        _log.Add(new RunStarted { RunId = "r1", OccurredAt = _now, TicketId = "T-1", TicketTitle = "Run T-1", Agent = "claude-code", WorkingDirectory = Api });
+        _log.Add(new ToolCall { RunId = "r1", OccurredAt = _now.AddSeconds(1), ToolCallId = "a", ToolName = "Read", InputJson = """{"file_path":"a.py"}""" });
+        _log.Add(new ToolCall { RunId = "r1", OccurredAt = _now.AddSeconds(2), ToolCallId = "b", ToolName = "Grep", InputJson = """{"pattern":"add"}""" });
+        _log.Add(new ToolCall { RunId = "r1", OccurredAt = _now.AddSeconds(5), ToolCallId = "c", ToolName = "Edit", InputJson = """{"file_path":"a.py"}""" });
+        _log.Add(new UsageReported { RunId = "r1", OccurredAt = _now.AddSeconds(70), CostUsd = 0.004m });
+        _log.Add(new RunFinished { RunId = "r1", OccurredAt = _now.AddSeconds(70), Outcome = RunOutcome.Completed });
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+
+        vm.OpenRunDetailCommand.Execute(null);
+
+        Assert.True(vm.IsRunDetail);
+        Assert.Equal(
+            [("1–2", "read", "0:04"), ("3", "edit", "1:05")],
+            vm.RunSteps.Select(s => (s.N, s.KindText, s.Time)));
+        Assert.EndsWith("$0.004", vm.RunDetailStats);
+        vm.ShowRunsCommand.Execute(null);
+        Assert.False(vm.IsRunDetail);
     }
 
     [Fact]
@@ -357,8 +382,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.SelectedProject = vm.Projects[0];
 
         vm.OpenRetroCommand.Execute(null);
-        Assert.True(vm.IsRetroOpen);
-        Assert.False(vm.ShowTicket);
+        Assert.True(vm.IsRetroScreen);
         Assert.Equal("2 finished runs since the last retro.", vm.RetroMaterial);
         Assert.True(vm.CanStartRetro);
 
@@ -384,6 +408,12 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.StartsWith("Retro 20 Nov", vm.RetroHeader);
         Assert.Equal("environment ×1", Assert.Single(vm.RetroCauses).Header);
         Assert.Equal(["Accept → ticket", "Apply setting"], vm.RetroProposals.Select(p => p.AcceptLabel));
+        Assert.Equal(["P1", "P2"], vm.PendingRetroRows.Select(r => r.Id));
+        Assert.True(vm.PendingRetroRows[0].IsExpanded); // the first open proposal is shown opened
+        Assert.Equal(("instructions", "2 runs", "pending"), (vm.PendingRetroRows[0].Changes, vm.PendingRetroRows[0].EvidenceText, vm.PendingRetroRows[0].Status));
+        Assert.Equal("settings · allow", vm.PendingRetroRows[1].Changes);
+        vm.ExpandRetroRowCommand.Execute(vm.PendingRetroRows[1]);
+        Assert.Equal([false, true], vm.PendingRetroRows.Select(r => r.IsExpanded));
         Assert.Equal("No finished runs since the last retro.", vm.RetroMaterial);
         Assert.False(vm.CanStartRetro);
 
@@ -396,6 +426,8 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.ConfirmCommand.ExecuteAsync(null);
         Assert.Equal(["Bash(git log:*)"], (await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single().Allow);
         Assert.False(vm.RetroProposals[1].IsOpen);
+        Assert.Empty(vm.PendingRetroRows);
+        Assert.Equal(["accepted", "accepted"], vm.DecidedRetroRows.Select(r => r.Status));
     }
 
     [Fact]

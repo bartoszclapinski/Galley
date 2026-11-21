@@ -121,7 +121,11 @@ public sealed partial class MainWindowViewModel
 
     partial void OnSelectedStageIdChanged(string value) => RefreshWorkflow();
 
-    partial void OnIsWorkflowScreenChanged(bool value) => RefreshWorkflow();
+    partial void OnScreenChanged(ProjectScreen value)
+    {
+        RefreshWorkflow();
+        RefreshRetro();
+    }
 
     private void RefreshWorkflow()
     {

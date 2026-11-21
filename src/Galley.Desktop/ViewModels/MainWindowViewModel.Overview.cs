@@ -7,6 +7,15 @@ using Galley.Core.Runs;
 
 namespace Galley.Desktop.ViewModels;
 
+/// <summary>The screens of one project in the top bar.</summary>
+public enum ProjectScreen
+{
+    Runs,
+    Workflow,
+    Retro,
+    RunDetail,
+}
+
 /// <summary>One line in "Recent" on All projects.</summary>
 public sealed record FeedItemViewModel(string Time, string Text);
 
@@ -22,10 +31,11 @@ public sealed partial class MainWindowViewModel
     [ObservableProperty] public partial ProjectViewModel? ProjectPick { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsProjectView), nameof(IsWorkflow))]
-    public partial bool IsWorkflowScreen { get; set; }
+    [NotifyPropertyChangedFor(nameof(IsProjectView), nameof(IsWorkflow), nameof(IsRetroScreen), nameof(IsRunDetail))]
+    public partial ProjectScreen Screen { get; set; }
 
-    public bool IsWorkflow => SelectedProject is not null && IsWorkflowScreen;
+    public bool IsWorkflow => SelectedProject is not null && Screen == ProjectScreen.Workflow;
+    public bool IsRetroScreen => SelectedProject is not null && Screen == ProjectScreen.Retro;
 
     public ObservableCollection<FeedItemViewModel> Recent { get; } = [];
 
@@ -55,7 +65,7 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void ShowRuns()
     {
-        IsWorkflowScreen = false;
+        Screen = ProjectScreen.Runs;
         SelectedProject ??= ProjectPick ?? Projects.FirstOrDefault(p => p.IsRegistered) ?? Projects.FirstOrDefault();
     }
 
@@ -63,7 +73,7 @@ public sealed partial class MainWindowViewModel
     private void ShowWorkflow()
     {
         ShowRuns();
-        IsWorkflowScreen = SelectedProject is not null;
+        Screen = ProjectScreen.Workflow;
     }
 
     private bool _pickingQuietly;

@@ -20,11 +20,14 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
     public bool IsMessage => Kind == LineKind.Message;
     public bool IsSummary => Kind == LineKind.Summary;
 
+    /// <summary>When it happened (for how long a step took).</summary>
+    public DateTimeOffset At { get; init; }
+
     /// <summary>The line for an event, or null for events not worth a line (e.g. successful tool results).</summary>
     public static EventLineViewModel? From(RunEvent e)
     {
         var time = e.OccurredAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-        return e switch
+        EventLineViewModel? line = e switch
         {
             RunStarted s => new(time, LineKind.Info, "▶", $"Run started: {s.TicketId} {s.TicketTitle}{(s.Round > 1 ? $" (round {s.Round})" : "")}"),
             WorktreeCreated { Reused: true } w => new(time, LineKind.Info, "⑂", $"Continuing in the worktree of branch {w.Branch}"),
@@ -57,6 +60,7 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
                 }),
             _ => null,
         };
+        return line is null ? null : line with { At = e.OccurredAt };
     }
 
     private static string Short(string commit) => commit[..Math.Min(8, commit.Length)];

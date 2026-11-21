@@ -176,6 +176,18 @@
         <Style Selector="Button.option"><Setter Property="Padding" Value="14,8" /><Setter Property="CornerRadius" Value="5" /><Setter Property="BorderBrush" Value="#17191C" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Background" Value="White" /><Setter Property="Foreground" Value="#17191C" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
         <Style Selector="Button.option.primary"><Setter Property="Background" Value="#17191C" /><Setter Property="Foreground" Value="White" /></Style>
         <Style Selector="Button.option.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#2D3036" /><Setter Property="Foreground" Value="White" /></Style>
+        <Style Selector="Border.step"><Setter Property="Padding" Value="12,7" /><Setter Property="BorderBrush" Value="#F0F1F3" /><Setter Property="BorderThickness" Value="0,0,0,1" /></Style>
+        <Style Selector="Border.step.live"><Setter Property="Background" Value="#17191C" /></Style>
+        <Style Selector="Border.step.live TextBlock"><Setter Property="Foreground" Value="White" /></Style>
+        <Style Selector="TextBlock.stepN"><Setter Property="Foreground" Value="#6B7078" /></Style>
+        <Style Selector="TextBlock.stepKind"><Setter Property="Foreground" Value="#6B7078" /></Style>
+        <Style Selector="TextBlock.stepKind.plan"><Setter Property="Foreground" Value="#7D4A97" /></Style>
+        <Style Selector="TextBlock.stepKind.read"><Setter Property="Foreground" Value="#2F6DB0" /></Style>
+        <Style Selector="TextBlock.stepKind.edit"><Setter Property="Foreground" Value="#1F7140" /></Style>
+        <Style Selector="TextBlock.stepKind.run"><Setter Property="Foreground" Value="#9A6A12" /></Style>
+        <Style Selector="TextBlock.stepKind.error"><Setter Property="Foreground" Value="#A8372A" /></Style>
+        <Style Selector="Border.step.live TextBlock.stepKind"><Setter Property="Foreground" Value="#F0CF8A" /></Style>
+        <Style Selector="TextBlock.accepted"><Setter Property="Foreground" Value="#23733A" /></Style>
         <Style Selector="Border.pill.done"><Setter Property="Background" Value="#DFF2E3" /></Style>
         <Style Selector="Border.pill.done TextBlock"><Setter Property="Foreground" Value="#23733A" /></Style>
         <Style Selector="Border.pill.met"><Setter Property="Background" Value="#DFF2E3" /></Style>
@@ -471,7 +483,8 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <Button Classes="ghost wide" Content="Redirect via the Assistant…" Command="{Binding RedirectRunCommand}" Margin="0,8,0,0" />
+                            <Button Classes="ghost wide" Content="Open run →" Command="{Binding OpenRunDetailCommand}" Margin="0,8,0,0" />
+                            <Button Classes="ghost wide" Content="Redirect via the Assistant…" Command="{Binding RedirectRunCommand}" />
                             <Button Classes="ghost wide" Content="Stop" Command="{Binding StopRunCommand}" IsVisible="{Binding CanStop}" />
                         </StackPanel>
                     </Grid>
@@ -520,6 +533,7 @@
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
                                 <TextBlock Classes="mono small" Text="{Binding SelectedRun.Branch}" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" />
+                                <Button Classes="link" Content="Open run →" Command="{Binding OpenRunDetailCommand}" Padding="0" Margin="0,8,0,0" />
                             </StackPanel>
                         </Border>
 
@@ -673,6 +687,89 @@
                 </Panel>
             </Border>
         </DataTemplate>
+
+        <!-- A retro proposal opened (concept 3d / prototype Debrief row): the change and why | the evidence and the decision -->
+        <DataTemplate x:Key="ProposalPanel" x:DataType="vm:ProposalViewModel">
+            <Grid ColumnDefinitions="*,340">
+                <Border BorderBrush="#E4E6E9" BorderThickness="0,0,1,0" Padding="18,16">
+                    <StackPanel Spacing="10">
+                        <TextBlock Classes="caps" Text="{Binding ChangeTarget}" />
+                        <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="0,8">
+                            <ItemsControl ItemsSource="{Binding ChangeLines}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:DiffLineViewModel">
+                                        <Border Classes="diffLine" Classes.added="{Binding IsAdded}" Classes.removed="{Binding IsRemoved}">
+                                            <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                        <TextBlock Classes="caps" Text="WHY" Margin="0,4,0,0" />
+                        <TextBlock Text="{Binding Reason}" TextWrapping="Wrap" Foreground="#454A52" LineHeight="20" />
+                    </StackPanel>
+                </Border>
+                <DockPanel Grid.Column="1" Margin="16">
+                    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+                        <Border Classes="confirm" IsVisible="{Binding #Root.((vm:MainWindowViewModel)DataContext).IsConfirming}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="{Binding #Root.((vm:MainWindowViewModel)DataContext).ConfirmText}" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="option primary" Content="Confirm" Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ConfirmCommand}" />
+                                    <Button Classes="option" Content="Cancel" Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).CancelConfirmCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Grid ColumnDefinitions="*,6,*" IsVisible="{Binding IsOpen}">
+                            <Button Classes="decide primary" HorizontalContentAlignment="Center" Content="{Binding AcceptLabel}" CommandParameter="{Binding}"
+                                    Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).AcceptProposalCommand}" />
+                            <Button Grid.Column="2" Classes="decide" HorizontalContentAlignment="Center" Content="Reject" CommandParameter="{Binding}"
+                                    Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectProposalCommand}" />
+                        </Grid>
+                        <TextBlock IsVisible="{Binding IsDecided}" FontWeight="SemiBold" Text="{Binding StatusText}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="8">
+                        <TextBlock Classes="caps" Text="EVIDENCE" />
+                        <ItemsControl ItemsSource="{Binding EvidenceCards}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:EvidenceViewModel">
+                                    <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
+                                        <StackPanel Spacing="3">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" FontSize="11" Foreground="#A8372A" Text="{Binding Cause}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                                <TextBlock FontWeight="Bold" Text="{Binding Title}" TextWrapping="Wrap" />
+                                            </DockPanel>
+                                            <TextBlock IsVisible="{Binding HasNote}" Foreground="#454A52" Text="{Binding Note}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </DockPanel>
+            </Grid>
+        </DataTemplate>
+
+        <!-- A row on the Retro screen (concept 3d) -->
+        <DataTemplate x:Key="RetroRow" x:DataType="vm:RetroRowViewModel">
+            <StackPanel>
+                <Button Classes="tableRow" Classes.expanded="{Binding IsExpanded}" Classes.done="{Binding !Proposal.IsOpen}"
+                        Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ExpandRetroRowCommand}" CommandParameter="{Binding}">
+                    <Grid ColumnDefinitions="62,120,160,*,80,170,80" Height="42">
+                        <TextBlock Grid.Column="0" Classes="mono cell" FontSize="11.5" Text="{Binding Id}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding From}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                        <TextBlock Grid.Column="2" Text="{Binding Changes}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                        <TextBlock Grid.Column="3" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                        <TextBlock Grid.Column="4" Classes="mono cell" Text="{Binding EvidenceText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="5" Text="{Binding Effect}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="10,0,0,0" ToolTip.Tip="{Binding Effect}" />
+                        <TextBlock Grid.Column="6" Text="{Binding Status}" Classes.accepted="{Binding IsAccepted}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </Grid>
+                </Button>
+                <Border IsVisible="{Binding IsExpanded}" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1">
+                    <ContentControl Content="{Binding Proposal}" ContentTemplate="{StaticResource ProposalPanel}" />
+                </Border>
+            </StackPanel>
+        </DataTemplate>
     </Window.Resources>
 
 
@@ -721,6 +818,7 @@
                         </ComboBox>
                         <Button Classes="nav" Classes.active="{Binding IsProjectView}" Content="Runs" Command="{Binding ShowRunsCommand}" Margin="4,0,0,0" />
                         <Button Classes="nav" Classes.active="{Binding IsWorkflow}" Content="Workflow" Command="{Binding ShowWorkflowCommand}" />
+                        <Button Classes="nav" Classes.active="{Binding IsRetroScreen}" Content="Retro" Command="{Binding OpenRetroCommand}" />
                     </StackPanel>
                 </StackPanel>
             </DockPanel>
@@ -907,8 +1005,6 @@
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <Button Classes="ghost" Content="Clean up" Command="{Binding CleanUpCommand}"
                                     ToolTip.Tip="Remove worktrees of finished tickets and evaluations, and merged branches (asks first)" />
-                            <Button Classes="ghost" Content="Retro" Command="{Binding OpenRetroCommand}"
-                                    ToolTip.Tip="Look back at the recent runs: causes of failures and proposed changes" />
                             <Button Classes="send" Content="+ New ticket" Command="{Binding NewTicketCommand}" Margin="6,0,0,0"
                                     ToolTip.Tip="Draft a ticket with the Assistant" />
                         </StackPanel>
@@ -934,7 +1030,7 @@
                     <TextBlock Foreground="#A8372A" Text="{Binding SelectedProject.BrokenFilesText}" TextWrapping="Wrap" Margin="18,6"
                                IsVisible="{Binding SelectedProject.BrokenFilesText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 </StackPanel>
-                <Border DockPanel.Dock="Top" Height="30" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,0" IsVisible="{Binding !IsRetroOpen}">
+                <Border DockPanel.Dock="Top" Height="30" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,0">
                     <Grid ColumnDefinitions="64,*,140,130,210,58,54,66,48" VerticalAlignment="Center">
                         <TextBlock Grid.Column="0" Classes="colHead" Text="Ticket" />
                         <TextBlock Grid.Column="1" Classes="colHead" Text="Title" />
@@ -952,7 +1048,7 @@
                 </Border>
 
                 <Panel>
-                    <ScrollViewer IsVisible="{Binding !IsRetroOpen}">
+                    <ScrollViewer>
                         <StackPanel>
                             <ItemsControl ItemsSource="{Binding SelectedProject.Rows}">
                                 <ItemsControl.ItemTemplate>
@@ -1031,48 +1127,7 @@
                                                     </MultiBinding>
                                                 </Border.IsVisible>
                                                 <Panel>
-                                                    <Grid IsVisible="{Binding IsProposalRow}" ColumnDefinitions="*,300">
-                                                        <Border BorderBrush="#E4E6E9" BorderThickness="0,0,1,0" Padding="18,16">
-                                                            <StackPanel Spacing="10" DataContext="{Binding Proposal}" x:DataType="vm:ProposalViewModel">
-                                                                <TextBlock Classes="caps" Text="{Binding ChangeTarget}" />
-                                                                <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="0,8">
-                                                                    <ItemsControl ItemsSource="{Binding ChangeLines}">
-                                                                        <ItemsControl.ItemTemplate>
-                                                                            <DataTemplate x:DataType="vm:DiffLineViewModel">
-                                                                                <Border Classes="diffLine" Classes.added="{Binding IsAdded}" Classes.removed="{Binding IsRemoved}">
-                                                                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
-                                                                                </Border>
-                                                                            </DataTemplate>
-                                                                        </ItemsControl.ItemTemplate>
-                                                                    </ItemsControl>
-                                                                </Border>
-                                                                <TextBlock Text="{Binding Reason}" TextWrapping="Wrap" Foreground="#454A52" LineHeight="20" />
-                                                            </StackPanel>
-                                                        </Border>
-                                                        <DockPanel Grid.Column="1" Margin="16" DataContext="{Binding Proposal}" x:DataType="vm:ProposalViewModel">
-                                                            <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,6,*" Margin="0,12,0,0">
-                                                                <Button Classes="decide primary" HorizontalContentAlignment="Center" Content="{Binding AcceptLabel}" CommandParameter="{Binding}"
-                                                                        Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).AcceptProposalCommand}" />
-                                                                <Button Grid.Column="2" Classes="decide" HorizontalContentAlignment="Center" Content="Reject" CommandParameter="{Binding}"
-                                                                        Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectProposalCommand}" />
-                                                            </Grid>
-                                                            <StackPanel Spacing="8">
-                                                                <TextBlock Classes="caps" Text="EVIDENCE" />
-                                                                <ItemsControl ItemsSource="{Binding EvidenceCards}">
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate x:DataType="vm:EvidenceViewModel">
-                                                                            <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="10,9" Margin="0,0,0,8">
-                                                                                <StackPanel Spacing="2">
-                                                                                    <TextBlock FontWeight="Bold" Text="{Binding Title}" TextWrapping="Wrap" />
-                                                                                    <TextBlock IsVisible="{Binding HasNote}" Foreground="#454A52" Text="{Binding Note}" TextWrapping="Wrap" />
-                                                                                </StackPanel>
-                                                                            </Border>
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-                                                            </StackPanel>
-                                                        </DockPanel>
-                                                    </Grid>
+                                                    <ContentControl IsVisible="{Binding IsProposalRow}" Content="{Binding Proposal}" ContentTemplate="{StaticResource ProposalPanel}" />
 
                                                     <!-- expanded Assistant request (prototype: a station that asks) -->
                                                     <Grid IsVisible="{Binding IsRequestRow}" ColumnDefinitions="*,260">
@@ -1112,98 +1167,226 @@
                             <Border Height="40" />
                         </StackPanel>
                     </ScrollViewer>
-                <!-- Retro -->
-                <ScrollViewer IsVisible="{Binding IsRetroOpen}">
-                    <StackPanel Margin="20,14" Spacing="10">
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Classes="link" Content="Close" Command="{Binding CloseRetroCommand}" />
-                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="Retro" />
-                        </DockPanel>
-                        <TextBlock Classes="muted" TextWrapping="Wrap"
-                                   Text="Looks back at the recent runs: gives each failure a cause and proposes at most three changes to the project's agent instructions, its settings or the process. Nothing changes until you accept." />
 
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Classes="caps" Text="AGENT" VerticalAlignment="Center" />
-                            <ComboBox Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding RetroAgent}" />
-                            <TextBox Classes="field" Width="170" Text="{Binding RetroModel}" PlaceholderText="{Binding RetroModelPlaceholder}" />
-                            <TextBlock Classes="caps" Text="BUDGET $" VerticalAlignment="Center" Margin="6,0,0,0" />
-                            <TextBox Classes="field" Width="70" Text="{Binding RetroBudget}" />
-                            <Button Classes="primary" Content="Run retro" Command="{Binding StartRetroCommand}" IsEnabled="{Binding CanStartRetro}" Margin="6,0,0,0" />
-                        </StackPanel>
-                        <TextBlock Classes="muted">
+                </Panel>
+            </DockPanel>
+
+            <!-- ═══ Retro (concept 3d: proposals with their evidence) ═══ -->
+            <DockPanel IsVisible="{Binding IsRetroScreen}" Background="White">
+                <Border DockPanel.Dock="Top" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,14">
+                    <StackPanel Spacing="8">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <ComboBox Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding RetroAgent}" />
+                                <TextBox Classes="field" Width="150" Text="{Binding RetroModel}" PlaceholderText="{Binding RetroModelPlaceholder}" ToolTip.Tip="Model for the retro" />
+                                <TextBox Classes="field" Width="64" Text="{Binding RetroBudget}" ToolTip.Tip="Budget in USD" />
+                                <Button Classes="send" Content="Run retro" Command="{Binding StartRetroCommand}" IsEnabled="{Binding CanStartRetro}" Margin="4,0,0,0"
+                                        ToolTip.Tip="Look back at the runs since the last retro: causes of failures and at most three proposals" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <TextBlock Text="Retro" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
+                                <TextBlock Classes="muted" Text="{Binding SelectedProject.Name}" VerticalAlignment="Center" />
+                                <TextBlock Classes="mono small" Text="{Binding RetroHeader}" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock Classes="muted" TextWrapping="Wrap">
                             <Run Text="{Binding RetroMaterial}" />
                             <Run Text=" " />
                             <Run Text="{Binding RetroBlockedReason}" />
                         </TextBlock>
+                        <TextBlock Text="{Binding RetroSummaryText}" TextWrapping="Wrap" LineHeight="20" Foreground="#454A52"
+                                   IsVisible="{Binding RetroSummaryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <ItemsControl ItemsSource="{Binding RetroCauses}">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:CauseGroupViewModel">
+                                    <Border Classes="loop" ToolTip.Tip="{Binding NotesText}"><TextBlock Text="{Binding Header}" /></Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+                <Border DockPanel.Dock="Top" Height="30" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,0">
+                    <Grid ColumnDefinitions="62,120,160,*,80,170,80" VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0" Classes="colHead" Text="ID" />
+                        <TextBlock Grid.Column="1" Classes="colHead" Text="From" />
+                        <TextBlock Grid.Column="2" Classes="colHead" Text="Changes" />
+                        <TextBlock Grid.Column="3" Classes="colHead" Text="Proposal" />
+                        <TextBlock Grid.Column="4" Classes="colHead" Text="Evidence" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="5" Classes="colHead" Text="Expected effect" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="6" Classes="colHead" Text="Status" HorizontalAlignment="Right" />
+                    </Grid>
+                </Border>
+                <ScrollViewer>
+                    <StackPanel>
+                        <ItemsControl ItemsSource="{Binding PendingRetroRows}" ItemTemplate="{StaticResource RetroRow}" />
+                        <TextBlock Classes="muted" Text="No open proposals. Run a retro when there are new finished runs." Margin="18,14"
+                                   IsVisible="{Binding HasNoPendingRetroRows}" />
+                        <TextBlock Classes="caps" Text="DECIDED LATELY" Margin="18,14,18,6" IsVisible="{Binding HasDecidedRetroRows}" />
+                        <ItemsControl ItemsSource="{Binding DecidedRetroRows}" ItemTemplate="{StaticResource RetroRow}" />
+                        <Border Height="40" />
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
 
-                        <Border Classes="decision" IsVisible="{Binding HasRetro}">
+            <!-- ═══ Run detail (concept 3b: step by step) ═══ -->
+            <DockPanel IsVisible="{Binding IsRunDetail}" Background="White">
+                <Border DockPanel.Dock="Top" Height="50" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,0">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Classes="mono small" Text="{Binding RunDetailStats}" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <Button Classes="link" Content="Runs ›" Command="{Binding ShowRunsCommand}" Foreground="#6B7078" Padding="0" />
+                            <TextBlock Classes="mono" FontSize="11.5" Text="{Binding SelectedRun.TicketId}" VerticalAlignment="Center" />
+                            <TextBlock FontSize="14" FontWeight="SemiBold" Text="{Binding SelectedRun.TicketTitle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="560" />
+                            <Border Classes="pill" VerticalAlignment="Center" Classes.running="{Binding SelectedRun.IsRunning}" Classes.done="{Binding SelectedRun.IsCompleted}"
+                                    Classes.failed="{Binding SelectedRun.IsFailed}" Classes.abandoned="{Binding SelectedRun.IsAbandoned}">
+                                <TextBlock Text="{Binding SelectedRun.StatusText}" />
+                            </Border>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- the branch: base, the fork, the run's head -->
+                <Border DockPanel.Dock="Top" Height="74" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,0">
+                    <Grid>
+                        <TextBlock Classes="mono" FontSize="10.5" Foreground="#6B7078" Text="{Binding RunBase}" Margin="0,6,0,0" VerticalAlignment="Top" />
+                        <ctl:LaneGraph Height="44" Margin="0,14,0,0" VerticalAlignment="Top" Start="0.06" End="0.97" Live="{Binding RunLive}"
+                                       Lane="{Binding SelectedRun.Summary.Agent, Converter={x:Static vm:Paint.Agent}}"
+                                       Hole="{Binding RunLive, Converter={x:Static vm:Paint.RowBackground}}" Trunk="#17191C" />
+                        <TextBlock Classes="mono" FontSize="10.5" Foreground="#454A52" Text="{Binding RunHead}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                    </Grid>
+                </Border>
+
+                <Grid ColumnDefinitions="400,*,260">
+                    <!-- steps -->
+                    <DockPanel>
+                        <Border DockPanel.Dock="Bottom" BorderBrush="#E4E6E9" BorderThickness="0,1,0,0" Padding="12,10">
+                            <ctl:ActivityBar Height="10" Items="{Binding RunActivity}" />
+                        </Border>
+                        <Border DockPanel.Dock="Top" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="12,8">
+                            <Grid ColumnDefinitions="42,52,*,50">
+                                <TextBlock Classes="colHead" Text="#" />
+                                <TextBlock Grid.Column="1" Classes="colHead" Text="Kind" />
+                                <TextBlock Grid.Column="2" Classes="colHead" Text="Step" />
+                                <TextBlock Grid.Column="3" Classes="colHead" Text="Time" HorizontalAlignment="Right" />
+                            </Grid>
+                        </Border>
+                        <ScrollViewer>
+                            <ItemsControl ItemsSource="{Binding RunSteps}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:StepViewModel">
+                                        <Border Classes="step" Classes.live="{Binding IsLive}">
+                                            <Grid ColumnDefinitions="42,52,*,50">
+                                                <TextBlock Classes="mono stepN" FontSize="11" Text="{Binding N}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Classes="stepKind" Classes.plan="{Binding IsPlan}" Classes.read="{Binding IsRead}" Classes.edit="{Binding IsEdit}"
+                                                           Classes.run="{Binding IsRun}" Classes.error="{Binding IsError}" Text="{Binding KindText}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip.Tip="{Binding Text}" />
+                                                <TextBlock Grid.Column="3" Classes="mono" FontSize="11" Text="{Binding Time}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+
+                    <!-- output · changes · transcript -->
+                    <Border Grid.Column="1" BorderBrush="#E4E6E9" BorderThickness="1,0,1,0">
+                        <TabControl Classes="inline" Padding="0" Margin="12,4,12,0">
+                            <TabItem Header="Output">
+                                <Border Classes="code" CornerRadius="0" Margin="-12,4,-12,0" Padding="16,14">
+                                    <ScrollViewer>
+                                        <ItemsControl ItemsSource="{Binding RunOutput}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:EventLineViewModel">
+                                                    <SelectableTextBlock Classes="codeLine" Classes.bad="{Binding IsError}" Classes.good="{Binding IsSummary}" Text="{Binding Text}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Border>
+                            </TabItem>
+                            <TabItem Header="{Binding ChangesSummary, StringFormat='Changes · {0}'}">
+                                <Grid ColumnDefinitions="220,*" ColumnSpacing="10" Margin="0,8,0,12">
+                                    <ListBox ItemsSource="{Binding Changes}" SelectedItem="{Binding SelectedChange}" Background="Transparent">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:FileChangeViewModel">
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Classes="mono small" Text="{Binding Stats}" Margin="8,0,0,0" />
+                                                    <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <Border Grid.Column="1" Classes="code">
+                                        <ScrollViewer HorizontalScrollBarVisibility="Auto">
+                                            <ItemsControl ItemsSource="{Binding DiffLines}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:DiffLineViewModel">
+                                                        <TextBlock Classes="codeLine" Classes.good="{Binding IsAdded}" Classes.bad="{Binding IsRemoved}" Classes.dim="{Binding IsMeta}"
+                                                                   Classes.hunk="{Binding IsHunk}" Text="{Binding Text}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Grid>
+                            </TabItem>
+                            <TabItem Header="Transcript">
+                                <ScrollViewer Margin="0,8,0,12">
+                                    <ItemsControl ItemsSource="{Binding Lines}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:EventLineViewModel">
+                                                <Grid ColumnDefinitions="58,16,*" Margin="0,1">
+                                                    <TextBlock Classes="mono small" Text="{Binding Time}" />
+                                                    <TextBlock Grid.Column="1" Classes="mono small" Text="{Binding Marker}" />
+                                                    <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" TextWrapping="Wrap" Classes.bad="{Binding IsError}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </TabItem>
+                        </TabControl>
+                    </Border>
+
+                    <!-- intent, checks, actions -->
+                    <DockPanel Grid.Column="2" Margin="14">
+                        <StackPanel DockPanel.Dock="Bottom" Spacing="6">
+                            <Button Classes="decide" Content="Redirect via the Assistant…" Command="{Binding RedirectRunCommand}" IsVisible="{Binding RunLive}" />
+                            <Button Classes="decide" Content="Stop" Command="{Binding StopRunCommand}" IsVisible="{Binding CanStop}" />
+                            <Button Classes="decide" Content="Back to Runs" Command="{Binding ShowRunsCommand}" />
+                        </StackPanel>
+                        <ScrollViewer>
                             <StackPanel Spacing="8">
-                                <TextBlock Text="{Binding RetroHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                <SelectableTextBlock Text="{Binding RetroSummaryText}" TextWrapping="Wrap" />
-
-                                <TextBlock Classes="caps" Text="CAUSES" IsVisible="{Binding !!RetroCauses.Count}" Margin="0,6,0,0" />
-                                <ItemsControl ItemsSource="{Binding RetroCauses}">
+                                <TextBlock Classes="caps" Text="{Binding SelectedRun.TicketId, StringFormat='INTENT (FROM {0})'}" />
+                                <ItemsControl ItemsSource="{Binding TicketIntent}">
                                     <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:CauseGroupViewModel">
-                                            <Expander Header="{Binding Header}" HorizontalAlignment="Stretch" Margin="0,2">
-                                                <ItemsControl ItemsSource="{Binding Notes}">
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate x:DataType="x:String">
-                                                            <TextBlock TextWrapping="Wrap" Text="{Binding StringFormat='•  {0}'}" Margin="0,1" />
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
-                                            </Expander>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <TextBlock Classes="caps" Text="PROPOSALS" IsVisible="{Binding !!RetroProposals.Count}" Margin="0,6,0,0" />
-                                <ItemsControl ItemsSource="{Binding RetroProposals}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:ProposalViewModel">
-                                            <Border Background="White" BorderBrush="#E4E4E0" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,4">
-                                                <StackPanel Spacing="6">
-                                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                                        <TextBlock Classes="mono" FontWeight="SemiBold" Text="{Binding Id}" VerticalAlignment="Center" />
-                                                        <Border Classes="pill review"><TextBlock Text="{Binding LayerText}" /></Border>
-                                                        <Border Classes="pill"><TextBlock Text="{Binding CauseText}" /></Border>
-                                                    </StackPanel>
-                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                    <TextBlock Classes="mono" FontSize="12" Text="{Binding SettingText}" IsVisible="{Binding HasSetting}" />
-                                                    <Border Background="#F6F6F3" CornerRadius="4" Padding="8,6">
-                                                        <SelectableTextBlock Classes="mono" FontSize="12" Text="{Binding Change}" TextWrapping="Wrap" />
-                                                    </Border>
-                                                    <TextBlock Classes="muted" Text="{Binding ExpectedEffect}" TextWrapping="Wrap" />
-                                                    <TextBlock Classes="muted mono" FontSize="11" Text="{Binding Evidence}" TextWrapping="Wrap" />
-                                                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsOpen}">
-                                                        <Button Classes="primary" Content="{Binding AcceptLabel}" CommandParameter="{Binding}"
-                                                                Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).AcceptProposalCommand}" />
-                                                        <Button Classes="secondary" Content="Reject" CommandParameter="{Binding}"
-                                                                Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectProposalCommand}" />
-                                                    </StackPanel>
-                                                    <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold" IsVisible="{Binding IsDecided}" TextWrapping="Wrap" />
-                                                </StackPanel>
+                                        <DataTemplate x:DataType="vm:IntentLineViewModel">
+                                            <Border Classes="intentLine" Classes.missed="{Binding IsMissed}" ToolTip.Tip="{Binding Reason}">
+                                                <Grid ColumnDefinitions="20,*">
+                                                    <TextBlock Text="{Binding Mark}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" LineHeight="19" />
+                                                </Grid>
                                             </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+                                <TextBlock Classes="caps" Text="CHECKS" Margin="0,8,0,0" />
+                                <ItemsControl ItemsSource="{Binding SelectedChecks}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:CheckRowViewModel">
+                                            <DockPanel Margin="0,3">
+                                                <TextBlock DockPanel.Dock="Right" Classes="mono" FontSize="11.5" Classes.bad="{Binding IsBad}" Text="{Binding Value}" />
+                                                <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Key}" TextTrimming="CharacterEllipsis" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </StackPanel>
-                        </Border>
-
-                        <Border Classes="confirm" IsVisible="{Binding IsConfirming}">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
-                                    <Button Classes="primary" Content="Confirm" Command="{Binding ConfirmCommand}" />
-                                    <Button Classes="secondary" Content="Cancel" Command="{Binding CancelConfirmCommand}" />
-                                </StackPanel>
-                                <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                            </DockPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-
-                </Panel>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Grid>
             </DockPanel>
 
             <!-- ═══ Workflow (prototype: How {project} runs) ═══ -->

@@ -78,11 +78,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Null means the "All projects" overview.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView), nameof(IsWorkflow))]
+    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView), nameof(IsWorkflow), nameof(IsRetroScreen), nameof(IsRunDetail))]
     public partial ProjectViewModel? SelectedProject { get; set; }
 
     public bool IsAllProjects => SelectedProject is null;
-    public bool IsProjectView => SelectedProject is not null && !IsWorkflowScreen;
+    public bool IsProjectView => SelectedProject is not null && Screen == ProjectScreen.Runs;
 
     /// <summary>Tickets waiting for the owner, across all projects.</summary>
     public ObservableCollection<PlanRowViewModel> NeedsYouRows { get; } = [];
@@ -95,8 +95,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool HasTicket => SelectedRow is { IsTicket: true };
 
-    /// <summary>The right column shows the selected ticket, unless the project's retro is open.</summary>
-    public bool ShowTicket => HasTicket && !IsRetroOpen;
+    public bool ShowTicket => HasTicket;
     public IReadOnlyList<IntentLineViewModel> TicketIntent => IntentLineViewModel.Of(SelectedRow?.Item);
     public bool HasIntent => TicketIntent.Count > 0;
     public string TicketSource => SelectedRow?.Item?.SourcePath ?? "ticket file not found; known from its runs";
@@ -334,6 +333,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
 
+            if (Screen == ProjectScreen.RunDetail)
+            {
+                NotifyRunDetail();
+            }
+
             foreach (var item in _items.Values)
             {
                 item.Tick();
@@ -346,6 +350,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (appended)
             {
                 LinesAppended?.Invoke(this, EventArgs.Empty);
+                NotifyRunDetail();
             }
         }
         catch (Exception e)
@@ -499,7 +504,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         else
         {
-            IsWorkflowScreen = false;
+            Screen = ProjectScreen.Runs;
         }
 
         _selectedRowKey = null;
@@ -517,11 +522,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             SelectedRow = oldValue is { IsTicket: true } ? oldValue : null; // headers are not selectable
             return;
-        }
-
-        if (newValue is not null && newValue.Key != _selectedRowKey)
-        {
-            IsRetroOpen = false; // picking a ticket shows the ticket
         }
 
         SyncExpanded();
@@ -593,6 +593,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         LinesAppended?.Invoke(this, EventArgs.Empty);
+        NotifyRunDetail();
     }
 
     /// <returns>True when a line was added to the selected run.</returns>

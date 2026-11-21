@@ -15,6 +15,7 @@ namespace Galley.Desktop.ViewModels;
 public sealed record CauseGroupViewModel(string Name, int Count, IReadOnlyList<string> Notes)
 {
     public string Header => $"{Name} ×{Count}";
+    public string NotesText => string.Join(Environment.NewLine, Notes);
 }
 
 /// <summary>A retro proposal and, once decided, what happened to it.</summary>
@@ -72,7 +73,8 @@ public sealed record ProposalViewModel(RetroSummary Retro, RetroProposal Proposa
         var causes = Retro.Finished?.Causes.Where(c => c.RunId == runId).ToList() ?? [];
         var ticket = causes.FirstOrDefault()?.TicketId;
         return new EvidenceViewModel(
-            (ticket ?? runId) + (causes.Count > 0 ? " · " + string.Join(", ", causes.Select(c => MainWindowViewModel.Snake(c.Cause)).Distinct()) : ""),
+            ticket ?? runId,
+            string.Join(", ", causes.Select(c => MainWindowViewModel.Snake(c.Cause)).Distinct()),
             string.Join(" ", causes.Select(c => c.Note).Where(n => !string.IsNullOrWhiteSpace(n))));
     }).ToList();
 
@@ -85,8 +87,39 @@ public sealed record ProposalViewModel(RetroSummary Retro, RetroProposal Proposa
     };
 }
 
+/// <summary>A row on the Retro screen (concept 3d): ID · From · Changes · Proposal · Evidence · Expected effect · Status.</summary>
+public sealed partial class RetroRowViewModel(ProposalViewModel proposal) : ObservableObject
+{
+    public ProposalViewModel Proposal { get; } = proposal;
+    public string Key => $"{Proposal.Retro.RetroId}:{Proposal.Id}";
+    public string Id => Proposal.Id;
+    public string From => Proposal.Retro.Finished?.Model ?? Proposal.Retro.Started.Agent;
+
+    public string Changes => Proposal.Proposal switch
+    {
+        { Setting: { } s } => $"{Proposal.LayerText} · {s.Key}",
+        { Cause: { } cause } => $"{Proposal.LayerText} · {MainWindowViewModel.Snake(cause)}",
+        _ => Proposal.LayerText,
+    };
+
+    public string Title => Proposal.Title;
+    public string EvidenceText => $"{Proposal.Proposal.Evidence.Count} run{(Proposal.Proposal.Evidence.Count == 1 ? "" : "s")}";
+    public string Effect => Proposal.Proposal.ExpectedEffect ?? "—";
+    public string Status => Proposal.Decision switch
+    {
+        null => "pending",
+        { Accepted: true } => "accepted",
+        _ => "rejected",
+    };
+
+    public bool IsAccepted => Proposal.Decision is { Accepted: true };
+    public string Outcome => Proposal.StatusText;
+
+    [ObservableProperty] public partial bool IsExpanded { get; set; }
+}
+
 /// <summary>A run behind a proposal: which ticket, and what went wrong.</summary>
-public sealed record EvidenceViewModel(string Title, string Note)
+public sealed record EvidenceViewModel(string Title, string Cause, string Note)
 {
     public bool HasNote => Note.Length > 0;
 }
@@ -100,10 +133,6 @@ public sealed partial class MainWindowViewModel
     private RetroActions RetroActions => _retroActions ??= new RetroActions(_eventLog, _configPath);
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowTicket))]
-    public partial bool IsRetroOpen { get; set; }
-
-    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RetroModelPlaceholder))]
     public partial string RetroAgent { get; set; } = AgentNames.ClaudeCode;
 
@@ -114,6 +143,66 @@ public sealed partial class MainWindowViewModel
 
     public ObservableCollection<CauseGroupViewModel> RetroCauses { get; } = [];
     public ObservableCollection<ProposalViewModel> RetroProposals { get; } = [];
+
+    /// <summary>The Retro screen (concept 3d): the latest retro's open proposals, then those decided lately.</summary>
+    public ObservableCollection<RetroRowViewModel> PendingRetroRows { get; } = [];
+    public ObservableCollection<RetroRowViewModel> DecidedRetroRows { get; } = [];
+
+    private string? _expandedRetroKey;
+
+    [RelayCommand]
+    private void ExpandRetroRow(RetroRowViewModel? row)
+    {
+        if (row is null)
+        {
+            return;
+        }
+
+        _expandedRetroKey = _expandedRetroKey == row.Key ? null : row.Key;
+        foreach (var r in PendingRetroRows.Concat(DecidedRetroRows))
+        {
+            r.IsExpanded = r.Key == _expandedRetroKey;
+        }
+    }
+
+    private void RebuildRetroRows(ProjectViewModel project, RetroSummary? latest)
+    {
+        PendingRetroRows.Clear();
+        DecidedRetroRows.Clear();
+        if (latest is { Finished: { Error: null } finished })
+        {
+            foreach (var proposal in finished.Proposals.Where(p => !latest.Decisions.ContainsKey(p.Id)))
+            {
+                PendingRetroRows.Add(new RetroRowViewModel(new ProposalViewModel(latest, proposal, null)));
+            }
+        }
+
+        var decided = _retros.Retros
+            .Where(r => Galley.Core.Projects.ProjectPaths.Same(r.ProjectPath, project.Path) && r.Finished is not null)
+            .SelectMany(r => r.Finished!.Proposals.Where(p => r.Decisions.ContainsKey(p.Id)).Select(p => new ProposalViewModel(r, p, r.Decisions[p.Id])))
+            .OrderByDescending(p => p.Decision!.OccurredAt)
+            .Take(20);
+        foreach (var proposal in decided)
+        {
+            DecidedRetroRows.Add(new RetroRowViewModel(proposal));
+        }
+
+        if (PendingRetroRows.Concat(DecidedRetroRows).FirstOrDefault(r => r.Key == _expandedRetroKey) is { } open)
+        {
+            open.IsExpanded = true;
+        }
+        else if (PendingRetroRows.FirstOrDefault() is { } first)
+        {
+            _expandedRetroKey = first.Key; // as in the concept: the first open proposal is shown expanded
+            first.IsExpanded = true;
+        }
+
+        OnPropertyChanged(nameof(HasDecidedRetroRows));
+        OnPropertyChanged(nameof(HasNoPendingRetroRows));
+    }
+
+    public bool HasDecidedRetroRows => DecidedRetroRows.Count > 0;
+    public bool HasNoPendingRetroRows => PendingRetroRows.Count == 0;
 
     [ObservableProperty] public partial string RetroHeader { get; set; } = "";
     [ObservableProperty] public partial string RetroSummaryText { get; set; } = "";
@@ -131,12 +220,13 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void OpenRetro()
     {
-        IsRetroOpen = true;
+        ShowRuns();
+        Screen = ProjectScreen.Retro;
         RefreshRetro();
     }
 
     [RelayCommand]
-    private void CloseRetro() => IsRetroOpen = false;
+    private void CloseRetro() => Screen = ProjectScreen.Runs;
 
     [RelayCommand]
     private void StartRetro()
@@ -200,7 +290,7 @@ public sealed partial class MainWindowViewModel
             : AgentNames.ReportsCost(RetroAgent) && _costTodayUsd >= _config.DailyBudgetUsd ? "Today's budget is used up."
             : null;
 
-        var key = latest is null ? null : $"{latest.RetroId}|{latest.Finished?.OccurredAt}|{latest.Decisions.Count}|{running}";
+        var key = latest is null ? null : $"{project.Path}|{latest.RetroId}|{latest.Finished?.OccurredAt}|{_retros.Retros.Sum(r => r.Decisions.Count)}|{running}";
         if (key == _retroKey)
         {
             return;
@@ -209,6 +299,7 @@ public sealed partial class MainWindowViewModel
         _retroKey = key;
         RetroCauses.Clear();
         RetroProposals.Clear();
+        RebuildRetroRows(project, latest);
         HasRetro = latest is not null;
         if (latest is null)
         {
