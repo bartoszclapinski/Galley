@@ -187,6 +187,29 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Agents_screen_shows_the_roles_the_project_really_uses()
+    {
+        Tickets(Api, "T-1", "T-2");
+        Run("r1", Api, "T-1", RunOutcome.Completed, cost: 0.20m);
+        _log.Add(new TicketDecided { RunId = "r1", OccurredAt = _now, TicketId = "T-1", Decision = TicketDecision.Merged, DecidedBy = "desktop" });
+        Run("r2", Api, "T-2", outcome: null);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Agent = "claude-code", Model = "haiku", Allow = ["Bash(python:*)"] });
+        vm.SelectedProject = vm.Projects[0];
+
+        vm.ShowAgentsCommand.Execute(null);
+
+        Assert.True(vm.IsAgentsScreen);
+        var author = vm.AgentRows.First();
+        Assert.Equal(("author", "claude-code · haiku", "project default"), (author.Role, author.AgentModel, author.Uses));
+        Assert.True(author.IsExpanded);
+        var used = vm.AgentRows.Single(r => r.Role == "author" && r.AgentModel == "claude-code · default"); // runs without a model
+        Assert.Equal(("100%", "0.20", "T-2"), (used.AcceptFirst, used.AverageCost, used.Now));
+        Assert.Contains(author.Allowed, a => a.Label == "Run Bash(python:*)" && a.Allowed);
+        Assert.Contains(author.Allowed, a => a.Label == "Push or merge" && !a.Allowed);
+        Assert.Contains(vm.AgentRows, r => r.Role == "reviewer" && r.Uses == "project reviewer");
+    }
+
+    [Fact]
     public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
     {
         Tickets(Api, "T-1");

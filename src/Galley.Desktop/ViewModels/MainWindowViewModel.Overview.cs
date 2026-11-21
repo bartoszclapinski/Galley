@@ -12,6 +12,7 @@ public enum ProjectScreen
 {
     Runs,
     Workflow,
+    Agents,
     Retro,
     RunDetail,
 }
@@ -31,7 +32,7 @@ public sealed partial class MainWindowViewModel
     [ObservableProperty] public partial ProjectViewModel? ProjectPick { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsProjectView), nameof(IsWorkflow), nameof(IsRetroScreen), nameof(IsRunDetail))]
+    [NotifyPropertyChangedFor(nameof(IsProjectView), nameof(IsWorkflow), nameof(IsRetroScreen), nameof(IsRunDetail), nameof(IsAgentsScreen))]
     public partial ProjectScreen Screen { get; set; }
 
     public bool IsWorkflow => SelectedProject is not null && Screen == ProjectScreen.Workflow;

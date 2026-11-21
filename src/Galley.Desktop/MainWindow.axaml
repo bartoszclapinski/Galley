@@ -187,6 +187,10 @@
         <Style Selector="TextBlock.stepKind.run"><Setter Property="Foreground" Value="#9A6A12" /></Style>
         <Style Selector="TextBlock.stepKind.error"><Setter Property="Foreground" Value="#A8372A" /></Style>
         <Style Selector="Border.step.live TextBlock.stepKind"><Setter Property="Foreground" Value="#F0CF8A" /></Style>
+        <Style Selector="Border.week"><Setter Property="Background" Value="#17191C" /></Style>
+        <Style Selector="Border.week.worst"><Setter Property="Background" Value="#DD7A6B" /></Style>
+        <Style Selector="TextBlock.working"><Setter Property="Foreground" Value="#1D5FA3" /></Style>
+        <Style Selector="SelectableTextBlock.instructions"><Setter Property="FontFamily" Value="{StaticResource MonoFont}" /><Setter Property="FontSize" Value="11.5" /><Setter Property="LineHeight" Value="21" /><Setter Property="Foreground" Value="#2B2F35" /></Style>
         <Style Selector="TextBlock.accepted"><Setter Property="Foreground" Value="#23733A" /></Style>
         <Style Selector="Border.pill.done"><Setter Property="Background" Value="#DFF2E3" /></Style>
         <Style Selector="Border.pill.done TextBlock"><Setter Property="Foreground" Value="#23733A" /></Style>
@@ -818,6 +822,7 @@
                         </ComboBox>
                         <Button Classes="nav" Classes.active="{Binding IsProjectView}" Content="Runs" Command="{Binding ShowRunsCommand}" Margin="4,0,0,0" />
                         <Button Classes="nav" Classes.active="{Binding IsWorkflow}" Content="Workflow" Command="{Binding ShowWorkflowCommand}" />
+                        <Button Classes="nav" Classes.active="{Binding IsAgentsScreen}" Content="Agents" Command="{Binding ShowAgentsCommand}" />
                         <Button Classes="nav" Classes.active="{Binding IsRetroScreen}" Content="Retro" Command="{Binding OpenRetroCommand}" />
                     </StackPanel>
                 </StackPanel>
@@ -1387,6 +1392,128 @@
                         </ScrollViewer>
                     </DockPanel>
                 </Grid>
+            </DockPanel>
+
+            <!-- ═══ Agents (concept 3e: Stations and recipes) ═══ -->
+            <DockPanel IsVisible="{Binding IsAgentsScreen}" Background="White">
+                <Border DockPanel.Dock="Top" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,14">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock Text="Agents" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
+                        <TextBlock Classes="muted" Text="{Binding SelectedProject.Name}" VerticalAlignment="Center" />
+                        <TextBlock Classes="mono small" Text="who works on this project, with what, and how it went · last 30 days" Margin="8,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+                <Border DockPanel.Dock="Top" Height="30" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,0">
+                    <Grid ColumnDefinitions="100,200,150,*,90,80,80,90" VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0" Classes="colHead" Text="Role" />
+                        <TextBlock Grid.Column="1" Classes="colHead" Text="Agent · model" />
+                        <TextBlock Grid.Column="2" Classes="colHead" Text="Uses" />
+                        <TextBlock Grid.Column="3" Classes="colHead" Text="Reads" />
+                        <TextBlock Grid.Column="4" Classes="colHead" Text="Accept 1st" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="5" Classes="colHead" Text="Avg $" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="6" Classes="colHead" Text="Today $" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="7" Classes="colHead" Text="Now" HorizontalAlignment="Right" />
+                    </Grid>
+                </Border>
+                <ScrollViewer>
+                    <StackPanel>
+                        <ItemsControl ItemsSource="{Binding AgentRows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AgentRowViewModel">
+                                    <StackPanel>
+                                        <Button Classes="tableRow" Classes.expanded="{Binding IsExpanded}"
+                                                Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ExpandAgentRowCommand}" CommandParameter="{Binding}">
+                                            <Grid ColumnDefinitions="100,200,150,*,90,80,80,90" Height="40">
+                                                <TextBlock Grid.Column="0" FontWeight="Bold" Text="{Binding Role}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding AgentModel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Uses}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                                                <TextBlock Grid.Column="3" Classes="sub" Text="{Binding Reads}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Opacity="0.75" />
+                                                <TextBlock Grid.Column="4" Classes="mono cell" Text="{Binding AcceptFirst}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="5" Classes="mono cell" Text="{Binding AverageCost}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="6" Classes="mono cell" Text="{Binding TodayCost}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="7" Text="{Binding Now}" Classes.working="{Binding IsWorking}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            </Grid>
+                                        </Button>
+                                        <Border IsVisible="{Binding IsExpanded}" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" MinHeight="300">
+                                            <Grid ColumnDefinitions="300,*,300">
+                                                <!-- profile and what it may do -->
+                                                <Border BorderBrush="#E4E6E9" BorderThickness="0,0,1,0" Padding="18,16">
+                                                    <StackPanel Spacing="10">
+                                                        <TextBlock Classes="caps" Text="PROFILE" />
+                                                        <ItemsControl ItemsSource="{Binding Profile}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:ProfileLineViewModel">
+                                                                    <Grid ColumnDefinitions="90,*" Margin="0,0,0,9">
+                                                                        <TextBlock Classes="muted" Text="{Binding Label}" />
+                                                                        <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                                                                    </Grid>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <TextBlock Classes="caps" Text="ALLOWED TO" Margin="0,4,0,0" />
+                                                        <ItemsControl ItemsSource="{Binding Allowed}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:ProfileLineViewModel">
+                                                                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,7">
+                                                                        <Run Text="{Binding Box}" />
+                                                                        <Run Text=" " />
+                                                                        <Run Text="{Binding Label}" />
+                                                                        <Run Text="{Binding NoteText}" Foreground="#6B7078" />
+                                                                    </TextBlock>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </Border>
+                                                <!-- instructions -->
+                                                <Border Grid.Column="1" BorderBrush="#E4E6E9" BorderThickness="0,0,1,0" Padding="18,16">
+                                                    <DockPanel>
+                                                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                                                            <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="4" Padding="10,4">
+                                                                <TextBlock FontWeight="SemiBold" Text="{Binding InstructionsTitle}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <TextBlock DockPanel.Dock="Bottom" FontSize="11" Foreground="#6B7078" Text="{Binding InstructionsFooter}" Margin="0,10,0,0" TextWrapping="Wrap" />
+                                                        <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="14,12">
+                                                            <ScrollViewer MaxHeight="340">
+                                                                <SelectableTextBlock Classes="instructions" Text="{Binding InstructionsText}" TextWrapping="Wrap" />
+                                                            </ScrollViewer>
+                                                        </Border>
+                                                    </DockPanel>
+                                                </Border>
+                                                <!-- track record -->
+                                                <StackPanel Grid.Column="2" Margin="18,16" Spacing="10">
+                                                    <TextBlock Classes="caps" Text="TRACK RECORD · 30 DAYS" />
+                                                    <ItemsControl ItemsSource="{Binding Weeks}" Height="70" IsVisible="{Binding !!Weeks.Count}">
+                                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:WeekBarViewModel">
+                                                                <Border Classes="week" Classes.worst="{Binding Worst}" Height="{Binding Height}" VerticalAlignment="Bottom" Margin="0,0,3,0" ToolTip.Tip="{Binding Tip}" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <TextBlock FontSize="11" Foreground="#6B7078" Text="{Binding WeeksLegend}" IsVisible="{Binding !!Weeks.Count}" />
+                                                    <ItemsControl ItemsSource="{Binding Record}" Margin="0,6,0,0">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:ProfileLineViewModel">
+                                                                <DockPanel Margin="0,0,0,6">
+                                                                    <TextBlock DockPanel.Dock="Right" Classes="mono" FontSize="11.5" Text="{Binding Value}" />
+                                                                    <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Label}" />
+                                                                </DockPanel>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Classes="muted" TextWrapping="Wrap" Margin="18,14" FontSize="11.5"
+                                   Text="Galley has no named agent profiles yet: a run uses the agent and model you pick, with the project's permissions and budget. This shows which ones the project really uses and how they did." />
+                    </StackPanel>
+                </ScrollViewer>
             </DockPanel>
 
             <!-- ═══ Workflow (prototype: How {project} runs) ═══ -->

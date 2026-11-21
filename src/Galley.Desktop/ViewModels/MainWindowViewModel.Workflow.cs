@@ -125,6 +125,8 @@ public sealed partial class MainWindowViewModel
     {
         RefreshWorkflow();
         RefreshRetro();
+        _agentsKey = null;
+        RefreshAgentsIfChanged();
     }
 
     private void RefreshWorkflow()

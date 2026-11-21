@@ -78,7 +78,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Null means the "All projects" overview.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView), nameof(IsWorkflow), nameof(IsRetroScreen), nameof(IsRunDetail))]
+    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView), nameof(IsWorkflow), nameof(IsRetroScreen), nameof(IsRunDetail), nameof(IsAgentsScreen))]
     public partial ProjectViewModel? SelectedProject { get; set; }
 
     public bool IsAllProjects => SelectedProject is null;
@@ -337,6 +337,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 NotifyRunDetail();
             }
+
+            RefreshAgentsIfChanged();
 
             foreach (var item in _items.Values)
             {
