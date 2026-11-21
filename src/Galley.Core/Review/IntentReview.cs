@@ -80,7 +80,7 @@ public static class IntentReview
 
         if (!string.IsNullOrWhiteSpace(instructions))
         {
-            prompt.AppendLine($"The project's instructions for agents ({ProjectInstructions.RelativePath}); report breaches of them as findings:")
+            prompt.AppendLine($"The project's instructions for agents (from {ProjectInstructions.RelativePath}, given here in full); report breaches of them as findings:")
                 .AppendLine(instructions.Trim())
                 .AppendLine();
         }

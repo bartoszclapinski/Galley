@@ -306,6 +306,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await LoadChangesAsync();
             NotifyReview();
             RefreshRetro();
+            RefreshEvaluation();
             OnPropertyChanged(nameof(StartBlockedReason));
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
@@ -556,6 +557,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool Apply(StoredEvent stored)
     {
         _retros.Apply(stored);
+        _evaluations.Apply(stored);
         var summary = _projection.Apply(stored);
         if (summary is null)
         {

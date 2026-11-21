@@ -596,6 +596,36 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                     </StackPanel>
+                                    <Border IsVisible="{Binding IsEvaluable}" Background="#F6F4FB" CornerRadius="4" Padding="10,8">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Classes="caps" Text="INSTRUCTIONS CHANGE · TRY ON EARLIER TICKETS" />
+                                            <TextBlock Classes="muted" Text="{Binding EvaluationPlanText}" TextWrapping="Wrap" />
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Classes="caps" Text="REPEAT" VerticalAlignment="Center" />
+                                                <TextBox Classes="field" Width="50" Text="{Binding EvaluationRepeat}" />
+                                                <Button Classes="secondary" Content="Evaluate" Command="{Binding EvaluateCommand}" IsEnabled="{Binding CanEvaluate}" />
+                                                <TextBlock Classes="muted" Text="{Binding EvaluationBlockedReason}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="380" />
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding EvaluationStatus}" FontWeight="SemiBold" TextWrapping="Wrap" IsVisible="{Binding HasEvaluation}" />
+                                            <ItemsControl ItemsSource="{Binding EvaluationRows}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:EvaluationRowViewModel">
+                                                        <StackPanel Margin="0,2">
+                                                            <TextBlock Classes="mono" FontWeight="SemiBold" Text="{Binding TicketId}" />
+                                                            <TextBlock Classes="mono" FontSize="11" Text="{Binding Original}" TextWrapping="Wrap" />
+                                                            <ItemsControl ItemsSource="{Binding Evaluated}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate x:DataType="x:String">
+                                                                        <TextBlock Classes="mono" FontSize="11" Text="{Binding}" TextWrapping="Wrap" />
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
                                     <TextBox Text="{Binding DecisionNote}" AcceptsReturn="True" TextWrapping="Wrap" Height="54"
                                              PlaceholderText="Note: what to fix (sent to the agent with Send back) or why you drop it" />
                                     <StackPanel Orientation="Horizontal" Spacing="8">

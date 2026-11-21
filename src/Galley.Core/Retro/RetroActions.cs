@@ -16,15 +16,16 @@ public sealed partial class RetroActions(IEventLog eventLog, string configPath)
 {
     public async Task<string> AcceptAsync(RetroSummary retro, RetroProposal proposal, string decidedBy = "desktop")
     {
+        var ticketId = proposal.Layer == ProposalLayer.Instructions ? await CreateTicketAsync(retro, proposal) : null;
         var outcome = proposal.Layer switch
         {
-            ProposalLayer.Instructions => $"Created ticket {await CreateTicketAsync(retro, proposal)}",
+            ProposalLayer.Instructions => $"Created ticket {ticketId}",
             ProposalLayer.Settings => await ApplySettingAsync(retro.ProjectPath, proposal.Setting!),
             _ => "Noted.",
         };
         await eventLog.AppendAsync(new RetroDecided
         {
-            RunId = retro.RetroId, ProposalId = proposal.Id, Accepted = true, DecidedBy = decidedBy, Outcome = outcome,
+            RunId = retro.RetroId, ProposalId = proposal.Id, Accepted = true, DecidedBy = decidedBy, Outcome = outcome, TicketId = ticketId,
         });
         return outcome;
     }

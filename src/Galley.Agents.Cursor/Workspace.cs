@@ -49,12 +49,16 @@ internal static class Workspace
         return outside;
     }
 
-    /// <summary>Where Cursor keeps its own data for a workspace: C:\a\b → ~/.cursor/projects/C-a-b.</summary>
+    /// <summary>
+    /// Where Cursor keeps its own data for a workspace: C:\a\b.c → ~/.cursor/projects/C-a-b-c (the drive colon
+    /// dropped, every other character that is not a letter or digit turned into "-").
+    /// </summary>
     internal static string CursorProjectDirectory(string workspace, string? userHome = null)
     {
-        var name = string.Join('-', Normalize(workspace)
+        var joined = string.Join('-', Normalize(workspace)
             .Replace(":", "")
             .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries));
+        var name = new string(joined.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
         var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return Normalize(Path.Combine(home, ".cursor", "projects", name));
     }

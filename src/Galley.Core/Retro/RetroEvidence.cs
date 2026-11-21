@@ -64,7 +64,7 @@ public static class RetroEvidence
 
         if (run.ToolErrorCount > 0)
         {
-            text.AppendLine($"- Failed or refused tool calls: {run.ToolErrorCount}, e.g.: {string.Join(" | ", run.ToolErrors)}");
+            text.AppendLine($"- Failed tool calls: {run.ToolErrorCount} ({run.ToolRefusals} refused for lack of permission), e.g.: {string.Join(" | ", run.ToolErrors)}");
         }
 
         if (run.Check is { } check)

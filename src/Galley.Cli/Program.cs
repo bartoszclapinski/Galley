@@ -17,11 +17,17 @@ if (args.Length >= 1 && args[0] == "retro")
     return await RetroCommand.RunAsync(args[1..]);
 }
 
+if (args.Length >= 1 && args[0] == "evaluate")
+{
+    return await EvaluateCommand.RunAsync(args[1..]);
+}
+
 if (args.Length < 2 || args[0] != "run")
 {
     Console.Error.WriteLine("""
         usage: galley run <ticket.md> [<ticket.md> ...] [options]
                galley retro [options]   (see galley retro --help)
+               galley evaluate --ticket <R-nnn> [options]   (see galley evaluate --help)
 
         Each ticket runs in its own git worktree on its own branch (galley/<run-id>);
         several tickets run in parallel. Your working directory and branches stay untouched.

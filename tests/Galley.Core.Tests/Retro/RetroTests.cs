@@ -42,7 +42,7 @@ public sealed class RetroTests
 
         Assert.Contains("## Ticket T-1: Title T-1", text);
         Assert.Contains("- sub works", text);
-        Assert.Contains("Failed or refused tool calls: 3, e.g.: Not allowed: git log --oneline", text);
+        Assert.Contains("Failed tool calls: 3 (0 refused for lack of permission), e.g.: Not allowed: git log --oneline", text);
         Assert.Contains("Check `pytest`: FAILED", text);
         Assert.Contains("E assert 2 == 3", text);
         Assert.Contains("partly: sub works — returns float", text);

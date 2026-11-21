@@ -44,6 +44,12 @@ public sealed record RunSummary
     public bool StopRequested { get; init; }
 
     public int Round { get; init; } = 1;
+
+    /// <summary>The model Galley asked for (Model becomes what the agent reports, which may be a display name).</summary>
+    public string? RequestedModel { get; init; }
+
+    /// <summary>Set for runs that only evaluate an instructions change; they are not part of the plan.</summary>
+    public string? EvaluationId { get; init; }
     public string? ContinuesRunId { get; init; }
     public string? BaseRef { get; init; }
     public string? BaseCommit { get; init; }
@@ -68,6 +74,9 @@ public sealed record RunSummary
 
     /// <summary>All failed tool calls, counted.</summary>
     public int ToolErrorCount { get; init; }
+
+    /// <summary>Failed tool calls that were refused for lack of permission.</summary>
+    public int ToolRefusals { get; init; }
 }
 
 /// <summary>
@@ -116,6 +125,8 @@ public sealed class RunsProjection
                 HostProcessId = started.HostProcessId,
                 Round = started.Round,
                 ContinuesRunId = started.ContinuesRunId,
+                RequestedModel = started.Model,
+                EvaluationId = started.EvaluationId,
                 StartedAt = e.OccurredAt,
                 LastEventAt = e.OccurredAt,
             };
@@ -159,6 +170,7 @@ public sealed class RunsProjection
             ToolResult { IsError: true } r => run with
             {
                 ToolErrorCount = run.ToolErrorCount + 1,
+                ToolRefusals = run.ToolRefusals + (ToolInput.IsRefusal(r.Output) ? 1 : 0),
                 ToolErrors = run.ToolErrors.Count >= MaxToolErrors || run.ToolErrors.Contains(ToolInput.FirstLine(r.Output))
                     ? run.ToolErrors
                     : [.. run.ToolErrors, ToolInput.FirstLine(r.Output)],

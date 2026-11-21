@@ -123,6 +123,8 @@ public sealed class CursorAdapterTests
         if (OperatingSystem.IsWindows())
         {
             Assert.Equal(Path.Combine(home, ".cursor", "projects", "C-a-b"), Workspace.CursorProjectDirectory(@"C:\a\b", home));
+            Assert.Equal(Path.Combine(home, ".cursor", "projects", "C-Temp-galley-cursorax21ndu5-juh"),
+                Workspace.CursorProjectDirectory(@"C:\Temp\galley-cursorax21ndu5.juh", home));
         }
     }
 

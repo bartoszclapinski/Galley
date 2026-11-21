@@ -52,7 +52,10 @@ public static partial class CursorCli
             yield break;
         }
 
-        var names = new[] { executable + ".cmd", executable + ".ps1", "cursor-agent.cmd" };
+        // Only Cursor's own names may fall back to its other launcher; any other name must exist as given.
+        var names = executable is "agent" or "cursor-agent"
+            ? new[] { "agent.cmd", "agent.ps1", "cursor-agent.cmd", "cursor-agent.ps1" }
+            : [executable + ".cmd", executable + ".ps1"];
         foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             // A "versions" directory tells Cursor's launcher apart from other programs called "agent".

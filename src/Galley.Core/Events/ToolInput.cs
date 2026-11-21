@@ -31,6 +31,17 @@ public static class ToolInput
         return "";
     }
 
+    /// <summary>
+    /// Whether a failed tool call was refused for lack of permission (rather than failing on its own), in
+    /// the wording of Claude Code ("requires approval", "can't be checked") or of Galley's Cursor adapter ("Not allowed").
+    /// </summary>
+    public static bool IsRefusal(string output) =>
+        output.StartsWith("Not allowed:", StringComparison.Ordinal)
+        || output.Contains("requires approval", StringComparison.OrdinalIgnoreCase)
+        || output.Contains("can't be checked before it runs", StringComparison.OrdinalIgnoreCase)
+        || output.Contains("haven't granted", StringComparison.OrdinalIgnoreCase)
+        || output.Contains("permission to use", StringComparison.OrdinalIgnoreCase);
+
     public static string FirstLine(string text)
     {
         var line = text.Split('\n')[0].TrimEnd('\r');

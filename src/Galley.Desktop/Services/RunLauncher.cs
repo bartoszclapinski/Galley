@@ -41,6 +41,24 @@ public interface IRunLauncher
 
     /// <summary>Starts <c>galley retro</c> for a project in the background, like a run.</summary>
     void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit);
+
+    /// <summary>Starts <c>galley evaluate</c> for an R ticket in the background.</summary>
+    void StartEvaluation(EvaluationLaunchRequest request, Action<string> onEarlyExit);
+}
+
+/// <summary>Trying an instructions change (an R ticket) on earlier tickets.</summary>
+public sealed record EvaluationLaunchRequest
+{
+    public required string ProjectPath { get; init; }
+    public required string TicketId { get; init; }
+    public required int Repeat { get; init; }
+    public required decimal BudgetUsd { get; init; }
+
+    public IReadOnlyList<string> Arguments =>
+    [
+        "evaluate", "--cwd", ProjectPath, "--ticket", TicketId, "--repeat", Repeat.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        "--budget", BudgetUsd.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    ];
 }
 
 /// <summary>A retro of one project's recent runs.</summary>
@@ -71,6 +89,10 @@ public sealed class ProcessRunLauncher : IRunLauncher
     public void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, request.Arguments,
             () => onEarlyExit("galley retro could not start (exit code 2). Try the same command in a terminal to see why."));
+
+    public void StartEvaluation(EvaluationLaunchRequest request, Action<string> onEarlyExit) =>
+        StartCli(request.ProjectPath, request.Arguments,
+            () => onEarlyExit($"galley evaluate could not start {request.TicketId} (exit code 2). Try the same command in a terminal to see why."));
 
     private static void StartCli(string workingDirectory, IEnumerable<string> arguments, Action onBadStart)
     {

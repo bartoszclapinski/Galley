@@ -125,4 +125,30 @@ public sealed record RetroDecided : RunEvent
 
     /// <summary>What accepting did, e.g. "Created ticket R-001" or "allow += Bash(git log:*)".</summary>
     public string? Outcome { get; init; }
+
+    /// <summary>The ticket created for an accepted instructions change.</summary>
+    public string? TicketId { get; init; }
+}
+
+/// <summary>
+/// An instructions change (the branch of an R ticket) is tried on earlier tickets: each original run is
+/// repeated from its starting commit with the new instructions. The events use the evaluation's id as RunId.
+/// </summary>
+public sealed record EvaluationStarted : RunEvent
+{
+    public required string ProjectPath { get; init; }
+
+    /// <summary>The ticket that changes the instructions, e.g. R-001.</summary>
+    public required string TicketId { get; init; }
+
+    public required string InstructionsBranch { get; init; }
+    public required string InstructionsVersion { get; init; }
+    public IReadOnlyList<string> OriginalRunIds { get; init; } = [];
+    public int Repeat { get; init; } = 1;
+    public int? HostProcessId { get; init; }
+}
+
+public sealed record EvaluationFinished : RunEvent
+{
+    public string? Error { get; init; }
 }

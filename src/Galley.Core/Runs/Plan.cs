@@ -63,6 +63,7 @@ public static class Plan
         Func<RunSummary, bool> isHostAlive)
     {
         var runsByTicket = projectRuns
+            .Where(r => r.EvaluationId is null) // evaluation runs only test an instructions change
             .GroupBy(r => r.TicketId)
             .ToDictionary(g => g.Key, g => g.OrderBy(r => r.StartedAt).ToList());
 

@@ -31,6 +31,12 @@ public sealed record RunSettings
     /// <summary>Model of the reviewer that judges the result against the Intent; null = no review.</summary>
     public string? ReviewModel { get; init; }
 
+    /// <summary>Instructions to use instead of the worktree's .galley/instructions.md (evaluating a change of them).</summary>
+    public string? InstructionsOverride { get; init; }
+
+    /// <summary>Marks the run as part of an evaluation (see <see cref="RunStarted.EvaluationId"/>).</summary>
+    public string? EvaluationId { get; init; }
+
     /// <summary>
     /// The longest the agent may work; then it is stopped, its changes committed, and the run failed.
     /// The hard limit for agents that report no cost (null = no limit).
@@ -97,6 +103,7 @@ public sealed class RunCoordinator(
             HostProcessId = Environment.ProcessId,
             Round = resume?.Round ?? 1,
             ContinuesRunId = resume?.PreviousRunId,
+            EvaluationId = settings.EvaluationId,
         });
         yield return started;
 
@@ -111,7 +118,9 @@ public sealed class RunCoordinator(
             yield break;
         }
 
-        var (instructions, instructionsVersion) = ProjectInstructions.Read(workspace.Path);
+        var (instructions, instructionsVersion) = settings.InstructionsOverride is { } overridden
+            ? (overridden, ProjectInstructions.VersionOf(overridden))
+            : ProjectInstructions.Read(workspace.Path);
         yield return await RecordAsync(new WorktreeCreated
         {
             InstructionsVersion = instructionsVersion,
@@ -297,7 +306,7 @@ public sealed class RunCoordinator(
         if (!string.IsNullOrWhiteSpace(instructions))
         {
             prompt.AppendLine()
-                .AppendLine($"The project's instructions for agents ({ProjectInstructions.RelativePath}); follow them:")
+                .AppendLine($"The project's instructions for agents (from {ProjectInstructions.RelativePath}, given here in full; no need to open the file); follow them:")
                 .AppendLine(instructions.Trim());
         }
 

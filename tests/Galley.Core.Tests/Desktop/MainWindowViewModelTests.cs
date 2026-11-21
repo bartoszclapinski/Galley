@@ -23,9 +23,16 @@ public sealed class MainWindowViewModelTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_dir))
+        try
         {
-            Directory.Delete(_dir, recursive: true);
+            if (Directory.Exists(_dir))
+            {
+                Directory.Delete(_dir, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // a git process started by the view model may still be finishing in the folder; temp files are fine to leave
         }
     }
 
@@ -324,6 +331,54 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.ConfirmCommand.ExecuteAsync(null);
         Assert.Equal(["Bash(git log:*)"], (await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single().Allow);
         Assert.False(vm.RetroProposals[1].IsOpen);
+    }
+
+    [Fact]
+    public async Task An_r_ticket_offers_an_evaluation_on_the_evidence_tickets_and_shows_the_verdict()
+    {
+        Tickets(Api, "T-1", "T-2", "R-001");
+        Run("o1", Api, "T-1", RunOutcome.Completed, cost: 0.02m);
+        Run("o2", Api, "T-2", RunOutcome.Completed, cost: 0.03m);
+        _log.Add(new RetroStarted { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code" });
+        _log.Add(new RetroFinished
+        {
+            RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code",
+            Proposals = [new RetroProposal { Id = "P1", Title = "One command", Layer = ProposalLayer.Instructions, Change = "x", Evidence = ["o1", "o2"] }],
+        });
+        _log.Add(new RetroDecided { RunId = "retro-1", OccurredAt = _now, ProposalId = "P1", Accepted = true, DecidedBy = "desktop", TicketId = "R-001" });
+        Run("r1", Api, "R-001", RunOutcome.Completed);
+        _log.Add(new ChangesCommitted { RunId = "r1", OccurredAt = _now, Branch = "galley/r1", Commit = "abc" });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "R-001");
+        await vm.RefreshAsync();
+
+        Assert.True(vm.IsEvaluable);
+        Assert.Contains("Repeats T-1, T-2 ×1", vm.EvaluationPlanText);
+        Assert.Contains("$0.05", vm.EvaluationPlanText);
+        Assert.True(vm.CanEvaluate);
+
+        await vm.EvaluateCommand.ExecuteAsync(null); // spends money: always asks
+        Assert.Empty(_launcher.Evaluations);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        var request = Assert.Single(_launcher.Evaluations);
+        Assert.Equal(["evaluate", "--cwd", Api, "--ticket", "R-001", "--repeat", "1", "--budget", "1.00"], request.Arguments);
+
+        _log.Add(new EvaluationStarted
+        {
+            RunId = "eval-1", OccurredAt = _now, ProjectPath = Api, TicketId = "R-001", InstructionsBranch = "galley/r1", InstructionsVersion = "v",
+            OriginalRunIds = ["o1", "o2"], HostProcessId = Environment.ProcessId,
+        });
+        _log.Add(new RunStarted { RunId = "e1", OccurredAt = _now, TicketId = "T-1", TicketTitle = "x", Agent = "claude-code", WorkingDirectory = Api, EvaluationId = "eval-1" });
+        _log.Add(new RunFinished { RunId = "e1", OccurredAt = _now, Outcome = RunOutcome.Completed });
+        _log.Add(new RunStarted { RunId = "e2", OccurredAt = _now, TicketId = "T-2", TicketTitle = "x", Agent = "claude-code", WorkingDirectory = Api, EvaluationId = "eval-1" });
+        _log.Add(new RunFinished { RunId = "e2", OccurredAt = _now, Outcome = RunOutcome.Completed });
+        _log.Add(new EvaluationFinished { RunId = "eval-1", OccurredAt = _now });
+        await vm.RefreshAsync();
+
+        Assert.StartsWith("No clear change:", vm.EvaluationStatus);
+        Assert.Equal(["T-1", "T-2"], vm.EvaluationRows.Select(r => r.TicketId));
+        Assert.Equal(1, vm.Projects[0].Items.Single(i => i.TicketId == "T-1").RunCount); // evaluation runs stay out of the plan
     }
 
     [Fact]
@@ -636,6 +691,10 @@ public sealed class MainWindowViewModelTests : IDisposable
         public List<RetroLaunchRequest> Retros { get; } = [];
 
         public void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit) => Retros.Add(request);
+
+        public List<EvaluationLaunchRequest> Evaluations { get; } = [];
+
+        public void StartEvaluation(EvaluationLaunchRequest request, Action<string> onEarlyExit) => Evaluations.Add(request);
     }
 
     private sealed class ListEventLog : IEventLog
