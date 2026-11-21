@@ -25,4 +25,8 @@
     <ProjectReference Include="..\Galley.Speech\Galley.Speech.csproj" />
     <ProjectReference Include="..\Galley.Cli\Galley.Cli.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\Fonts\*.ttf" />
+  </ItemGroup>
+
 </Project>

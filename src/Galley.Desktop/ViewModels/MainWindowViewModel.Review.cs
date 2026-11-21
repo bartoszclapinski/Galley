@@ -51,6 +51,9 @@ public sealed record IntentLineViewModel(string Text, IntentStatus? Status, stri
     public bool IsPartly => Status == IntentStatus.Partly;
     public bool IsMissed => Status == IntentStatus.Missed;
     public string StatusText => Status?.ToString().ToLowerInvariant() ?? "";
+
+    /// <summary>The prototype's marks: ✓ met, ~ partly, ✗ missed.</summary>
+    public string Mark => Status switch { IntentStatus.Met => "✓", IntentStatus.Partly => "~", IntentStatus.Missed => "✗", _ => "•" };
     public bool HasReason => !string.IsNullOrWhiteSpace(Reason);
 
     /// <summary>Verdicts belong to the lines they were given for; if the ticket's Intent changed since, they are not shown.</summary>
@@ -100,10 +103,15 @@ public sealed partial class MainWindowViewModel
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsConfirming))]
+    [NotifyPropertyChangedFor(nameof(IsConfirming), nameof(IsConfirmingCleanup))]
     public partial string? ConfirmText { get; set; }
 
-    public bool IsConfirming => ConfirmText is not null;
+    public bool IsConfirming => ConfirmText is not null && !_confirmingCleanup;
+
+    /// <summary>The question is about cleaning the project up (shown at the plan, not at a ticket).</summary>
+    public bool IsConfirmingCleanup => ConfirmText is not null && _confirmingCleanup;
+
+    private bool _confirmingCleanup;
 
     private PlanItem? Ticket => SelectedRow?.Item;
 
@@ -266,6 +274,7 @@ public sealed partial class MainWindowViewModel
         var action = _pendingAction;
         _pendingAction = null;
         ConfirmText = null;
+        _confirmingCleanup = false;
         if (action is not null)
         {
             await RunActionAsync(action);
@@ -277,6 +286,7 @@ public sealed partial class MainWindowViewModel
     {
         _pendingAction = null;
         ConfirmText = null;
+        _confirmingCleanup = false;
     }
 
     [RelayCommand]
@@ -302,6 +312,7 @@ public sealed partial class MainWindowViewModel
         if (confirm)
         {
             _pendingAction = action;
+            _confirmingCleanup = false;
             ConfirmText = question();
             return;
         }

@@ -92,9 +92,35 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.SelectedProject = vm.Projects[0];
 
         Assert.Equal(
-            ["NEEDS YOU · 1", "T-2", "RUNNING · 1", "T-3", "PLANNED · 1", "T-1", "FAILED OR STOPPED · 1", "T-4"],
+            ["NEEDS ME · 1", "T-2", "RUNNING · 1", "T-3", "FAILED OR STOPPED · 1", "T-4", "PLANNED · 1", "T-1"], // as in the prototype: planned last
             vm.SelectedProject.Rows.Select(r => r.IsHeader ? r.Header : r.TicketId));
         Assert.Equal("T-2", vm.SelectedRow?.TicketId); // first ticket is selected
+    }
+
+    [Fact]
+    public async Task Workflow_shows_who_decides_and_saves_the_owners_rules()
+    {
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        vm.ShowWorkflowCommand.Execute(null);
+
+        Assert.Equal(["plan", "assign", "run", "self", "review", "decide", "merge", "retro"], vm.Stages.Select(s => s.Id));
+        Assert.Equal("review", vm.SelectedStage?.Id);
+        var you = vm.Lanes.Single(l => l.Name == "You");
+        Assert.True(you.Cells[6].IsDecides); // merging is always the owner's decision
+
+        vm.SelectStageCommand.Execute("merge");
+        Assert.Equal("Merge", vm.SelectedStage?.Name);
+
+        var sendBack = vm.Rules.Single(r => r.Label == "Ask before sending back");
+        Assert.False(sendBack.On);
+        await sendBack.ToggleCommand.ExecuteAsync(null);
+        Assert.True((await GalleyConfig.LoadAsync(ConfigPath)).Confirm.SendBack);
+        Assert.True(vm.Rules.Single(r => r.Label == "Ask before sending back").On);
+
+        var locked = vm.Rules.Single(r => r.Locked);
+        await locked.ToggleCommand.ExecuteAsync(null);
+        Assert.True(locked.On); // the hard minimum cannot be switched off
     }
 
     [Fact]
@@ -380,6 +406,9 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.StartsWith("No clear change:", vm.EvaluationStatus);
         Assert.Equal(["T-1", "T-2"], vm.EvaluationRows.Select(r => r.TicketId));
         Assert.Equal(1, vm.Projects[0].Items.Single(i => i.TicketId == "T-1").RunCount); // evaluation runs stay out of the plan
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+        await vm.RefreshAsync();
+        Assert.Equal(["o1"], vm.TicketRuns.Select(r => r.RunId)); // and out of the ticket's runs
     }
 
     [Fact]
@@ -582,6 +611,35 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-3"); // planned: told what is in progress
         await vm.RefreshAsync();
         Assert.StartsWith("In progress in this project: T-1 (calc.py); T-2 (calc.py, test.py)", vm.InProgressText);
+    }
+
+    [Fact]
+    public async Task Cleaning_up_always_asks_at_the_plan_even_with_confirmations_off()
+    {
+        Tickets(Api, "T-1");
+        await new GalleyConfig { Confirm = new ConfirmSettings { Merge = false, Drop = false } }.WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
+        var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
+            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add);
+        await vm.RefreshAsync();
+        vm.SelectedProject = vm.Projects[0];
+
+        vm.CleanUpCommand.Execute(null);
+        Assert.Equal("Nothing to clean up in api.", vm.StatusText);
+
+        var worktree = Path.Combine(_dir, "wt", "r1");
+        Directory.CreateDirectory(worktree);
+        Finished(pullRequest: 5);
+        _log.Add(new WorktreeCreated { RunId = "r1", OccurredAt = _now, RepositoryRoot = Api, Path = worktree, Branch = "galley/r1", BaseRef = "HEAD", BaseCommit = "b" });
+        _log.Add(new TicketDecided { RunId = "r1", OccurredAt = _now.AddMinutes(1), TicketId = "T-1", Decision = TicketDecision.Merged, DecidedBy = "github" });
+        await vm.RefreshAsync();
+
+        vm.CleanUpCommand.Execute(null);
+        Assert.True(vm.IsConfirmingCleanup);
+        Assert.False(vm.IsConfirming); // asked at the plan, not in the ticket's decision panel
+        Assert.StartsWith("Remove 1 worktree (", vm.ConfirmText);
+        vm.CancelConfirmCommand.Execute(null);
+        Assert.False(vm.IsConfirmingCleanup);
+        Assert.True(Directory.Exists(worktree));
     }
 
     [Fact]

@@ -41,6 +41,21 @@ public sealed partial class MainWindowViewModel
     [ObservableProperty] public partial string MergeOrderHint { get; set; } = "";
     [ObservableProperty] public partial string InProgressText { get; set; } = "";
 
+    /// <summary>The Runs table's warning (prototype: OVERLAP) about the first pair of tickets that would conflict.</summary>
+    [ObservableProperty] public partial string OverlapBanner { get; set; } = "";
+
+    public bool HasOverlapBanner => OverlapBanner.Length > 0;
+
+    partial void OnOverlapBannerChanged(string value) => OnPropertyChanged(nameof(HasOverlapBanner));
+
+    /// <summary>Asks the Assistant which order to merge the overlapping tickets in.</summary>
+    [RelayCommand]
+    private void AskToSequence()
+    {
+        IsAssistantOpen = true;
+        AskSuggestion("Which tickets overlap, and in which order should I merge them?");
+    }
+
     /// <summary>The ticket's branch no longer merges cleanly into its base (GitHub says so, or the merge test does).</summary>
     public bool CanUpdateWithBase => !IsBusy && Ticket is { State: TicketState.NeedsYou or TicketState.InReview, SourcePath: not null, LatestRun.WorktreePath: not null }
         && (PullRequestHasConflicts || CurrentOverlaps?.Work(Ticket.TicketId) is { BaseConflicts.Count: > 0 });
@@ -127,15 +142,28 @@ public sealed partial class MainWindowViewModel
                 lines.Add($"Conflicts with the latest base branch in {string.Join(", ", work.BaseConflicts)}.");
             }
 
+            // Tickets with the same kind of overlap on the same files share one line.
+            foreach (var group in current.Of(item.TicketId).GroupBy(o => o.ConflictFiles switch
+                     {
+                         null => "running|" + string.Join(", ", o.SharedFiles),
+                         { Count: 0 } => "clean|" + string.Join(", ", o.SharedFiles),
+                         var files => "conflict|" + string.Join(", ", files),
+                     }))
+            {
+                var others = string.Join(", ", group.Select(o => o.Other(item.TicketId)));
+                var (kind, files) = (group.Key[..group.Key.IndexOf('|')], group.Key[(group.Key.IndexOf('|') + 1)..]);
+                var many = group.Count() > 1;
+                lines.Add(kind switch
+                {
+                    "running" => $"{others} (still running) {(many ? "change" : "changes")} the same files: {files}.",
+                    "clean" => $"{others} {(many ? "change" : "changes")} the same files ({files}) but merge cleanly with this ticket.",
+                    _ => $"{others} would conflict with this ticket in {files}.",
+                });
+            }
+
             foreach (var overlap in current.Of(item.TicketId))
             {
                 var other = overlap.Other(item.TicketId);
-                lines.Add(overlap.ConflictFiles switch
-                {
-                    null => $"{other} (still running) changes the same files: {string.Join(", ", overlap.SharedFiles)}.",
-                    { Count: 0 } => $"{other} changes the same files ({string.Join(", ", overlap.SharedFiles)}) but both merge cleanly.",
-                    var files => $"{other} would conflict with this ticket in {string.Join(", ", files)}.",
-                });
                 if (current.MergeFirst(overlap) is { } first && hint.Length == 0)
                 {
                     hint = first == item.TicketId
@@ -163,6 +191,11 @@ public sealed partial class MainWindowViewModel
         }
 
         HasOverlaps = lines.Count > 0;
+        var conflict = CurrentOverlaps?.Overlaps.FirstOrDefault(o => o.Conflicts);
+        OverlapBanner = conflict is null || IsAllProjects ? ""
+            : $"{conflict.TicketA} and {conflict.TicketB} both change {string.Join(", ", conflict.ConflictFiles!.Take(2))}{(conflict.ConflictFiles!.Count > 2 ? ", …" : "")}, "
+              + $"so {(CurrentOverlaps!.MergeFirst(conflict) == conflict.TicketA ? conflict.TicketB : conflict.TicketA)} will conflict on merge"
+              + (CurrentOverlaps.Overlaps.Count(o => o.Conflicts) > 1 ? $" ({CurrentOverlaps.Overlaps.Count(o => o.Conflicts) - 1} more pair(s))." : ".");
         MergeOrderHint = hint;
         InProgressText = inProgress;
         OnPropertyChanged(nameof(CanUpdateWithBase));

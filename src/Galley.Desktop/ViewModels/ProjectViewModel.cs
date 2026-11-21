@@ -12,11 +12,11 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
 {
     private static readonly (string Title, TicketState[] States)[] Groups =
     [
-        ("Needs you", [TicketState.NeedsYou, TicketState.InReview]),
+        ("Needs me", [TicketState.NeedsYou, TicketState.InReview]),
         ("Running", [TicketState.Running]),
-        ("Planned", [TicketState.Planned]),
         ("Failed or stopped", [TicketState.Failed, TicketState.Stopped, TicketState.Abandoned]),
-        ("Done or dropped", [TicketState.Done, TicketState.Dropped]),
+        ("Done", [TicketState.Done, TicketState.Dropped]),
+        ("Planned", [TicketState.Planned]),
     ];
 
     public string Path { get; } = path;
@@ -54,6 +54,98 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
     public string? BrokenFilesText => BrokenTicketFiles > 0
         ? $"{BrokenTicketFiles} ticket file(s) could not be read: " + string.Join("; ", TicketFiles.Where(f => f.Ticket is null).Select(f => $"{System.IO.Path.GetFileName(f.Path)}: {f.Error}"))
         : null;
+
+    // ── The project card on "All projects" (prototype: Projects screen) ──────
+
+    /// <summary>Where the project lives, shortened: its parent folder and its own.</summary>
+    public string Location
+    {
+        get
+        {
+            var full = System.IO.Path.TrimEndingDirectorySeparator(Path);
+            var parent = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(full) ?? "");
+            return parent.Length == 0 ? full : $"{parent} / {System.IO.Path.GetFileName(full)}";
+        }
+    }
+
+    public string StatusLabel => NeedsYou > 0 ? $"{NeedsYou} need you" : Running > 0 ? "running" : IsRegistered ? "idle" : "not added";
+    public bool StatusNeedsYou => NeedsYou > 0;
+    public bool StatusRunning => NeedsYou == 0 && Running > 0;
+    public bool IsIdle => Running == 0;
+
+    /// <summary>Agents at work now, e.g. "claude-code · haiku".</summary>
+    public IReadOnlyList<string> AgentChips => Items
+        .Where(i => i.State == TicketState.Running && i.LatestRun is not null)
+        .Select(i => i.LatestRun!.Agent + (i.LatestRun.RequestedModel is { } m ? " · " + m : ""))
+        .Distinct()
+        .ToList();
+
+    public int DoneToday { get; private set; }
+
+    /// <summary>What is going on: running tickets first, then those waiting for the owner (at most three).</summary>
+    public IReadOnlyList<CardLineViewModel> NowLines { get; private set; } = [];
+
+    public string LastActivity { get; private set; } = "";
+
+    /// <summary>Today's spend as a share of the daily budget (0 to 1).</summary>
+    public double SpendFraction { get; private set; }
+
+    /// <summary>"2 working · 3 need you · $1.20 today" in the Runs header.</summary>
+    public string HeaderStats => $"{Running} working · {NeedsYou} need you · {CostToday}";
+
+    public void SetCard(DateTimeOffset now, decimal dailyBudgetUsd)
+    {
+        // The branch graph (prototype: "branch from main … now"): branches fork off in the order they started,
+        // spread along the base; a running branch reaches "now", a finished one shows how long it took.
+        var laned = Rows.Where(r => r.IsTableRow && r.Item?.LatestRun is not null).OrderBy(r => r.Item!.LatestRun!.StartedAt).ToList();
+        var longest = laned.Select(r => r.Item!.LatestRun!).Where(run => run.FinishedAt is not null).Select(run => (run.FinishedAt!.Value - run.StartedAt).TotalSeconds).DefaultIfEmpty(1).Max();
+        for (var i = 0; i < laned.Count; i++)
+        {
+            var laneRun = laned[i].Item!.LatestRun!;
+            var fork = 0.04 + 0.62 * (laned.Count == 1 ? 0 : (double)i / (laned.Count - 1));
+            var head = laneRun.FinishedAt is { } end
+                ? Math.Min(0.97, fork + 0.08 + 0.25 * Math.Clamp((end - laneRun.StartedAt).TotalSeconds / Math.Max(1, longest), 0, 1))
+                : 1;
+            laned[i].SetLanePosition(fork, head);
+        }
+
+        var suggestion = (Config?.Agent ?? "claude-code") + (Config?.Model is { } model ? " · " + model : "");
+        foreach (var row in Rows.Where(r => r.IsTicket))
+        {
+            row.Suggestion = suggestion;
+        }
+
+        var today = DateOnly.FromDateTime(now.ToLocalTime().DateTime);
+        DoneToday = Items.Count(i => i.State == TicketState.Done && i.Decision is { } d && DateOnly.FromDateTime(d.OccurredAt.ToLocalTime().DateTime) == today);
+        NowLines = Items
+            .Where(i => i.State is TicketState.Running or TicketState.NeedsYou or TicketState.InReview)
+            .OrderBy(i => i.State == TicketState.Running ? 0 : 1)
+            .ThenByDescending(i => i.LatestRun?.LastEventAt)
+            .Take(3)
+            .Select(i => CardLineViewModel.Of(i, now))
+            .ToList();
+        var latest = Items.Where(i => i.LatestRun is not null).MaxBy(i => i.LatestRun!.LastEventAt);
+        LastActivity = latest?.LatestRun is { } run ? $"{Ago(now - run.LastEventAt)} ago: {latest.TicketId} {What(latest)}" : "";
+        SpendFraction = dailyBudgetUsd <= 0 ? 0 : (double)Math.Clamp(CostTodayUsd / dailyBudgetUsd, 0, 1);
+        OnPropertyChanged(string.Empty);
+    }
+
+    private static string What(PlanItem item) => item.State switch
+    {
+        TicketState.Running => "is running",
+        TicketState.NeedsYou => "finished, waits for you",
+        TicketState.InReview => "has a pull request",
+        TicketState.Done => "was merged",
+        TicketState.Dropped => "was dropped",
+        TicketState.Failed => "failed",
+        TicketState.Stopped => "was stopped",
+        _ => item.State.ToString().ToLowerInvariant(),
+    };
+
+    internal static string Ago(TimeSpan span) => span.TotalMinutes < 1 ? "just now"
+        : span.TotalHours < 1 ? $"{(int)span.TotalMinutes}m"
+        : span.TotalDays < 1 ? $"{(int)span.TotalHours}h"
+        : $"{(int)span.TotalDays}d";
 
     public void SetConfig(ProjectConfig? config)
     {
@@ -114,4 +206,29 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
 
         OnPropertyChanged(string.Empty);
     }
+}
+
+/// <summary>One line on a project card: a ticket, who works on it, its state and time.</summary>
+public sealed record CardLineViewModel(string TicketId, string Agent, string Label, bool IsRunning, string Time)
+{
+    public bool IsWaiting => !IsRunning;
+
+    public static CardLineViewModel Of(PlanItem item, DateTimeOffset now)
+    {
+        var run = item.LatestRun;
+        var running = item.State == TicketState.Running;
+        var label = item.State switch
+        {
+            TicketState.Running => "running",
+            TicketState.InReview => item.PullRequestNumber is { } n ? $"PR #{n}" : "pull request",
+            _ => "needs you",
+        };
+        var time = run is null ? ""
+            : running ? Clock(now - run.StartedAt)
+            : run.FinishedAt is { } f ? f.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture) : "";
+        return new CardLineViewModel(item.TicketId, run?.Agent ?? "", label, running, time);
+    }
+
+    internal static string Clock(TimeSpan span) =>
+        span.TotalHours >= 1 ? $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}" : $"{span.Minutes:00}:{span.Seconds:00}";
 }

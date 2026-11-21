@@ -169,6 +169,11 @@ public sealed partial class MainWindowViewModel
 
     partial void OnIsAssistantOpenChanged(bool value)
     {
+        if (value && ConversationId is null)
+        {
+            ConversationId = _assistant.Latest?.Id; // continue where the owner left off
+        }
+
         if (value && _voice is { IsModelReady: true })
         {
             _ = _voice.WarmUpAsync(); // the first load of the model takes a few seconds

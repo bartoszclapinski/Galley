@@ -27,6 +27,9 @@ public sealed class PlanRowViewModel : ObservableObject
     public string ProjectName { get; }
 
     public bool IsHeader => Item is null;
+
+    /// <summary>The "Needs me" group header is red, as in the prototype.</summary>
+    public bool IsNeedsGroup => Header?.StartsWith("NEEDS", StringComparison.Ordinal) == true;
     public bool IsTicket => Item is not null;
 
     public string TicketId => Item?.TicketId ?? "";
@@ -59,6 +62,88 @@ public sealed class PlanRowViewModel : ObservableObject
     public string When => Item?.LatestRun is { } run
         ? run.StartedAt.ToLocalTime().ToString("dd MMM HH:mm", CultureInfo.InvariantCulture)
         : IsTicket ? "not run yet" : "";
+
+    // ── The row in the Runs table (prototype: Line) ───────────────────────────
+
+    public bool IsPlannedRow => IsTicket && IsPlanned;
+    public bool IsTableRow => IsTicket && !IsPlanned;
+
+    /// <summary>The expanded row: its review, live output or result opens right under it.</summary>
+    public bool IsExpanded { get; private set; }
+
+    public void SetExpanded(bool expanded)
+    {
+        if (expanded != IsExpanded)
+        {
+            IsExpanded = expanded;
+            OnPropertyChanged(nameof(IsExpanded));
+        }
+    }
+
+    public string AgentText => Item?.LatestRun?.Agent ?? "";
+    public string ModelText => Item?.LatestRun is { } run ? run.RequestedModel ?? run.Model ?? "" : "";
+
+    public bool IsWaiting => Item?.State is TicketState.Failed or TicketState.Stopped or TicketState.Abandoned;
+    public bool IsMerged => IsDone;
+
+    /// <summary>Elapsed while running, otherwise how long the latest run took.</summary>
+    public string TimeText => Item?.LatestRun is not { } run ? ""
+        : run.Status == RunStatus.Running ? CardLineViewModel.Clock(DateTimeOffset.Now - run.StartedAt)
+        : run.FinishedAt is { } end ? CardLineViewModel.Clock(end - run.StartedAt) : "";
+
+    /// <summary>Cost of all runs, or tokens for agents that report no cost.</summary>
+    public string CostShort => Item switch
+    {
+        { RunCount: 0 } or null => "",
+        { TotalCostUsd: > 0 } i => i.TotalCostUsd.ToString("0.00", CultureInfo.InvariantCulture),
+        { LatestRun.Tokens: > 0 } i => (i.LatestRun!.Tokens / 1000.0).ToString("0", CultureInfo.InvariantCulture) + "k",
+        _ => "",
+    };
+
+    public string TestsText => Item?.LatestRun?.Check is { } c ? c.Passed ? "pass" : "fail" : "–";
+    public bool TestsFailed => Item?.LatestRun?.Check is { Passed: false };
+
+    public string IntentScore => Item?.LatestRun?.Review is { Error: null, Intent.Count: > 0 } r
+        ? $"{r.Intent.Count(v => v.Status == Galley.Core.Events.IntentStatus.Met)}/{r.Intent.Count}"
+        : "–";
+
+    /// <summary>A short note after the title: the round, or what waits.</summary>
+    public string Hint => Item switch
+    {
+        { LatestRun.Round: > 1 } i => $"round {i.LatestRun!.Round}",
+        { State: TicketState.InReview, PullRequestNumber: { } n } => $"PR #{n}",
+        _ => "",
+    };
+
+    // The branch graph: where the run forked off (0..1 of the shown time) and where its head is.
+    public double LaneStart { get; private set; }
+    public double LaneEnd { get; private set; }
+    public bool HasLane => IsTableRow && Item?.LatestRun is not null;
+    public bool LaneLive => IsRunning;
+
+    public void SetLanePosition(double fork, double head)
+    {
+        (LaneStart, LaneEnd) = (fork, head);
+        OnPropertyChanged(nameof(LaneStart));
+        OnPropertyChanged(nameof(LaneEnd));
+    }
+
+    public void SetLane(DateTimeOffset from, DateTimeOffset to)
+    {
+        if (Item?.LatestRun is not { } run || to <= from)
+        {
+            return;
+        }
+
+        double At(DateTimeOffset t) => Math.Clamp((t - from) / (to - from), 0, 1);
+        LaneStart = At(run.StartedAt);
+        LaneEnd = Math.Max(LaneStart + 0.04, At(run.Status == RunStatus.Running ? to : run.FinishedAt ?? to));
+        OnPropertyChanged(nameof(LaneStart));
+        OnPropertyChanged(nameof(LaneEnd));
+    }
+
+    /// <summary>Planned rows: what the project would start it on.</summary>
+    public string Suggestion { get; set; } = "";
 
     /// <summary>"⚠ T-004" when merging both would conflict, "≈ T-004" when they only change the same files.</summary>
     public string OverlapText { get; private set; } = "";

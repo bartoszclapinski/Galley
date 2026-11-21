@@ -18,7 +18,6 @@ public partial class MainWindow : Window
     public MainWindow(MainWindowViewModel viewModel) : this()
     {
         DataContext = viewModel;
-        viewModel.LinesAppended += (_, _) => Dispatcher.UIThread.Post(() => LogScroller.ScrollToEnd(), DispatcherPriority.Background);
         viewModel.AssistantChanged += (_, _) => Dispatcher.UIThread.Post(() => AssistantScroller.ScrollToEnd(), DispatcherPriority.Background);
 
         // Ctrl+Enter sends to the Assistant; Enter alone makes a new line.
@@ -55,6 +54,7 @@ public partial class MainWindow : Window
         Opened += async (_, _) =>
         {
             await viewModel.RefreshAsync();
+            viewModel.IsAssistantOpen = true; // as in the prototype: the Assistant is at hand from the start
             _timer.Start();
         };
         Closed += (_, _) => _timer.Stop();

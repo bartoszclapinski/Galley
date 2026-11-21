@@ -78,11 +78,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Null means the "All projects" overview.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView))]
+    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView), nameof(IsWorkflow))]
     public partial ProjectViewModel? SelectedProject { get; set; }
 
     public bool IsAllProjects => SelectedProject is null;
-    public bool IsProjectView => SelectedProject is not null;
+    public bool IsProjectView => SelectedProject is not null && !IsWorkflowScreen;
 
     /// <summary>Tickets waiting for the owner, across all projects.</summary>
     public ObservableCollection<PlanRowViewModel> NeedsYouRows { get; } = [];
@@ -302,6 +302,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             RebuildPlans();
+            if (ProjectPick is null)
+            {
+                // The picker always names a project, as in the prototype, without leaving the current screen.
+                _pickingQuietly = true;
+                ProjectPick = Projects.FirstOrDefault(p => p.IsRegistered);
+                _pickingQuietly = false;
+            }
             ApplyOverlaps();
             _ = ScanOverlapsAsync();
             RefreshHeader();
@@ -313,6 +320,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RefreshEvaluation();
             RefreshAssistant();
             OnPropertyChanged(nameof(AssistantButtonText));
+            NotifyOverview();
             OnPropertyChanged(nameof(StartBlockedReason));
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
@@ -413,6 +421,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path)).ToList();
                 project.SetPlan(Plan.Build(project.TicketFiles, runs, _isHostAlive), CostSummary.Of(runs, now, zone).TodayUsd);
+                project.SetCard(now, _config.DailyBudgetUsd);
             }
         }
         finally
@@ -427,6 +436,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             SelectedRow = keep;
         }
+
+        SyncExpanded();
 
         NeedsYouRows.Clear();
         foreach (var project in Projects)
@@ -467,6 +478,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSelectedProjectChanged(ProjectViewModel? value)
     {
+        if (value is not null)
+        {
+            ProjectPick = value;
+            Stages.Clear(); // the workflow describes the newly picked project
+        }
+        else
+        {
+            IsWorkflowScreen = false;
+        }
+
         _selectedRowKey = null;
         SelectedRow = value?.Rows.FirstOrDefault(r => r.IsTicket);
     }
@@ -489,6 +510,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             IsRetroOpen = false; // picking a ticket shows the ticket
         }
 
+        SyncExpanded();
         if (newValue?.Key != _selectedRowKey)
         {
             // Another ticket: prefill run settings from its project, forget the half-made decision.
@@ -499,7 +521,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             StartBudget = (SelectedProject?.Config?.BudgetUsd ?? 1.00m).ToString("0.00", CultureInfo.InvariantCulture);
             DecisionNote = "";
             CancelConfirm();
-            DetailTab = newValue?.Item?.State is TicketState.Running ? 1 : 0;
+            DetailTab = newValue?.Item?.State is TicketState.Running ? 2 : 0; // a running ticket shows its steps
             _lastPullRequestSync = DateTimeOffset.MinValue; // show the selected PR's state soon
         }
 
@@ -517,7 +539,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var wanted = SelectedRow?.Item is { } item && SelectedProject is { } project
             ? _items.Values
-                .Where(r => r.TicketId == item.TicketId && Plan.BelongsTo(r.Summary, project.Path))
+                .Where(r => r.TicketId == item.TicketId && r.Summary.EvaluationId is null && Plan.BelongsTo(r.Summary, project.Path)) // evaluation runs only test instructions
                 .OrderByDescending(r => r.Summary.StartedAt)
                 .ToList()
             : [];
@@ -566,6 +588,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _evaluations.Apply(stored);
         _assistant.Apply(stored);
         var summary = _projection.Apply(stored);
+        AddToFeed(stored);
         if (summary is null)
         {
             return false;

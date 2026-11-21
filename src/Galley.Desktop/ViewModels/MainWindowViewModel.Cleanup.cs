@@ -1,0 +1,38 @@
+using CommunityToolkit.Mvvm.Input;
+using Galley.Core.Git;
+using Galley.Core.Runs;
+
+namespace Galley.Desktop.ViewModels;
+
+/// <summary>Cleaning a project up: worktrees of finished tickets and evaluations, merged and evaluation branches. Always asked first.</summary>
+public sealed partial class MainWindowViewModel
+{
+    [RelayCommand]
+    private void CleanUp()
+    {
+        if (IsBusy || SelectedProject is not { IsRegistered: true } project)
+        {
+            return;
+        }
+
+        var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path));
+        var plan = CleanupPlan.Build(project.Items, runs);
+        if (plan.Count == 0)
+        {
+            StatusText = $"Nothing to clean up in {project.Name}.";
+            return;
+        }
+
+        // Deleting is in the hard minimum: it always asks, whatever the confirmation settings say.
+        _confirmingCleanup = true;
+        _pendingAction = async () =>
+        {
+            var problems = await new CleanupActions(_eventLog).RunAsync(plan, "desktop");
+            StatusText = problems.Count == 0
+                ? $"Removed {CleanupPlan.Describe(plan)}."
+                : $"Removed all but {problems.Count}: {problems[0]}";
+        };
+        ConfirmText = $"Remove {CleanupPlan.Describe(plan)} of {project.Name}? Worktrees of merged and dropped tickets and of evaluations go; "
+            + "merged and evaluation branches are deleted, a dropped ticket keeps its branch, GitHub is not touched. This cannot be undone.";
+    }
+}

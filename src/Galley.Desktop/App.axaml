@@ -4,6 +4,12 @@
              RequestedThemeVariant="Light">
              <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
 
+    <Application.Resources>
+        <!-- The prototype's type: Onest for text, JetBrains Mono for ids, times, costs and code (both SIL OFL, in Assets/Fonts). -->
+        <FontFamily x:Key="SansFont">avares://Galley.Desktop/Assets/Fonts#Onest</FontFamily>
+        <FontFamily x:Key="MonoFont">avares://Galley.Desktop/Assets/Fonts#JetBrains Mono</FontFamily>
+    </Application.Resources>
+
     <Application.Styles>
         <FluentTheme />
     </Application.Styles>
