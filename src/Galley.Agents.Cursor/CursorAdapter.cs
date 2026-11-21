@@ -176,6 +176,8 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
     internal static string BuildPrompt(AgentRunRequest request)
     {
         var prompt = request.Prompt
+            + "\n\nGalley's instructions here take precedence over any personal or editor rules you may have:"
+            + " do not add language feedback, greetings or other personal-style additions to your answers."
             + $"\n\nWork only inside the current directory ({request.WorkingDirectory}). Do not read, search, write or delete"
             + " anything outside it: Galley stops the run at the first file operation outside this directory.";
         return request.OutputSchema is null

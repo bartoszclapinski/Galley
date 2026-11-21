@@ -45,6 +45,20 @@ public sealed class ClaudeCodeAdapterTests
         Assert.Equal(["--allowedTools", "Read", "Edit"], args[^3..]);
     }
 
+    [Fact]
+    public void Runs_are_isolated_from_the_owners_personal_setup_unless_turned_off()
+    {
+        var isolated = new ClaudeCodeAdapter(new ClaudeCodeOptions()).BuildStartInfo(Request("."), Guid.Empty).ArgumentList.ToList();
+
+        Assert.Equal("project,local", isolated[isolated.IndexOf("--setting-sources") + 1]); // no user settings: language, plugins, permissions
+        Assert.Contains("--strict-mcp-config", isolated); // no user MCP servers, e.g. mail or drive connectors
+        Assert.Contains("--disable-slash-commands", isolated); // no personal skills or commands
+
+        var personal = new ClaudeCodeAdapter(new ClaudeCodeOptions { Isolated = false }).BuildStartInfo(Request("."), Guid.Empty).ArgumentList.ToList();
+        Assert.DoesNotContain("--setting-sources", personal);
+        Assert.DoesNotContain("--strict-mcp-config", personal);
+    }
+
     /// <summary>
     /// Runs the real Claude Code on a throwaway git repo. Costs a few cents, so it only runs
     /// when GALLEY_LIVE_TESTS=1.

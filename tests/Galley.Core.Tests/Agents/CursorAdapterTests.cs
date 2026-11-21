@@ -91,6 +91,7 @@ public sealed class CursorAdapterTests
 
         Assert.StartsWith("Do it.", prompt);
         Assert.Contains(@"Work only inside the current directory (C:\w)", prompt);
+        Assert.Contains("take precedence over any personal or editor rules", prompt);
         Assert.EndsWith("""{"type":"object"}""", prompt);
     }
 

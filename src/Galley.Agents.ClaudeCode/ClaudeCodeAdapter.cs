@@ -23,6 +23,14 @@ public sealed record ClaudeCodeOptions
     /// every path on the machine, so Galley never adds them.
     /// </summary>
     public IReadOnlyList<string> AllowedTools { get; init; } = [];
+
+    /// <summary>
+    /// Run without the owner's personal Claude Code setup: no user settings (language, default model, plugins,
+    /// permissions, hooks), no user MCP servers (e.g. Gmail or Drive connectors), no skills or slash commands.
+    /// The project's own settings and CLAUDE.md still apply. On by default, so runs do not depend on who
+    /// started them and can be compared.
+    /// </summary>
+    public bool Isolated { get; init; } = true;
 }
 
 /// <summary>
@@ -108,11 +116,22 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
             info.ArgumentList.Add(arg);
         }
 
+        if (options.Isolated)
+        {
+            info.ArgumentList.Add("--setting-sources");
+            info.ArgumentList.Add("project,local");
+            info.ArgumentList.Add("--disable-slash-commands");
+        }
+
+        if (options.Isolated || request.McpConfigPath is not null)
+        {
+            info.ArgumentList.Add("--strict-mcp-config"); // only the MCP servers Galley passes, if any
+        }
+
         if (request.McpConfigPath is not null)
         {
             info.ArgumentList.Add("--mcp-config");
             info.ArgumentList.Add(request.McpConfigPath);
-            info.ArgumentList.Add("--strict-mcp-config");
             info.ArgumentList.Add("--tools");
             info.ArgumentList.Add(""); // no built-in tools: the Assistant works through Galley's tools only
         }
