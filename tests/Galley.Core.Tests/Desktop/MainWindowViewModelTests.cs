@@ -210,6 +210,47 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Usage_sums_what_everything_cost_and_the_budget_counts_all_of_it()
+    {
+        Tickets(Api, "T-1");
+        Tickets(Web, "T-2");
+        var today = _now;
+        _now = today.AddDays(-2);
+        Run("old", Web, "T-2", RunOutcome.Completed, cost: 1.00m);
+        _now = today;
+        Run("r1", Api, "T-1", RunOutcome.Completed, cost: 0.40m);
+        _log.Add(new ReviewFinished { RunId = "r1", OccurredAt = _now, Agent = "claude-code", Model = "opus", CostUsd = 0.10m });
+        _log.Add(new RetroStarted { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", RunIds = ["r1"] });
+        _log.Add(new RetroFinished { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", Model = "opus", CostUsd = 0.30m });
+        _log.Add(new AssistantMessage { RunId = "chat-1", OccurredAt = _now, Role = "assistant", Text = "hi", Agent = "claude-code", Model = "sonnet", CostUsd = 0.05m });
+        _log.Add(new LimitsReported
+        {
+            RunId = "r1", OccurredAt = _now, Agent = "claude-code",
+            Windows = [new LimitWindow { Name = "five_hour", Utilization = 0.4, ResetsAt = _now.AddHours(3) }],
+        });
+        var vm = await CreateAsync(Api, Web);
+        vm.SelectedProject = vm.Projects[0];
+
+        vm.ShowUsageCommand.Execute(null);
+
+        Assert.True(vm.IsUsageScreen);
+        Assert.Equal("$0.85", vm.UsageToday); // run 0.40 + review 0.10 + retro 0.30 + Assistant 0.05
+        Assert.Equal("$0.85", vm.CostToday); // the top bar counts retros and the Assistant too
+        Assert.StartsWith("of $10.00 daily budget", vm.UsageTodayText);
+        Assert.Equal("$1.85", vm.UsageMonth);
+        Assert.Equal(["author", "reviewer", "retro", "assistant"], vm.UsageByRole.Select(r => r.Name));
+        var author = vm.UsageByRole[0];
+        Assert.Equal(("claude-code · default", "2", "0.40", "1.40"), (author.Detail, author.Count, author.Today, author.Month));
+        Assert.Equal(("claude-code · opus", "0.10"), (vm.UsageByRole[1].Detail, vm.UsageByRole[1].Month));
+        Assert.Equal([("api", "0.80", true), ("web", "1.00", false), ("Assistant", "0.05", false)], vm.UsageByProject.Select(r => (r.Name, r.Month, r.IsCurrent)));
+        Assert.Equal(14, vm.UsageDaysBars.Count);
+        Assert.Equal(("0.85", true), (vm.UsageDaysBars[^1].Amount, vm.UsageDaysBars[^1].IsToday));
+        Assert.Equal("1.00", vm.UsageDaysBars[^3].Amount);
+        var limit = Assert.Single(vm.UsageLimits);
+        Assert.Equal(("claude · 5-hour window", "40%", "at this pace about 100% by reset"), (limit.Label, limit.Percent, limit.Note));
+    }
+
+    [Fact]
     public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
     {
         Tickets(Api, "T-1");

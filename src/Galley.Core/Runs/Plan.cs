@@ -139,17 +139,16 @@ public static class Plan
     }
 }
 
-/// <summary>Spending, summed from run summaries.</summary>
+/// <summary>Spending: runs (with their reviews) plus what else cost money, e.g. retros and the Assistant.</summary>
 public sealed record CostSummary(decimal TodayUsd, decimal Last7DaysUsd)
 {
-    public static CostSummary Of(IEnumerable<RunSummary> runs, DateTimeOffset now, TimeZoneInfo zone)
+    public static CostSummary Of(IEnumerable<RunSummary> runs, DateTimeOffset now, TimeZoneInfo zone, IEnumerable<(DateTimeOffset At, decimal Usd)>? other = null)
     {
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
         decimal day = 0, week = 0;
-        foreach (var run in runs)
+        foreach (var (at, cost) in runs.Select(r => (r.StartedAt, r.CostUsd ?? 0)).Concat(other ?? []))
         {
-            var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(run.StartedAt, zone).DateTime);
-            var cost = run.CostUsd ?? 0;
+            var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime);
             if (date == today)
             {
                 day += cost;
@@ -163,4 +162,9 @@ public sealed record CostSummary(decimal TodayUsd, decimal Last7DaysUsd)
 
         return new CostSummary(day, week);
     }
+
+    /// <summary>What retros and the Assistant cost: they count toward the daily budget like runs do.</summary>
+    public static IEnumerable<(DateTimeOffset At, decimal Usd)> Other(Galley.Core.Retro.RetroProjection retros, Galley.Core.Assistant.AssistantProjection assistant) =>
+        retros.Retros.Where(r => r.Finished?.CostUsd is not null).Select(r => (r.StartedAt, r.Finished!.CostUsd!.Value))
+            .Concat(assistant.Conversations.SelectMany(c => c.Messages).Where(m => m.CostUsd is not null).Select(m => (m.OccurredAt, m.CostUsd!.Value)));
 }

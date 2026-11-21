@@ -19,8 +19,9 @@ public sealed record ProjectState(ProjectConfig Config, IReadOnlyList<PlanItem> 
 /// </summary>
 public sealed class GalleyState
 {
-    private GalleyState(GalleyConfig config, RunsProjection runs, IReadOnlyList<ProjectState> projects, Func<RunSummary, bool> isHostAlive)
+    private GalleyState(GalleyConfig config, RunsProjection runs, IReadOnlyList<ProjectState> projects, Func<RunSummary, bool> isHostAlive, IReadOnlyList<(DateTimeOffset At, decimal Usd)> otherCosts)
     {
+        OtherCosts = otherCosts;
         Config = config;
         Runs = runs;
         Projects = projects;
@@ -32,14 +33,21 @@ public sealed class GalleyState
     public IReadOnlyList<ProjectState> Projects { get; }
     public Func<RunSummary, bool> IsHostAlive { get; }
 
+    /// <summary>What retros and the Assistant cost; part of the daily budget.</summary>
+    public IReadOnlyList<(DateTimeOffset At, decimal Usd)> OtherCosts { get; }
+
     public static async Task<GalleyState> LoadAsync(IEventLog eventLog, string configPath, Func<RunSummary, bool>? isHostAlive = null)
     {
         isHostAlive ??= HostProcess.IsAlive;
         var config = await GalleyConfig.LoadAsync(configPath);
         var runs = new RunsProjection();
+        var retros = new Galley.Core.Retro.RetroProjection();
+        var assistant = new AssistantProjection();
         await foreach (var stored in eventLog.ReadAfterAsync(0))
         {
             runs.Apply(stored);
+            retros.Apply(stored);
+            assistant.Apply(stored);
         }
 
         var projects = new List<ProjectState>();
@@ -50,7 +58,7 @@ public sealed class GalleyState
             projects.Add(new ProjectState(project, items, files));
         }
 
-        return new GalleyState(config, runs, projects, isHostAlive);
+        return new GalleyState(config, runs, projects, isHostAlive, [.. CostSummary.Other(retros, assistant)]);
     }
 
     /// <summary>A project by name (case-insensitive) or path; with one project, that one.</summary>
@@ -71,8 +79,8 @@ public sealed class GalleyState
     public string Overview(DateTimeOffset now)
     {
         var text = new StringBuilder();
-        var cost = CostSummary.Of(Runs.Runs, now, TimeZoneInfo.Local);
-        text.AppendLine(Invariant($"Today: ${cost.TodayUsd:0.00} of the ${Config.DailyBudgetUsd:0.00} daily budget (Cursor runs use the Cursor plan and are not counted)."));
+        var cost = CostSummary.Of(Runs.Runs, now, TimeZoneInfo.Local, OtherCosts);
+        text.AppendLine(Invariant($"Today: ${cost.TodayUsd:0.00} of the ${Config.DailyBudgetUsd:0.00} daily budget (runs, reviews, retros and the Assistant; Cursor runs use the Cursor plan and are not counted)."));
         foreach (var project in Projects)
         {
             var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");

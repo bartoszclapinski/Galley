@@ -78,7 +78,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Null means the "All projects" overview.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView), nameof(IsWorkflow), nameof(IsRetroScreen), nameof(IsRunDetail), nameof(IsAgentsScreen))]
+    [NotifyPropertyChangedFor(nameof(IsAllProjects), nameof(IsProjectView), nameof(IsWorkflow), nameof(IsRetroScreen), nameof(IsRunDetail), nameof(IsAgentsScreen), nameof(IsUsageScreen))]
     public partial ProjectViewModel? SelectedProject { get; set; }
 
     public bool IsAllProjects => SelectedProject is null;
@@ -339,6 +339,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             RefreshAgentsIfChanged();
+            RefreshUsageIfChanged();
 
             foreach (var item in _items.Values)
             {
@@ -472,7 +473,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RefreshHeader()
     {
-        var costs = CostSummary.Of(_projection.Runs, _now(), TimeZoneInfo.Local);
+        var costs = CostSummary.Of(_projection.Runs, _now(), TimeZoneInfo.Local, CostSummary.Other(_retros, _assistant));
         var budget = _config.DailyBudgetUsd;
         _costTodayUsd = costs.TodayUsd;
         CostToday = Money(costs.TodayUsd);

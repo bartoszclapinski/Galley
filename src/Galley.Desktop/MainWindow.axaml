@@ -189,6 +189,13 @@
         <Style Selector="Border.step.live TextBlock.stepKind"><Setter Property="Foreground" Value="#F0CF8A" /></Style>
         <Style Selector="Border.week"><Setter Property="Background" Value="#17191C" /></Style>
         <Style Selector="Border.week.worst"><Setter Property="Background" Value="#DD7A6B" /></Style>
+        <Style Selector="Border.day"><Setter Property="Background" Value="#C9CDD3" /><Setter Property="CornerRadius" Value="2,2,0,0" /></Style>
+        <Style Selector="Border.day.today"><Setter Property="Background" Value="#17191C" /></Style>
+        <Style Selector="Border.day.over"><Setter Property="Background" Value="#DD7A6B" /></Style>
+        <Style Selector="TextBlock.mono.small.today"><Setter Property="Foreground" Value="#17191C" /><Setter Property="FontWeight" Value="Bold" /></Style>
+        <Style Selector="ProgressBar.spend.wide"><Setter Property="MinWidth" Value="0" /><Setter Property="Height" Value="5" /><Setter Property="MinHeight" Value="5" /></Style>
+        <Style Selector="ProgressBar.spend.high"><Setter Property="Foreground" Value="#D18E35" /></Style>
+        <Style Selector="Border.usageRow.current"><Setter Property="Background" Value="#F2F6FB" /></Style>
         <Style Selector="TextBlock.working"><Setter Property="Foreground" Value="#1D5FA3" /></Style>
         <Style Selector="SelectableTextBlock.instructions"><Setter Property="FontFamily" Value="{StaticResource MonoFont}" /><Setter Property="FontSize" Value="11.5" /><Setter Property="LineHeight" Value="21" /><Setter Property="Foreground" Value="#2B2F35" /></Style>
         <Style Selector="TextBlock.accepted"><Setter Property="Foreground" Value="#23733A" /></Style>
@@ -824,6 +831,7 @@
                         <Button Classes="nav" Classes.active="{Binding IsWorkflow}" Content="Workflow" Command="{Binding ShowWorkflowCommand}" />
                         <Button Classes="nav" Classes.active="{Binding IsAgentsScreen}" Content="Agents" Command="{Binding ShowAgentsCommand}" />
                         <Button Classes="nav" Classes.active="{Binding IsRetroScreen}" Content="Retro" Command="{Binding OpenRetroCommand}" />
+                        <Button Classes="nav" Classes.active="{Binding IsUsageScreen}" Content="Usage" Command="{Binding ShowUsageCommand}" />
                     </StackPanel>
                 </StackPanel>
             </DockPanel>
@@ -1512,6 +1520,174 @@
                         </ItemsControl>
                         <TextBlock Classes="muted" TextWrapping="Wrap" Margin="18,14" FontSize="11.5"
                                    Text="Galley has no named agent profiles yet: a run uses the agent and model you pick, with the project's permissions and budget. This shows which ones the project really uses and how they did." />
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+
+            <!-- ═══ Usage (no mockup; in the prototype's style: tiles, cards, tables) ═══ -->
+            <DockPanel IsVisible="{Binding IsUsageScreen}" Background="White">
+                <Border DockPanel.Dock="Top" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,14">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock Text="Usage" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
+                        <TextBlock Classes="muted" Text="all projects" VerticalAlignment="Center" />
+                        <TextBlock Classes="mono small" Text="the daily budget and the limits are shared across projects · last 30 days" Margin="8,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+                <ScrollViewer>
+                    <StackPanel Margin="18,18,18,40" Spacing="18">
+                        <Border BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                            <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="1" Background="#E4E6E9">
+                                <StackPanel Grid.Column="0" Classes="tile">
+                                    <TextBlock Classes="caps" Text="SPEND TODAY" />
+                                    <TextBlock Classes="tileValue" Text="{Binding UsageToday}" />
+                                    <ProgressBar Classes="spend" Value="{Binding UsageBudgetFraction}" Margin="16,2,16,4" />
+                                    <TextBlock Classes="muted" Text="{Binding UsageTodayText}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Classes="tile">
+                                    <TextBlock Classes="caps" Text="LAST 7 DAYS" />
+                                    <TextBlock Classes="tileValue" Text="{Binding UsageWeek}" />
+                                    <TextBlock Classes="muted" Text="{Binding UsageWeekText}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Classes="tile">
+                                    <TextBlock Classes="caps" Text="LAST 30 DAYS" />
+                                    <TextBlock Classes="tileValue" Text="{Binding UsageMonth}" />
+                                    <TextBlock Classes="muted" Text="{Binding UsageMonthText}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="3" Classes="tile">
+                                    <TextBlock Classes="caps" Text="ON A PLAN · 30 DAYS" />
+                                    <TextBlock Classes="tileValue" Text="{Binding UsagePlanTokens}" />
+                                    <TextBlock Classes="muted" Text="{Binding UsagePlanText}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Grid ColumnDefinitions="*,18,380">
+                            <Border Grid.Column="0" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Top" Classes="cardHead"><TextBlock Classes="caps" Text="SPEND PER DAY · 14 DAYS · $" /></Border>
+                                    <TextBlock DockPanel.Dock="Bottom" FontSize="11" Foreground="#6B7078" Text="{Binding UsageChartText}" Margin="14,0,14,12" />
+                                    <ItemsControl ItemsSource="{Binding UsageDaysBars}" Margin="14,14,8,10">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:DayBarViewModel">
+                                                <DockPanel Height="156" Margin="0,0,6,0" ToolTip.Tip="{Binding Tip}" Background="Transparent">
+                                                    <TextBlock DockPanel.Dock="Bottom" Classes="mono small" Classes.today="{Binding IsToday}" Text="{Binding Label}" HorizontalAlignment="Center" Margin="0,6,0,0" />
+                                                    <Border DockPanel.Dock="Bottom" Height="1" Background="#E4E6E9" />
+                                                    <StackPanel VerticalAlignment="Bottom" Spacing="3">
+                                                        <TextBlock Classes="mono" FontSize="10" Foreground="#6B7078" Text="{Binding Amount}" HorizontalAlignment="Center" />
+                                                        <Border Classes="day" Classes.today="{Binding IsToday}" Classes.over="{Binding IsOver}" Height="{Binding Height}" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </DockPanel>
+                            </Border>
+                            <Border Grid.Column="2" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Top" Classes="cardHead"><TextBlock Classes="caps" Text="LIMITS" /></Border>
+                                    <StackPanel Margin="14,14,14,12">
+                                        <ItemsControl ItemsSource="{Binding UsageLimits}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:LimitRowViewModel">
+                                                    <StackPanel Spacing="6" Margin="0,0,0,16">
+                                                        <DockPanel>
+                                                            <TextBlock DockPanel.Dock="Right" Classes="mono" FontSize="12" FontWeight="SemiBold" Text="{Binding Percent}" />
+                                                            <TextBlock FontWeight="SemiBold" Text="{Binding Label}" />
+                                                        </DockPanel>
+                                                        <ProgressBar Classes="spend wide" Classes.high="{Binding IsHigh}" Value="{Binding Fraction}" />
+                                                        <DockPanel>
+                                                            <TextBlock DockPanel.Dock="Right" FontSize="11" Foreground="#6B7078" Text="{Binding Note}" />
+                                                            <TextBlock FontSize="11" Foreground="#6B7078" Text="{Binding Resets}" />
+                                                        </DockPanel>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock FontSize="11" Foreground="#6B7078" Text="{Binding UsageLimitsText}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                        </Grid>
+
+                        <Border BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                            <StackPanel>
+                                <Border Classes="cardHead" Padding="14,0" Height="34">
+                                    <Grid ColumnDefinitions="110,*,70,90,80,80,80,160" VerticalAlignment="Center">
+                                        <TextBlock Grid.Column="0" Classes="colHead" Text="Role" />
+                                        <TextBlock Grid.Column="1" Classes="colHead" Text="Agent · model" />
+                                        <TextBlock Grid.Column="2" Classes="colHead" Text="Times" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="3" Classes="colHead" Text="Tokens" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="4" Classes="colHead" Text="Today $" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="5" Classes="colHead" Text="7 days $" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="6" Classes="colHead" Text="30 days $" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="7" Classes="colHead" Text="Share" Margin="18,0,0,0" />
+                                    </Grid>
+                                </Border>
+                                <ItemsControl ItemsSource="{Binding UsageByRole}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:UsageRowViewModel">
+                                            <Border BorderBrush="#EEF0F2" BorderThickness="0,0,0,1" Padding="14,0" Height="38">
+                                                <Grid ColumnDefinitions="110,*,70,90,80,80,80,160" VerticalAlignment="Center">
+                                                    <TextBlock Grid.Column="0" FontWeight="Bold" Text="{Binding Name}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="2" Classes="mono cell" Text="{Binding Count}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="3" Classes="mono cell" Text="{Binding Tokens}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="4" Classes="mono cell" Text="{Binding Today}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="5" Classes="mono cell" Text="{Binding Week}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="6" Classes="mono cell" Text="{Binding Month}" HorizontalAlignment="Right" />
+                                                    <DockPanel Grid.Column="7" Margin="18,0,0,0">
+                                                        <TextBlock DockPanel.Dock="Right" Classes="mono small" Text="{Binding ShareText}" Width="36" TextAlignment="Right" />
+                                                        <ProgressBar Classes="spend wide" Value="{Binding Share}" VerticalAlignment="Center" />
+                                                    </DockPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Classes="muted" FontSize="11.5" Margin="14,10" TextWrapping="Wrap"
+                                           Text="A run's cost in the Runs table includes its review; here author and reviewer are shown apart. 'plan' means billed by the agent's subscription, so only tokens are known." />
+                            </StackPanel>
+                        </Border>
+
+                        <Border BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                            <StackPanel>
+                                <Border Classes="cardHead" Padding="14,0" Height="34">
+                                    <Grid ColumnDefinitions="*,70,90,80,80,80,160" VerticalAlignment="Center">
+                                        <TextBlock Grid.Column="0" Classes="colHead" Text="Project" />
+                                        <TextBlock Grid.Column="1" Classes="colHead" Text="Runs" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="2" Classes="colHead" Text="Tokens" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="3" Classes="colHead" Text="Today $" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="4" Classes="colHead" Text="7 days $" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="5" Classes="colHead" Text="30 days $" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="6" Classes="colHead" Text="Share" Margin="18,0,0,0" />
+                                    </Grid>
+                                </Border>
+                                <ItemsControl ItemsSource="{Binding UsageByProject}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:UsageRowViewModel">
+                                            <Border Classes="usageRow" Classes.current="{Binding IsCurrent}" BorderBrush="#EEF0F2" BorderThickness="0,0,0,1" Padding="14,0" Height="38">
+                                                <Grid ColumnDefinitions="*,70,90,80,80,80,160" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <TextBlock FontWeight="Bold" Text="{Binding Name}" />
+                                                        <TextBlock Classes="muted" Text="{Binding Detail}" />
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" Classes="mono cell" Text="{Binding Count}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="2" Classes="mono cell" Text="{Binding Tokens}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="3" Classes="mono cell" Text="{Binding Today}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="4" Classes="mono cell" Text="{Binding Week}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="5" Classes="mono cell" Text="{Binding Month}" HorizontalAlignment="Right" />
+                                                    <DockPanel Grid.Column="6" Margin="18,0,0,0">
+                                                        <TextBlock DockPanel.Dock="Right" Classes="mono small" Text="{Binding ShareText}" Width="36" TextAlignment="Right" />
+                                                        <ProgressBar Classes="spend wide" Value="{Binding Share}" VerticalAlignment="Center" />
+                                                    </DockPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </DockPanel>
