@@ -6,13 +6,21 @@ Galley runs agents in parallel, each in its own git worktree. It shows live what
 
 > Status: early. `galley run` drives Claude Code or Cursor on one or more tickets in parallel, each isolated in its own worktree; every event is logged and the desktop app follows runs live.
 
+## Install (Windows)
+
+```
+pwsh scripts/publish.ps1
+```
+
+builds `artifacts/galley-win-x64/` (and a zip): a self-contained folder with the desktop app `Galley.Desktop.exe` and the CLI `galley.exe`; no .NET install needed. Agents need their own CLIs: Claude Code (`claude`), optionally the Cursor CLI (`agent`), and `gh` for pull requests.
+
 ## Try it
 
 ```
 dotnet run --project src/Galley.Cli -- run T-001.md T-002.md --cwd path/to/repo --model haiku --budget 0.50
 ```
 
-Each ticket runs in its own git worktree (`~/.galley/worktrees/<repo>/<run-id>`) on its own branch (`galley/<run-id>`), so several tickets can run in parallel. When a run ends, Galley commits its changes on that branch. Your working directory and existing branches are never touched, and Galley never deletes worktrees or branches on its own.
+Each ticket runs in its own git worktree (`~/.galley/worktrees/<repo>/<run-id>`) on its own branch (`galley/<run-id>`), so several tickets can run in parallel. When a run ends, Galley commits its changes on that branch. Your working directory and existing branches are never touched, and Galley never deletes worktrees or branches on its own: `galley clean` (or **Clean up** in the app) lists the worktrees of merged and dropped tickets and of evaluations, and removes them only after you confirm (`--yes`); merged and evaluation branches are deleted, a dropped ticket keeps its branch, and GitHub is not touched.
 
 A ticket is a Markdown file:
 

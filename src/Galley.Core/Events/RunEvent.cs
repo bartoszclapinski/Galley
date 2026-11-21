@@ -17,6 +17,7 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(LimitsReported), "limits_reported")]
 [JsonDerivedType(typeof(StopRequested), "stop_requested")]
 [JsonDerivedType(typeof(ChangesCommitted), "changes_committed")]
+[JsonDerivedType(typeof(WorkspaceRemoved), "workspace_removed")]
 [JsonDerivedType(typeof(BaseBranchMerged), "base_branch_merged")]
 [JsonDerivedType(typeof(BranchPushed), "branch_pushed")]
 [JsonDerivedType(typeof(PullRequestOpened), "pull_request_opened")]
@@ -153,6 +154,15 @@ public sealed record LimitsReported : RunEvent
 public sealed record StopRequested : RunEvent
 {
     public required string RequestedBy { get; init; }
+}
+
+/// <summary>The owner cleaned up: the run's worktree was removed (and its branch, when merged or an evaluation).</summary>
+public sealed record WorkspaceRemoved : RunEvent
+{
+    public required string Path { get; init; }
+    public required string Branch { get; init; }
+    public bool BranchDeleted { get; init; }
+    public required string RemovedBy { get; init; }
 }
 
 /// <summary>The run's changes were committed on its branch.</summary>

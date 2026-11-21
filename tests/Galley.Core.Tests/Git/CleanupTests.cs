@@ -1,0 +1,120 @@
+using Galley.Core.Events;
+using Galley.Core.Git;
+using Galley.Core.Runs;
+
+namespace Galley.Core.Tests.Git;
+
+/// <summary>Real git: worktrees and branches that the clean-up may or may not remove.</summary>
+public sealed class CleanupTests : IAsyncLifetime
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "galley-clean-tests", Guid.NewGuid().ToString("N"));
+    private readonly List<RunEvent> _log = [];
+    private string Repo => Path.Combine(_root, "repo");
+
+    public async Task InitializeAsync()
+    {
+        Directory.CreateDirectory(Repo);
+        await Git(Repo, "init", "--quiet", "-b", "main");
+        await Git(Repo, "config", "user.email", "owner@example.com");
+        await Git(Repo, "config", "user.name", "Owner");
+        await File.WriteAllTextAsync(Path.Combine(Repo, "a.txt"), "a\n");
+        await Git(Repo, "add", "--all");
+        await Git(Repo, "commit", "--quiet", "-m", "init");
+    }
+
+    public Task DisposeAsync()
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task<RunSummary> Worktree(string runId, string ticket, RunStatus status = RunStatus.Completed, string? evaluation = null)
+    {
+        var path = Path.Combine(_root, "wt", runId);
+        await Git(Repo, "worktree", "add", "--quiet", "-b", "galley/" + runId, path, "main");
+        await File.WriteAllTextAsync(Path.Combine(path, "work.txt"), new string('x', 2048));
+        return new RunSummary
+        {
+            RunId = runId, TicketId = ticket, TicketTitle = ticket, Agent = "claude-code", WorkingDirectory = Repo, RepositoryRoot = Repo,
+            WorktreePath = path, Branch = "galley/" + runId, Status = status, StartedAt = DateTimeOffset.UtcNow, EvaluationId = evaluation,
+        };
+    }
+
+    private static PlanItem Item(string ticket, TicketState state, RunSummary latest) =>
+        new() { TicketId = ticket, Title = ticket, State = state, LatestRun = latest };
+
+    [Fact]
+    public async Task Only_finished_work_is_listed_and_only_merged_or_evaluation_branches_are_deleted()
+    {
+        var merged = await Worktree("m1", "T-1");
+        var olderAttempt = await Worktree("m0", "T-1");
+        var dropped = await Worktree("d1", "T-2");
+        var waiting = await Worktree("w1", "T-3");
+        var running = await Worktree("r1", "T-4", RunStatus.Running);
+        var evaluation = await Worktree("e1", "T-1", evaluation: "eval-1");
+        var items = new[]
+        {
+            Item("T-1", TicketState.Done, merged), Item("T-2", TicketState.Dropped, dropped),
+            Item("T-3", TicketState.NeedsYou, waiting), Item("T-4", TicketState.Running, running),
+        };
+
+        var plan = CleanupPlan.Build(items, [olderAttempt, merged, dropped, waiting, running, evaluation]);
+
+        Assert.Equal(
+            [("galley/m0", false, "an earlier attempt of a merged ticket"), ("galley/m1", true, "merged"), ("galley/d1", false, "dropped"), ("galley/e1", true, "evaluation run")],
+            plan.Select(p => (p.Branch, p.DeleteBranch, p.Reason)));
+        Assert.All(plan, p => Assert.True(p.Bytes >= 2048));
+        Assert.StartsWith("4 worktrees (", CleanupPlan.Describe(plan));
+        Assert.EndsWith(" KB) and 2 branches", CleanupPlan.Describe(plan));
+    }
+
+    [Fact]
+    public async Task Cleaning_removes_the_worktrees_deletes_only_the_chosen_branches_and_records_it()
+    {
+        var merged = await Worktree("m1", "T-1");
+        var dropped = await Worktree("d1", "T-2");
+        var plan = CleanupPlan.Build([Item("T-1", TicketState.Done, merged), Item("T-2", TicketState.Dropped, dropped)], [merged, dropped]);
+
+        var problems = await new CleanupActions(new ListLog(_log)).RunAsync(plan, "test");
+
+        Assert.Empty(problems);
+        Assert.False(Directory.Exists(merged.WorktreePath));
+        Assert.False(Directory.Exists(dropped.WorktreePath));
+        var branches = await Git(Repo, "branch", "--list", "galley/*");
+        Assert.DoesNotContain("galley/m1", branches);
+        Assert.Contains("galley/d1", branches); // a dropped ticket keeps its branch
+        Assert.Equal([("m1", true), ("d1", false)], _log.OfType<WorkspaceRemoved>().Select(e => (e.RunId, e.BranchDeleted)));
+
+        var projection = new RunsProjection();
+        projection.Apply(new StoredEvent(1, new RunStarted { RunId = "m1", TicketId = "T-1", TicketTitle = "x", Agent = "a", WorkingDirectory = Repo }));
+        projection.Apply(new StoredEvent(2, new WorktreeCreated { RunId = "m1", RepositoryRoot = Repo, Path = merged.WorktreePath!, Branch = "galley/m1", BaseRef = "HEAD", BaseCommit = "c" }));
+        projection.Apply(new StoredEvent(3, _log.OfType<WorkspaceRemoved>().First()));
+        Assert.Equal((null, true), (projection.Find("m1")!.WorktreePath, projection.Find("m1")!.WorktreeRemoved));
+    }
+
+    private sealed class ListLog(List<RunEvent> events) : IEventLog
+    {
+        public Task<long> AppendAsync(RunEvent @event, CancellationToken cancellationToken = default)
+        {
+            events.Add(@event);
+            return Task.FromResult((long)events.Count);
+        }
+
+        public IAsyncEnumerable<StoredEvent> ReadRunAsync(string runId, long afterSequence = 0, CancellationToken cancellationToken = default) => AsyncEnumerable.Empty<StoredEvent>();
+        public IAsyncEnumerable<StoredEvent> ReadAfterAsync(long afterSequence, CancellationToken cancellationToken = default) => AsyncEnumerable.Empty<StoredEvent>();
+    }
+
+    private static Task<string> Git(string dir, params string[] args) => GitCli.RunAsync(dir, args);
+}

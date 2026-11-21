@@ -17,6 +17,11 @@ if (args.Length >= 1 && args[0] == "retro")
     return await RetroCommand.RunAsync(args[1..]);
 }
 
+if (args.Length >= 1 && args[0] == "clean")
+{
+    return await CleanCommand.RunAsync(args[1..]);
+}
+
 if (args.Length >= 1 && args[0] == "ask")
 {
     return await AskCommand.RunAsync(args[1..]);
@@ -40,6 +45,7 @@ if (args.Length < 2 || args[0] != "run")
                galley evaluate --ticket <R-nnn> [options]   (see galley evaluate --help)
                galley ask [--conversation <id>] <message>   (the Assistant; see galley ask --help)
                galley mcp   (Galley as an MCP server on stdio, for agents)
+               galley clean [--cwd <dir>] [--yes]   (remove worktrees of finished tickets; lists first)
 
         Each ticket runs in its own git worktree on its own branch (galley/<run-id>);
         several tickets run in parallel. Your working directory and branches stay untouched.

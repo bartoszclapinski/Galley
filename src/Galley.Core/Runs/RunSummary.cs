@@ -69,6 +69,9 @@ public sealed record RunSummary
 
     public string? InstructionsVersion { get; init; }
 
+    /// <summary>The owner cleaned the worktree up; the run cannot be continued.</summary>
+    public bool WorktreeRemoved { get; init; }
+
     /// <summary>Distinct failed tool calls (first lines, at most <see cref="RunsProjection.MaxToolErrors"/>), e.g. refused commands.</summary>
     public IReadOnlyList<string> ToolErrors { get; init; } = [];
 
@@ -151,6 +154,7 @@ public sealed class RunsProjection
                 InstructionsVersion = w.InstructionsVersion,
             },
             BaseBranchMerged m => run with { BaseMergeConflicts = m.Conflicts },
+            WorkspaceRemoved => run with { WorktreePath = null, WorktreeRemoved = true },
             BranchPushed => run with { PushedAt = e.OccurredAt },
             PullRequestOpened pr => run with { PullRequestNumber = pr.Number, PullRequestUrl = pr.Url },
             TicketDecided d => run with { Decision = d },
