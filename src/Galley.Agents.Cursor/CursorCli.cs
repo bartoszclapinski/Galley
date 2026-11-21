@@ -33,6 +33,51 @@ public static partial class CursorCli
         return new CursorCommand(executable, []);
     }
 
+    /// <summary>The models this Cursor account offers, as the CLI prints them ("id - Name" lines); null when it cannot be asked.</summary>
+    public static async Task<string?> ListModelsAsync(string executable, CancellationToken cancellationToken = default)
+    {
+        var command = Locate(executable);
+        var info = new System.Diagnostics.ProcessStartInfo(command.FileName)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+        };
+        foreach (var argument in (string[])[.. command.Prefix, "--list-models"])
+        {
+            info.ArgumentList.Add(argument);
+        }
+
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(info);
+            if (process is null)
+            {
+                return null;
+            }
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            try
+            {
+                var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+                await process.WaitForExitAsync(timeout.Token);
+                return process.ExitCode == 0 ? output : null;
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                return null;
+            }
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return null; // Cursor is not installed: the list stays as it was
+        }
+    }
+
     /// <summary>The configured directory or launcher's directory, else every PATH entry with a Cursor launcher.</summary>
     private static IEnumerable<string> CandidateDirectories(string executable)
     {

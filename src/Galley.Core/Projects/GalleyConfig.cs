@@ -64,6 +64,12 @@ public sealed record GalleyConfig
     /// <summary>The Cursor CLI: "agent" on PATH (default), its launcher or its install directory.</summary>
     public string? CursorCli { get; init; }
     public ConfirmSettings Confirm { get; init; } = new();
+
+    /// <summary>
+    /// Models to offer besides the ones Galley knows, per agent: e.g. "models": { "claude-code": ["claude-opus-6"] }.
+    /// For a model that came out after this version of Galley.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Models { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
     public IReadOnlyList<ProjectConfig> Projects { get; init; } = [];
 
     private static readonly JsonSerializerOptions Json = new()

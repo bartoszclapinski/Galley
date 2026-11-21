@@ -340,6 +340,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             RefreshAgentsIfChanged();
             RefreshUsageIfChanged();
+            RefreshModelPicks();
+            _ = LoadCursorModelsAsync();
 
             foreach (var item in _items.Values)
             {

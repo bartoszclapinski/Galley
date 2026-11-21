@@ -147,10 +147,18 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
             info.ArgumentList.Add(request.OutputSchema);
         }
 
-        if (request.Model is not null)
+        // Galley writes a model with an effort level as "model@effort"; Claude Code takes them as two flags.
+        var (model, effort) = ModelCatalog.ClaudeFlags(request.Model);
+        if (model is not null)
         {
             info.ArgumentList.Add("--model");
-            info.ArgumentList.Add(request.Model);
+            info.ArgumentList.Add(model);
+        }
+
+        if (effort is not null)
+        {
+            info.ArgumentList.Add("--effort");
+            info.ArgumentList.Add(effort);
         }
 
         if (request.MaxBudgetUsd is { } budget)

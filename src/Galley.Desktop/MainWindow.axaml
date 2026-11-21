@@ -326,6 +326,8 @@
         </Style>
         <Style Selector="Button.mic.listening /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#D95544" /><Setter Property="Foreground" Value="White" /></Style>
         <Style Selector="TextBox.chatInput"><Setter Property="BorderBrush" Value="#D5D8DC" /><Setter Property="CornerRadius" Value="6" /><Setter Property="Padding" Value="11,8" /><Setter Property="Background" Value="White" /></Style>
+        <Style Selector="ComboBox.model, ComboBox.effort"><Setter Property="FontFamily" Value="{StaticResource MonoFont}" /><Setter Property="FontSize" Value="12" /><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
+        <Style Selector="ComboBox.small"><Setter Property="FontSize" Value="11" /><Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="6,2" /></Style>
         <Style Selector="TextBox.modelField"><Setter Property="FontSize" Value="11" /><Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="6,2" /><Setter Property="FontFamily" Value="{StaticResource MonoFont}" /></Style>
         <Style Selector="Button.send">
             <Setter Property="Background" Value="#17191C" /><Setter Property="Foreground" Value="White" /><Setter Property="CornerRadius" Value="6" />
@@ -439,16 +441,18 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+                        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                             <TextBlock Classes="caps" Text="AUTHOR" VerticalAlignment="Center" />
                             <ComboBox Grid.Column="1" Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding StartAgent}" />
-                            <TextBox Grid.Column="2" Classes="field" Width="170" Text="{Binding StartModel}" PlaceholderText="default model" />
-                            <TextBlock Grid.Column="3" Classes="caps" Text="BUDGET $" VerticalAlignment="Center" IsVisible="{Binding BudgetApplies}" Margin="6,0,0,0" />
-                            <TextBox Grid.Column="4" Classes="field" Width="70" Text="{Binding StartBudget}" IsVisible="{Binding BudgetApplies}" />
-                            <Button Grid.Column="5" Grid.RowSpan="2" Classes="send" Content="Start run" Command="{Binding StartRunCommand}" IsEnabled="{Binding CanStart}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                            <ComboBox Grid.Column="2" Classes="model" IsEditable="True" Width="210" ItemsSource="{Binding AuthorModel.Models}" Text="{Binding AuthorModel.Model}" PlaceholderText="default model" ToolTip.Tip="Model for the run" />
+                            <ComboBox Grid.Column="3" Classes="effort" Width="130" ItemsSource="{Binding AuthorModel.Efforts}" SelectedItem="{Binding AuthorModel.Effort}" ToolTip.Tip="Effort: how hard the model thinks. More effort is slower and costs more." />
+                            <TextBlock Grid.Column="4" Classes="caps" Text="BUDGET $" VerticalAlignment="Center" IsVisible="{Binding BudgetApplies}" Margin="6,0,0,0" />
+                            <TextBox Grid.Column="5" Classes="field" Width="70" Text="{Binding StartBudget}" IsVisible="{Binding BudgetApplies}" />
+                            <Button Grid.Column="6" Grid.RowSpan="2" Classes="send" Content="Start run" Command="{Binding StartRunCommand}" IsEnabled="{Binding CanStart}" VerticalAlignment="Center" Margin="6,0,0,0" />
                             <TextBlock Grid.Row="1" Classes="caps" Text="REVIEWER" VerticalAlignment="Center" />
                             <ComboBox Grid.Row="1" Grid.Column="1" Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding StartReviewAgent}" />
-                            <TextBox Grid.Row="1" Grid.Column="2" Classes="field" Width="170" Text="{Binding StartReviewModel}" PlaceholderText="{Binding ReviewModelPlaceholder}" />
+                            <ComboBox Grid.Row="1" Grid.Column="2" Classes="model" IsEditable="True" Width="210" ItemsSource="{Binding ReviewerModel.Models}" Text="{Binding ReviewerModel.Model}" PlaceholderText="{Binding ReviewModelPlaceholder}" ToolTip.Tip="The reviewer&apos;s model, or off" />
+                            <ComboBox Grid.Row="1" Grid.Column="3" Classes="effort" Width="130" ItemsSource="{Binding ReviewerModel.Efforts}" SelectedItem="{Binding ReviewerModel.Effort}" ToolTip.Tip="Effort: how hard the model thinks. More effort is slower and costs more." />
                         </Grid>
                         <TextBlock Classes="muted" Text="{Binding StartBlockedReason}" TextWrapping="Wrap" IsVisible="{Binding StartBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
                         <TextBlock Foreground="#863F00" Text="{Binding InProgressText}" TextWrapping="Wrap" IsVisible="{Binding InProgressText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -689,9 +693,10 @@
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
-                            <Grid ColumnDefinitions="*,*" ColumnSpacing="6" Margin="0,8,0,0" IsVisible="{Binding HasDecisions}">
+                            <Grid ColumnDefinitions="4*,3*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6" Margin="0,8,0,0" IsVisible="{Binding HasDecisions}">
                                 <ComboBox ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding StartAgent}" HorizontalAlignment="Stretch" ToolTip.Tip="Agent for the next round" />
-                                <TextBox Grid.Column="1" Classes="field" Text="{Binding StartModel}" PlaceholderText="model" ToolTip.Tip="Model for the next round" />
+                                <ComboBox Grid.Column="1" Classes="effort" HorizontalAlignment="Stretch" ItemsSource="{Binding AuthorModel.Efforts}" SelectedItem="{Binding AuthorModel.Effort}" ToolTip.Tip="Effort for the next round" />
+                                <ComboBox Grid.Row="1" Grid.ColumnSpan="2" Classes="model" IsEditable="True" HorizontalAlignment="Stretch" ItemsSource="{Binding AuthorModel.Models}" Text="{Binding AuthorModel.Model}" PlaceholderText="default model" ToolTip.Tip="Model for the next round" />
                             </Grid>
                         </StackPanel>
                     </Grid>
@@ -1191,7 +1196,8 @@
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <ComboBox Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding RetroAgent}" />
-                                <TextBox Classes="field" Width="150" Text="{Binding RetroModel}" PlaceholderText="{Binding RetroModelPlaceholder}" ToolTip.Tip="Model for the retro" />
+                                <ComboBox Classes="model" IsEditable="True" Width="210" ItemsSource="{Binding RetroModelPick.Models}" Text="{Binding RetroModelPick.Model}" PlaceholderText="{Binding RetroModelPlaceholder}" ToolTip.Tip="Model for the retro" />
+                                <ComboBox Classes="effort" Width="120" ItemsSource="{Binding RetroModelPick.Efforts}" SelectedItem="{Binding RetroModelPick.Effort}" ToolTip.Tip="Effort: how hard the model thinks. More effort is slower and costs more." />
                                 <TextBox Classes="field" Width="64" Text="{Binding RetroBudget}" ToolTip.Tip="Budget in USD" />
                                 <Button Classes="send" Content="Run retro" Command="{Binding StartRetroCommand}" IsEnabled="{Binding CanStartRetro}" Margin="4,0,0,0"
                                         ToolTip.Tip="Look back at the runs since the last retro: causes of failures and at most three proposals" />
@@ -1951,9 +1957,11 @@
                                      MaxHeight="120" PlaceholderText="Message the Assistant, or hold ● to talk" />
                             <Button Grid.Column="2" Classes="send" Content="Send" Command="{Binding SendToAssistantCommand}" IsEnabled="{Binding CanSendToAssistant}" />
                         </Grid>
+                        <Grid ColumnDefinitions="*,6,110" Margin="14,0,14,8">
+                            <ComboBox Classes="model small" IsEditable="True" HorizontalAlignment="Stretch" ItemsSource="{Binding AssistantModelPick.Models}" Text="{Binding AssistantModelPick.Model}" PlaceholderText="{Binding AssistantModelPlaceholder}" ToolTip.Tip="The Assistant's model" />
+                            <ComboBox Grid.Column="2" Classes="effort small" HorizontalAlignment="Stretch" ItemsSource="{Binding AssistantModelPick.Efforts}" SelectedItem="{Binding AssistantModelPick.Effort}" ToolTip.Tip="The Assistant's effort" />
+                        </Grid>
                         <DockPanel Margin="14,0,14,12">
-                            <TextBox DockPanel.Dock="Right" Classes="modelField" Width="120" Text="{Binding AssistantModel}" PlaceholderText="{Binding AssistantModelPlaceholder}"
-                                     ToolTip.Tip="The Assistant's model" />
                             <Button Classes="link" Content="Download speech model (1.6 GB)" Command="{Binding DownloadSpeechModelCommand}" IsVisible="{Binding NeedsSpeechModel}"
                                     ToolTip.Tip="Whisper large-v3-turbo, recognised on this computer; nothing is sent anywhere" />
                             <TextBlock Classes="muted small" Text="{Binding VoiceStatus}" TextWrapping="Wrap" VerticalAlignment="Center" />

@@ -21,7 +21,11 @@ public partial class App : Application
             // Opening the log only creates the schema if missing; it is quick enough to do synchronously.
             var eventLog = SqliteEventLog.OpenAsync(GalleyPaths.EventLog).GetAwaiter().GetResult();
             desktop.MainWindow = new MainWindow(new MainWindowViewModel(eventLog, GalleyPaths.EventLog, GalleyPaths.Config,
-                voice: OperatingSystem.IsWindows() ? new Galley.Speech.WhisperVoice(Galley.Speech.WhisperVoice.DefaultModelPath(GalleyPaths.Home)) : null));
+                voice: OperatingSystem.IsWindows() ? new Galley.Speech.WhisperVoice(Galley.Speech.WhisperVoice.DefaultModelPath(GalleyPaths.Home)) : null)
+            {
+                ListCursorModels = async () => await Galley.Agents.Cursor.CursorCli.ListModelsAsync(
+                    (await Galley.Core.Projects.GalleyConfig.LoadAsync(GalleyPaths.Config)).CursorCli ?? "agent"),
+            });
         }
 
         base.OnFrameworkInitializationCompleted();

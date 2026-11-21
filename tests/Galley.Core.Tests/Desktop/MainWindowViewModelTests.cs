@@ -251,6 +251,29 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Model_lists_offer_known_models_used_ones_first_and_the_owners_additions()
+    {
+        Tickets(Api, "T-1");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        _log.Add(new ReviewFinished { RunId = "r1", OccurredAt = _now, Agent = "claude-code", Model = "claude-opus-4-8", CostUsd = 0.1m });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5@high" });
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Models = new Dictionary<string, IReadOnlyList<string>> { ["claude-code"] = ["claude-opus-6"] } }).SaveAsync(ConfigPath);
+        _now = _now.AddMinutes(1); // settings are read again now and then, not on every tick
+        await vm.RefreshAsync();
+        vm.SelectedProject = vm.Projects[0];
+
+        Assert.Equal(["claude-opus-4-8", "claude-sonnet-5-5", "claude-opus-5-5"], vm.AuthorModel.Models.Take(3)); // used in a review, set for the project, then the rest
+        Assert.Contains("claude-sonnet-4-6", vm.AuthorModel.Models);
+        Assert.Equal("claude-opus-6", vm.AuthorModel.Models[^1]);
+        Assert.Equal(("claude-sonnet-5-5", "high"), (vm.AuthorModel.Model, vm.AuthorModel.Effort)); // prefilled from the project
+
+        vm.AuthorModel.Effort = "max";
+        Assert.Equal("claude-sonnet-5-5@max", vm.StartModel);
+        Assert.Equal("off", vm.ReviewerModel.Models[^1]);
+    }
+
+    [Fact]
     public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
     {
         Tickets(Api, "T-1");
