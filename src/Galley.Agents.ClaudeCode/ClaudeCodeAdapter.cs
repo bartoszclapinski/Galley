@@ -99,14 +99,24 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
             CreateNoWindow = true,
         };
 
-        // Read-only: only the reading tools exist in the session at all, and anything else is refused without asking.
+        // Read-only or MCP-only: only those tools exist in the session at all, and anything else is refused without asking.
+        var restricted = request.ReadOnly || request.McpConfigPath is not null;
         foreach (var arg in (string[])["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                     "--session-id", sessionId.ToString(), "--permission-mode", request.ReadOnly ? "dontAsk" : options.PermissionMode])
+                     request.ResumeSessionId is null ? "--session-id" : "--resume", request.ResumeSessionId ?? sessionId.ToString(),
+                     "--permission-mode", restricted ? "dontAsk" : options.PermissionMode])
         {
             info.ArgumentList.Add(arg);
         }
 
-        if (request.ReadOnly)
+        if (request.McpConfigPath is not null)
+        {
+            info.ArgumentList.Add("--mcp-config");
+            info.ArgumentList.Add(request.McpConfigPath);
+            info.ArgumentList.Add("--strict-mcp-config");
+            info.ArgumentList.Add("--tools");
+            info.ArgumentList.Add(""); // no built-in tools: the Assistant works through Galley's tools only
+        }
+        else if (request.ReadOnly)
         {
             info.ArgumentList.Add("--tools");
             info.ArgumentList.Add(string.Join(",", ReadOnlyTools));
@@ -131,7 +141,15 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
         }
 
         // --allowedTools takes a variable number of values, so it must stay the last option.
-        if (!request.ReadOnly && options.AllowedTools.Count > 0)
+        if (request.McpConfigPath is not null)
+        {
+            info.ArgumentList.Add("--allowedTools");
+            foreach (var server in McpServerNames(request.McpConfigPath))
+            {
+                info.ArgumentList.Add("mcp__" + server);
+            }
+        }
+        else if (!request.ReadOnly && options.AllowedTools.Count > 0)
         {
             info.ArgumentList.Add("--allowedTools");
             foreach (var tool in options.AllowedTools)
@@ -141,6 +159,22 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
         }
 
         return info;
+    }
+
+    /// <summary>The server names in an MCP config file ("mcpServers" keys); their tools are allowed without asking.</summary>
+    private static IEnumerable<string> McpServerNames(string configPath)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(configPath));
+            return doc.RootElement.TryGetProperty("mcpServers", out var servers) && servers.ValueKind == JsonValueKind.Object
+                ? servers.EnumerateObject().Select(s => s.Name).ToList()
+                : [];
+        }
+        catch (Exception e) when (e is IOException or JsonException)
+        {
+            return [];
+        }
     }
 
     private static async Task SendPromptAsync(Process process, string prompt)

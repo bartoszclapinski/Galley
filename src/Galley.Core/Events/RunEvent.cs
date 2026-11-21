@@ -28,6 +28,9 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(RetroDecided), "retro_decided")]
 [JsonDerivedType(typeof(EvaluationStarted), "evaluation_started")]
 [JsonDerivedType(typeof(EvaluationFinished), "evaluation_finished")]
+[JsonDerivedType(typeof(AssistantMessage), "assistant_message")]
+[JsonDerivedType(typeof(AssistantRequested), "assistant_requested")]
+[JsonDerivedType(typeof(AssistantRequestDecided), "assistant_request_decided")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
 {

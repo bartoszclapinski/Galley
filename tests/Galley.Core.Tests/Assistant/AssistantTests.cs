@@ -1,0 +1,128 @@
+using Galley.Agents.ClaudeCode;
+using Galley.Core.Agents;
+using Galley.Core.Assistant;
+using Galley.Core.Events;
+using Galley.Core.Projects;
+using Galley.Core.Tickets;
+
+namespace Galley.Core.Tests.Assistant;
+
+public sealed class AssistantTests
+{
+    private static void Apply(AssistantProjection projection, params RunEvent[] events)
+    {
+        var seq = 0;
+        foreach (var e in events)
+        {
+            projection.Apply(new StoredEvent(++seq, e));
+        }
+    }
+
+    [Fact]
+    public void A_conversation_keeps_messages_requests_decisions_and_the_session_to_continue()
+    {
+        var projection = new AssistantProjection();
+        Apply(projection,
+            new AssistantMessage { RunId = "chat-1", Role = "owner", Text = "What needs me?" },
+            new AssistantMessage { RunId = "chat-1", Role = "assistant", Text = "T-001.", SessionId = "s-1", Agent = "claude-code" },
+            new AssistantRequested { RunId = "chat-1", RequestId = "req-1", Action = AssistantAction.StartRun, Summary = "Start T-001" },
+            new AssistantMessage { RunId = "chat-1", Role = "owner", Text = "And T-002?" });
+
+        var conversation = projection.Find("chat-1")!;
+        Assert.True(conversation.IsWaiting);
+        Assert.Equal("s-1", conversation.SessionFor("claude-code"));
+        Assert.Null(conversation.SessionFor("cursor"));
+        Assert.True(Assert.Single(conversation.Requests).IsPending);
+
+        Apply(projection, new AssistantRequestDecided { RunId = "chat-1", RequestId = "req-1", Approved = true, DecidedBy = "desktop", Outcome = "Started T-001." });
+        Assert.Equal("Started T-001.", projection.Request("req-1")!.Decision!.Outcome);
+        Assert.Same(conversation, projection.Latest);
+    }
+
+    [Fact]
+    public void A_failed_answer_is_not_a_session_to_continue()
+    {
+        var projection = new AssistantProjection();
+        Apply(projection,
+            new AssistantMessage { RunId = "chat-1", Role = "assistant", Text = "", SessionId = "s-1", Agent = "claude-code", Error = "boom" });
+
+        Assert.Null(projection.Find("chat-1")!.SessionFor("claude-code"));
+    }
+
+    [Fact]
+    public async Task A_drafted_ticket_gets_the_next_id_and_parses_back()
+    {
+        var project = Directory.CreateTempSubdirectory("galley-assist").FullName;
+        Directory.CreateDirectory(TicketStore.Directory(project));
+        await File.WriteAllTextAsync(Path.Combine(TicketStore.Directory(project), "T-007.md"), "x");
+
+        var id = await TicketWriter.WriteAsync(project, "Stop tracking \"pycache\"", ["git ls-files shows no .pyc", "pytest passes"], "Remove cached files.");
+
+        Assert.Equal("T-008", id);
+        var ticket = TicketParser.Parse(await File.ReadAllTextAsync(Path.Combine(TicketStore.Directory(project), "T-008.md")));
+        Assert.Equal(("T-008", "Stop tracking 'pycache'"), (ticket.Id, ticket.Title));
+        Assert.Equal(["git ls-files shows no .pyc", "pytest passes"], ticket.Intent);
+        Assert.Contains("Remove cached files.", ticket.Body);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => TicketWriter.WriteAsync(project, "Again", [], null, "T-008"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => TicketWriter.WriteAsync(project, "Escape", [], null, "../evil"));
+    }
+
+    [Fact]
+    public async Task The_state_names_projects_and_tells_what_needs_the_owner()
+    {
+        var dir = Directory.CreateTempSubdirectory("galley-assist").FullName;
+        var project = Path.Combine(dir, "calc");
+        Directory.CreateDirectory(project);
+        await TicketWriter.WriteAsync(project, "Add sub", ["sub works"], null, "T-001");
+        var configPath = Path.Combine(dir, "projects.json");
+        await new GalleyConfig { DailyBudgetUsd = 5m }.WithProject(new ProjectConfig { Path = project }).SaveAsync(configPath);
+        var log = new MemoryLog(
+            new RunStarted { RunId = "r1", TicketId = "T-001", TicketTitle = "Add sub", Agent = "claude-code", Model = "haiku", WorkingDirectory = project },
+            new UsageReported { RunId = "r1", CostUsd = 0.02m },
+            new RunFinished { RunId = "r1", Outcome = RunOutcome.Completed });
+
+        var state = await GalleyState.LoadAsync(log, configPath, _ => true);
+
+        Assert.Same(state.Projects[0], state.FindProject("CALC"));
+        Assert.Same(state.Projects[0], state.FindProject(null)); // one project: that one
+        Assert.Null(state.FindProject("nope"));
+        var overview = state.Overview(DateTimeOffset.Now);
+        Assert.Contains("of the $5.00 daily budget", overview);
+        Assert.Contains("T-001 Add sub — needs the owner", overview);
+        Assert.Contains("Run r1 (round 1, claude-code haiku): completed, $0.020", state.TicketText(state.Projects[0], "t-001"));
+        Assert.Equal("Nothing is running.", state.RunningText());
+    }
+
+    [Fact]
+    public void The_assistant_gets_only_galleys_tools_and_continues_its_session()
+    {
+        var dir = Directory.CreateTempSubdirectory("galley-assist").FullName;
+        var config = Path.Combine(dir, "mcp.json");
+        File.WriteAllText(config, """{"mcpServers":{"galley":{"command":"galley","args":["mcp"]}}}""");
+        var adapter = new ClaudeCodeAdapter(new ClaudeCodeOptions { AllowedTools = ["Bash(python:*)"] });
+
+        var args = adapter.BuildStartInfo(new AgentRunRequest { RunId = "chat-1", Prompt = "hi", WorkingDirectory = dir, McpConfigPath = config, ResumeSessionId = "s-1" }, Guid.Empty)
+            .ArgumentList.ToList();
+
+        Assert.Equal("s-1", args[args.IndexOf("--resume") + 1]);
+        Assert.DoesNotContain("--session-id", args);
+        Assert.Equal("dontAsk", args[args.IndexOf("--permission-mode") + 1]);
+        Assert.Equal(config, args[args.IndexOf("--mcp-config") + 1]);
+        Assert.Contains("--strict-mcp-config", args);
+        Assert.Equal("", args[args.IndexOf("--tools") + 1]);
+        Assert.Equal(["--allowedTools", "mcp__galley"], args[^2..]);
+        Assert.DoesNotContain("Bash(python:*)", args);
+    }
+
+    private sealed class MemoryLog(params RunEvent[] events) : IEventLog
+    {
+        public Task<long> AppendAsync(RunEvent @event, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public IAsyncEnumerable<StoredEvent> ReadRunAsync(string runId, long afterSequence = 0, CancellationToken cancellationToken = default) =>
+            AsyncEnumerable.Empty<StoredEvent>();
+
+        public IAsyncEnumerable<StoredEvent> ReadAfterAsync(long afterSequence, CancellationToken cancellationToken = default) =>
+            events.Select((e, i) => new StoredEvent(i + 1, e)).ToAsyncEnumerable();
+    }
+}

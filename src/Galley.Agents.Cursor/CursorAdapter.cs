@@ -42,6 +42,12 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
         AgentRunRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        if (request.McpConfigPath is not null)
+        {
+            yield return Failed(request.RunId, "The Assistant runs on Claude Code for now; Cursor cannot be limited to Galley's tools yet.");
+            yield break;
+        }
+
         var translator = new CursorStreamTranslator(request.RunId);
         var command = CursorCli.Locate(options.ExecutablePath);
         using var process = new Process { StartInfo = BuildStartInfo(request, command) };

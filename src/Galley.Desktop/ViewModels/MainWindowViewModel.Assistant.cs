@@ -1,0 +1,257 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Galley.Core.Agents;
+using Galley.Core.Assistant;
+using Galley.Core.Events;
+using Galley.Core.Git;
+using Galley.Core.Projects;
+using Galley.Core.Review;
+using Galley.Core.Runs;
+using Galley.Core.Tickets;
+using Galley.Desktop.Services;
+
+namespace Galley.Desktop.ViewModels;
+
+/// <summary>One message in the Assistant panel.</summary>
+public sealed record ChatMessageViewModel(string Role, string Text, string Meta)
+{
+    public bool IsOwner => Role == "owner";
+    public bool IsAssistant => !IsOwner;
+}
+
+/// <summary>A request of the Assistant: waiting for the owner, or decided.</summary>
+public sealed record AssistantRequestViewModel(AssistantRequestState State)
+{
+    public string Summary => State.Request.Summary;
+    public string Details => State.Request.Action == AssistantAction.DraftTicket && State.Request.Intent.Count > 0
+        ? "Intent:\n" + string.Join("\n", State.Request.Intent.Select(l => "• " + l))
+        : "";
+    public bool HasDetails => Details.Length > 0;
+    public bool IsPending => State.IsPending;
+    public string StatusText => State.Decision switch
+    {
+        null => "",
+        { Approved: true } d => "Approved · " + d.Outcome,
+        _ => "Rejected",
+    };
+}
+
+/// <summary>
+/// The Assistant panel: a conversation that runs as <c>galley ask</c> in the background, and the
+/// Assistant's requests, which happen only when the owner approves them here.
+/// </summary>
+public sealed partial class MainWindowViewModel
+{
+    /// <summary>An answer that has not come within this time is not waited for any more.</summary>
+    private static readonly TimeSpan AnswerTimeout = TimeSpan.FromMinutes(5);
+
+    private readonly AssistantProjection _assistant = new();
+    private string _assistantKey = "";
+
+    [ObservableProperty] public partial bool IsAssistantOpen { get; set; }
+    [ObservableProperty] public partial string? ConversationId { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendToAssistant))]
+    public partial string AssistantInput { get; set; } = "";
+
+    [ObservableProperty] public partial string AssistantModel { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendToAssistant))]
+    public partial bool IsAssistantThinking { get; set; }
+
+    public string AssistantModelPlaceholder => "model: " + Galley.Cli.AskCommand.DefaultModel;
+
+    public ObservableCollection<ChatMessageViewModel> AssistantMessages { get; } = [];
+    public ObservableCollection<AssistantRequestViewModel> AssistantRequests { get; } = [];
+
+    public bool CanSendToAssistant => !IsAssistantThinking && !string.IsNullOrWhiteSpace(AssistantInput);
+
+    /// <summary>Raised when the conversation got a new message (the view scrolls to it).</summary>
+    public event EventHandler? AssistantChanged;
+
+    [RelayCommand]
+    private void ToggleAssistant()
+    {
+        IsAssistantOpen = !IsAssistantOpen;
+        if (IsAssistantOpen && ConversationId is null)
+        {
+            ConversationId = _assistant.Latest?.Id; // continue where the owner left off
+        }
+
+        RefreshAssistant();
+    }
+
+    [RelayCommand]
+    private void NewConversation()
+    {
+        ConversationId = null;
+        RefreshAssistant();
+    }
+
+    [RelayCommand]
+    private void SendToAssistant()
+    {
+        if (!CanSendToAssistant)
+        {
+            return;
+        }
+
+        ConversationId ??= AssistantProjection.NewConversationId();
+        var message = AssistantInput.Trim();
+        _launcher.StartAsk(
+            new AskLaunchRequest
+            {
+                ConversationId = ConversationId,
+                Message = message,
+                Model = string.IsNullOrWhiteSpace(AssistantModel) ? null : AssistantModel.Trim(),
+            },
+            reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+        AssistantInput = "";
+        IsAssistantThinking = true; // until the answer shows up in the log
+    }
+
+    /// <summary>Approving is the owner's confirmation: the action is carried out now, and recorded.</summary>
+    [RelayCommand]
+    private Task ApproveRequest(AssistantRequestViewModel? request) => request is null ? Task.CompletedTask : RunActionAsync(async () =>
+    {
+        string outcome;
+        try
+        {
+            outcome = await CarryOutAsync(request.State.Request);
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or GitException)
+        {
+            outcome = "could not be done: " + e.Message;
+        }
+
+        await _eventLog.AppendAsync(new AssistantRequestDecided { RunId = request.State.Request.RunId, RequestId = request.State.Request.RequestId, Approved = true, DecidedBy = "desktop", Outcome = outcome });
+        StatusText = outcome;
+    });
+
+    [RelayCommand]
+    private Task RejectRequest(AssistantRequestViewModel? request) => request is null ? Task.CompletedTask : RunActionAsync(() =>
+        _eventLog.AppendAsync(new AssistantRequestDecided { RunId = request.State.Request.RunId, RequestId = request.State.Request.RequestId, Approved = false, DecidedBy = "desktop" }));
+
+    private async Task<string> CarryOutAsync(AssistantRequested request)
+    {
+        var project = Projects.FirstOrDefault(p => p.IsRegistered && request.Project is not null && ProjectPaths.Same(p.Path, request.Project));
+        PlanItem Item() => project?.Items.FirstOrDefault(i => i.TicketId == request.TicketId)
+            ?? throw new InvalidOperationException($"{request.TicketId} is not in the plan any more.");
+
+        switch (request.Action)
+        {
+            case AssistantAction.DraftTicket:
+                var id = await TicketWriter.WriteAsync(Required(project).Path, request.Title ?? "(untitled)", request.Intent, request.Body, request.TicketId);
+                _lastBacklogLoad = DateTimeOffset.MinValue;
+                return $"Added ticket {id}.";
+
+            case AssistantAction.StartRun:
+            {
+                var p = Required(project);
+                var item = Item();
+                if (item is not { SourcePath: { } path } || item.State == TicketState.Running)
+                {
+                    throw new InvalidOperationException($"{item.TicketId} cannot start now.");
+                }
+
+                var agent = request.Agent ?? p.Config!.Agent ?? AgentNames.ClaudeCode;
+                var model = request.Model ?? p.Config!.Model;
+                var reviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
+                var reviewModel = IntentReview.ReviewerModel(model, p.Config.ReviewModel, reviewAgent) ?? IntentReview.Off;
+                if ((AgentNames.ReportsCost(agent) || reviewModel != IntentReview.Off && AgentNames.ReportsCost(reviewAgent)) && _costTodayUsd >= _config.DailyBudgetUsd)
+                {
+                    throw new InvalidOperationException($"today's budget ({Money(_config.DailyBudgetUsd)}) is used up");
+                }
+
+                _launcher.Start(new LaunchRequest
+                {
+                    TicketPath = path, ProjectPath = p.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = reviewModel,
+                    BudgetUsd = p.Config.BudgetUsd ?? 1.00m, Allow = p.Config.Allow,
+                }, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                return $"Started {item.TicketId}.";
+            }
+
+            case AssistantAction.StopRun:
+                await _eventLog.AppendAsync(new StopRequested { RunId = request.TargetRunId!, RequestedBy = "assistant" });
+                return $"Asked {request.TicketId} to stop.";
+
+            case AssistantAction.SendBack:
+            {
+                var p = Required(project);
+                var item = Item();
+                if (item is not { SourcePath: { } path, LatestRun: { WorktreePath: not null } run })
+                {
+                    throw new InvalidOperationException($"{item.TicketId} cannot be sent back now.");
+                }
+
+                var conflicts = _pullRequestStatus.GetValueOrDefault(Key(p.Path, item.TicketId))?.HasConflicts == true;
+                await _review.RecordSendBackAsync(item, request.Note, decidedBy: "assistant");
+                _launcher.Start(new LaunchRequest
+                {
+                    TicketPath = path, ProjectPath = p.Path, Agent = run.Agent, Model = run.RequestedModel,
+                    BudgetUsd = p.Config!.BudgetUsd ?? 1.00m, Allow = p.Config.Allow,
+                    ContinueRunId = run.RunId, Note = request.Note, MergeBase = conflicts,
+                }, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                return $"Sent {item.TicketId} back for round {run.Round + 1}.";
+            }
+
+            case AssistantAction.OpenPullRequest:
+                var pr = await _review.OpenPullRequestAsync(Item());
+                return $"Opened pull request #{pr.Number}.";
+
+            case AssistantAction.StartRetro:
+                _launcher.StartRetro(new RetroLaunchRequest { ProjectPath = Required(project).Path, Agent = AgentNames.ClaudeCode, Model = DefaultRetroModel(AgentNames.ClaudeCode), BudgetUsd = 2.00m },
+                    reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                return "Started the retro.";
+
+            default:
+                throw new InvalidOperationException($"Unknown action {request.Action}.");
+        }
+    }
+
+    private static ProjectViewModel Required(ProjectViewModel? project) =>
+        project ?? throw new InvalidOperationException("The project is not registered in Galley any more.");
+
+    private void RefreshAssistant()
+    {
+        var conversation = ConversationId is null ? null : _assistant.Find(ConversationId);
+        IsAssistantThinking = conversation is { IsWaiting: true } && _now() - conversation.Messages[^1].OccurredAt < AnswerTimeout;
+
+        var key = conversation is null ? ConversationId ?? "" : $"{conversation.Id}|{conversation.Messages.Count}|{string.Join(",", conversation.Requests.Select(r => r.IsPending))}";
+        if (key == _assistantKey)
+        {
+            return;
+        }
+
+        _assistantKey = key;
+        AssistantMessages.Clear();
+        AssistantRequests.Clear();
+        if (conversation is null)
+        {
+            return;
+        }
+
+        foreach (var message in conversation.Messages)
+        {
+            var meta = message.Role == "owner" ? message.OccurredAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+                : $"{message.Model}{(message.CostUsd is { } c ? " · " + Money(c) : "")}";
+            AssistantMessages.Add(new ChatMessageViewModel(message.Role, message.Error is null ? message.Text : "Could not answer: " + message.Error, meta));
+        }
+
+        foreach (var request in conversation.Requests)
+        {
+            AssistantRequests.Add(new AssistantRequestViewModel(request));
+        }
+
+        AssistantChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Requests still waiting for the owner, in any conversation (shown as a badge on the header button).</summary>
+    public int PendingAssistantRequests => _assistant.Conversations.Sum(c => c.Requests.Count(r => r.IsPending));
+
+    public string AssistantButtonText => PendingAssistantRequests > 0 ? $"Assistant · {PendingAssistantRequests}" : "Assistant";
+}

@@ -1,0 +1,76 @@
+namespace Galley.Core.Events;
+
+// Assistant events use the conversation's id (e.g. "chat-20261121-101500-ab12") as their RunId.
+
+/// <summary>One message in a conversation with the Assistant.</summary>
+public sealed record AssistantMessage : RunEvent
+{
+    /// <summary>"owner" or "assistant".</summary>
+    public required string Role { get; init; }
+
+    public required string Text { get; init; }
+
+    /// <summary>The agent's session, so the next message continues the same conversation.</summary>
+    public string? SessionId { get; init; }
+
+    public string? Agent { get; init; }
+    public string? Model { get; init; }
+    public decimal? CostUsd { get; init; }
+    public long Tokens { get; init; }
+
+    /// <summary>Set when the Assistant could not answer.</summary>
+    public string? Error { get; init; }
+}
+
+/// <summary>Things the Assistant may ask Galley to do; each waits for the owner's confirmation.</summary>
+public enum AssistantAction
+{
+    DraftTicket,
+    StartRun,
+    StopRun,
+    SendBack,
+    OpenPullRequest,
+    StartRetro,
+}
+
+/// <summary>
+/// The Assistant asked for an action. Nothing happens until the owner approves it in the app. Merging,
+/// dropping, permissions, budgets and instructions are not actions the Assistant can ask for at all.
+/// </summary>
+public sealed record AssistantRequested : RunEvent
+{
+    public required string RequestId { get; init; }
+    public required AssistantAction Action { get; init; }
+
+    /// <summary>The project's path.</summary>
+    public string? Project { get; init; }
+
+    public string? TicketId { get; init; }
+
+    /// <summary>The run to stop.</summary>
+    public string? TargetRunId { get; init; }
+
+    public string? Agent { get; init; }
+    public string? Model { get; init; }
+
+    /// <summary>Send back: the note for the agent.</summary>
+    public string? Note { get; init; }
+
+    /// <summary>Draft ticket: its title, intent lines and description.</summary>
+    public string? Title { get; init; }
+
+    public IReadOnlyList<string> Intent { get; init; } = [];
+    public string? Body { get; init; }
+
+    /// <summary>One line for the owner: what will happen.</summary>
+    public required string Summary { get; init; }
+}
+
+/// <summary>The owner approved or rejected an Assistant request, and what Galley did.</summary>
+public sealed record AssistantRequestDecided : RunEvent
+{
+    public required string RequestId { get; init; }
+    public required bool Approved { get; init; }
+    public required string DecidedBy { get; init; }
+    public string? Outcome { get; init; }
+}

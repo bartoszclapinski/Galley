@@ -1,0 +1,239 @@
+using System.ComponentModel;
+using Galley.Core;
+using Galley.Core.Agents;
+using Galley.Core.Assistant;
+using Galley.Core.Events;
+using Galley.Core.Runs;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Server;
+
+namespace Galley.Cli;
+
+/// <summary>
+/// <c>galley mcp</c>: Galley as an MCP server (stdio), so an agent — the Assistant, or any Claude Code or
+/// Cursor session — can read Galley's state and ask for actions. Asking only records a request: the owner
+/// approves or rejects it in the app. Merging, dropping, permissions, budgets and instructions are not here.
+/// </summary>
+public static class McpCommand
+{
+    public static async Task<int> RunAsync()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace); // stdout belongs to the protocol
+        builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<GalleyTools>();
+        await builder.Build().RunAsync();
+        return 0;
+    }
+}
+
+[McpServerToolType]
+public sealed class GalleyTools
+{
+    /// <summary>The conversation requests belong to; set by <c>galley ask</c> for the Assistant.</summary>
+    private static string ConversationId => Environment.GetEnvironmentVariable("GALLEY_CONVERSATION") ?? "chat-mcp";
+
+    private static async Task<(IEventLog Log, GalleyState State)> LoadAsync()
+    {
+        var log = await SqliteEventLog.OpenAsync(GalleyPaths.EventLog);
+        return (log, await GalleyState.LoadAsync(log, GalleyPaths.Config));
+    }
+
+    [McpServerTool(Name = "galley_overview", ReadOnly = true)]
+    [Description("What is going on: every project with its tickets by state (needing the owner, pull requests, running, failed) and today's cost against the daily budget. Start here.")]
+    public static async Task<string> Overview() => (await LoadAsync()).State.Overview(DateTimeOffset.Now);
+
+    [McpServerTool(Name = "galley_plan", ReadOnly = true)]
+    [Description("All tickets of one project with their state, pull request and latest run.")]
+    public static async Task<string> PlanOf([Description("Project name (or path); may be omitted when there is one project")] string? project = null)
+    {
+        var (_, state) = await LoadAsync();
+        return state.FindProject(project) is { } p ? state.PlanText(p) : state.ProjectNotFound(project);
+    }
+
+    [McpServerTool(Name = "galley_ticket", ReadOnly = true)]
+    [Description("One ticket in detail: intent, every run (agent, model, outcome, cost), the project's check, the reviewer's verdicts and findings, pull request and decision.")]
+    public static async Task<string> Ticket(
+        [Description("Ticket id, e.g. T-003")] string ticketId,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (_, state) = await LoadAsync();
+        return state.FindProject(project) is { } p ? state.TicketText(p, ticketId) : state.ProjectNotFound(project);
+    }
+
+    [McpServerTool(Name = "galley_running", ReadOnly = true)]
+    [Description("Runs in progress now, with their run ids (needed to stop one).")]
+    public static async Task<string> Running() => (await LoadAsync()).State.RunningText();
+
+    [McpServerTool(Name = "galley_requests", ReadOnly = true)]
+    [Description("The requests made in this conversation and whether the owner approved them, and what happened.")]
+    public static async Task<string> Requests()
+    {
+        var (log, _) = await LoadAsync();
+        var assistant = new AssistantProjection();
+        await foreach (var stored in log.ReadAfterAsync(0))
+        {
+            assistant.Apply(stored);
+        }
+
+        var requests = assistant.Find(ConversationId)?.Requests ?? [];
+        return requests.Count == 0 ? "No requests in this conversation." : string.Join("\n", requests.Select(r =>
+            $"- {r.Request.RequestId}: {r.Request.Summary} — {(r.Decision is null ? "waiting for the owner" : r.Decision.Approved ? $"approved: {r.Decision.Outcome}" : "rejected")}"));
+    }
+
+    [McpServerTool(Name = "request_draft_ticket")]
+    [Description("Ask to add a ticket to a project's backlog. Write 3-6 intent lines, each a yes/no checkable condition of done. The owner approves it in Galley.")]
+    public static async Task<string> DraftTicket(
+        [Description("Short imperative title")] string title,
+        [Description("3-6 checkable intent lines")] string[] intent,
+        [Description("Project name; may be omitted when there is one project")] string? project = null,
+        [Description("What to do and why, for the agent (optional)")] string? description = null,
+        [Description("Ticket id (optional; default the next T-nnn)")] string? ticketId = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.DraftTicket, Project = p.Config.Path,
+            TicketId = ticketId, Title = title, Intent = intent, Body = description,
+            Summary = $"Add ticket \"{title}\" to {p.Name} ({intent.Length} intent lines)",
+        });
+    }
+
+    [McpServerTool(Name = "request_start_run")]
+    [Description("Ask to start an agent on a ticket (in its own worktree). Agent: claude-code or cursor; model e.g. sonnet, opus, haiku (claude-code) or composer-2.5, grok-4.7-high (cursor). Omit both to use the project's defaults.")]
+    public static async Task<string> StartRun(
+        [Description("Ticket id")] string ticketId,
+        [Description("Project name; may be omitted when there is one project")] string? project = null,
+        [Description("claude-code or cursor (optional)")] string? agent = null,
+        [Description("Model (optional)")] string? model = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (p.Items.FirstOrDefault(i => string.Equals(i.TicketId, ticketId, StringComparison.OrdinalIgnoreCase)) is not { } item)
+        {
+            return $"No ticket {ticketId} in {p.Name}.";
+        }
+
+        if (item.SourcePath is null || item.State == TicketState.Running)
+        {
+            return item.State == TicketState.Running ? $"{item.TicketId} is already running." : $"The file of {item.TicketId} is gone.";
+        }
+
+        if (agent is not null && !AgentNames.All.Contains(agent))
+        {
+            return $"Unknown agent {agent}; use {string.Join(" or ", AgentNames.All)}.";
+        }
+
+        agent ??= p.Config.Agent ?? AgentNames.ClaudeCode;
+        model ??= p.Config.Model;
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.StartRun, Project = p.Config.Path,
+            TicketId = item.TicketId, Agent = agent, Model = model,
+            Summary = $"Start {item.TicketId} \"{item.Title}\" in {p.Name} on {agent}{(model is null ? "" : $" ({model})")}",
+        });
+    }
+
+    [McpServerTool(Name = "request_stop_run")]
+    [Description("Ask to stop a running run (its work so far is committed). Get run ids from galley_running.")]
+    public static async Task<string> StopRun([Description("Run id")] string runId)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.Runs.Find(runId) is not { Status: RunStatus.Running } run)
+        {
+            return $"No running run {runId}.";
+        }
+
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.StopRun, TargetRunId = runId, TicketId = run.TicketId,
+            Summary = $"Stop {run.TicketId} (run {runId})",
+        });
+    }
+
+    [McpServerTool(Name = "request_send_back")]
+    [Description("Ask to send a finished ticket back to its agent for another round, with a note on what to fix.")]
+    public static async Task<string> SendBack(
+        [Description("Ticket id")] string ticketId,
+        [Description("What the agent should fix")] string note,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (p.Items.FirstOrDefault(i => string.Equals(i.TicketId, ticketId, StringComparison.OrdinalIgnoreCase)) is not
+            { State: TicketState.NeedsYou or TicketState.InReview or TicketState.Failed or TicketState.Stopped, LatestRun.WorktreePath: not null } item)
+        {
+            return $"{ticketId} cannot be sent back now (it must have finished work in a worktree).";
+        }
+
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.SendBack, Project = p.Config.Path,
+            TicketId = item.TicketId, Note = note, Summary = $"Send {item.TicketId} back for round {item.LatestRun!.Round + 1}: {note}",
+        });
+    }
+
+    [McpServerTool(Name = "request_open_pull_request")]
+    [Description("Ask to push a finished ticket's branch and open a GitHub pull request for it.")]
+    public static async Task<string> OpenPullRequest(
+        [Description("Ticket id")] string ticketId,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (p.Items.FirstOrDefault(i => string.Equals(i.TicketId, ticketId, StringComparison.OrdinalIgnoreCase)) is not { State: TicketState.NeedsYou, PullRequestNumber: null } item)
+        {
+            return $"{ticketId} cannot get a pull request now (it must be finished and waiting for the owner, without a pull request).";
+        }
+
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.OpenPullRequest, Project = p.Config.Path,
+            TicketId = item.TicketId, Summary = $"Open a pull request for {item.TicketId} \"{item.Title}\"",
+        });
+    }
+
+    [McpServerTool(Name = "request_retro")]
+    [Description("Ask to run a retro of a project: causes of failures and proposed changes since the last retro.")]
+    public static async Task<string> Retro([Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.StartRetro, Project = p.Config.Path,
+            Summary = $"Run a retro of {p.Name}",
+        });
+    }
+
+    private static async Task<string> RequestAsync(IEventLog log, AssistantRequested request)
+    {
+        await log.AppendAsync(request);
+        return $"Requested ({request.RequestId}): {request.Summary}. It waits for the owner's approval in Galley; it has not happened yet.";
+    }
+
+    private static string NewRequestId() => "req-" + Guid.NewGuid().ToString("N")[..8];
+}

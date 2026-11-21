@@ -34,6 +34,15 @@ public sealed record AgentRunRequest
     /// <see cref="RunFinished.Summary"/>.
     /// </summary>
     public string? OutputSchema { get; init; }
+
+    /// <summary>
+    /// The agent gets only the tools of these MCP servers (a Claude Code style config file with
+    /// "mcpServers"), no file or shell tools: used for the Assistant, which works on Galley, not on code.
+    /// </summary>
+    public string? McpConfigPath { get; init; }
+
+    /// <summary>Continue this earlier session of the agent (a conversation), instead of starting a new one.</summary>
+    public string? ResumeSessionId { get; init; }
 }
 
 /// <summary>

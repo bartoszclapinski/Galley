@@ -1,0 +1,182 @@
+using System.Globalization;
+using System.Text;
+using Galley.Core.Events;
+using Galley.Core.Projects;
+using Galley.Core.Runs;
+using Galley.Core.Tickets;
+
+namespace Galley.Core.Assistant;
+
+/// <summary>One registered project with its plan.</summary>
+public sealed record ProjectState(ProjectConfig Config, IReadOnlyList<PlanItem> Items, IReadOnlyList<TicketFile> TicketFiles)
+{
+    public string Name => Config.DisplayName;
+}
+
+/// <summary>
+/// A read-only snapshot of Galley (projects, plans, runs, costs) built from the event log and the
+/// config, written out as short text for the Assistant's tools.
+/// </summary>
+public sealed class GalleyState
+{
+    private GalleyState(GalleyConfig config, RunsProjection runs, IReadOnlyList<ProjectState> projects, Func<RunSummary, bool> isHostAlive)
+    {
+        Config = config;
+        Runs = runs;
+        Projects = projects;
+        IsHostAlive = isHostAlive;
+    }
+
+    public GalleyConfig Config { get; }
+    public RunsProjection Runs { get; }
+    public IReadOnlyList<ProjectState> Projects { get; }
+    public Func<RunSummary, bool> IsHostAlive { get; }
+
+    public static async Task<GalleyState> LoadAsync(IEventLog eventLog, string configPath, Func<RunSummary, bool>? isHostAlive = null)
+    {
+        isHostAlive ??= HostProcess.IsAlive;
+        var config = await GalleyConfig.LoadAsync(configPath);
+        var runs = new RunsProjection();
+        await foreach (var stored in eventLog.ReadAfterAsync(0))
+        {
+            runs.Apply(stored);
+        }
+
+        var projects = new List<ProjectState>();
+        foreach (var project in config.Projects)
+        {
+            var files = await TicketStore.LoadAsync(project.Path);
+            var items = Plan.Build(files, runs.Runs.Where(r => Plan.BelongsTo(r, project.Path)), isHostAlive);
+            projects.Add(new ProjectState(project, items, files));
+        }
+
+        return new GalleyState(config, runs, projects, isHostAlive);
+    }
+
+    /// <summary>A project by name (case-insensitive) or path; with one project, that one.</summary>
+    public ProjectState? FindProject(string? nameOrPath)
+    {
+        if (string.IsNullOrWhiteSpace(nameOrPath))
+        {
+            return Projects.Count == 1 ? Projects[0] : null;
+        }
+
+        return Projects.FirstOrDefault(p => string.Equals(p.Name, nameOrPath.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? Projects.FirstOrDefault(p => ProjectPaths.Same(p.Config.Path, nameOrPath.Trim()));
+    }
+
+    public string ProjectNotFound(string? nameOrPath) =>
+        $"No project '{nameOrPath}'. Projects: {string.Join(", ", Projects.Select(p => p.Name))}.";
+
+    public string Overview(DateTimeOffset now)
+    {
+        var text = new StringBuilder();
+        var cost = CostSummary.Of(Runs.Runs, now, TimeZoneInfo.Local);
+        text.AppendLine(Invariant($"Today: ${cost.TodayUsd:0.00} of the ${Config.DailyBudgetUsd:0.00} daily budget (Cursor runs use the Cursor plan and are not counted)."));
+        foreach (var project in Projects)
+        {
+            var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");
+            text.AppendLine($"- {project.Name}: {string.Join(", ", counts)}");
+            foreach (var item in project.Items.Where(i => i.State is TicketState.NeedsYou or TicketState.InReview or TicketState.Running or TicketState.Failed))
+            {
+                text.AppendLine($"  - {Line(item)}");
+            }
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    public string PlanText(ProjectState project)
+    {
+        var text = new StringBuilder($"{project.Name} ({project.Config.Path})\n");
+        foreach (var item in project.Items.OrderBy(i => i.State).ThenBy(i => i.TicketId, StringComparer.Ordinal))
+        {
+            text.AppendLine($"- {Line(item)}");
+        }
+
+        var broken = project.TicketFiles.Where(f => f.Error is not null).ToList();
+        if (broken.Count > 0)
+        {
+            text.AppendLine($"Unreadable ticket files: {string.Join(", ", broken.Select(f => Path.GetFileName(f.Path)))}");
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    public string TicketText(ProjectState project, string ticketId)
+    {
+        if (project.Items.FirstOrDefault(i => string.Equals(i.TicketId, ticketId, StringComparison.OrdinalIgnoreCase)) is not { } item)
+        {
+            return $"No ticket {ticketId} in {project.Name}.";
+        }
+
+        var text = new StringBuilder($"{item.TicketId}: {item.Title} — {StateName(item.State)}\n");
+        if (item.Intent.Count > 0)
+        {
+            text.AppendLine("Intent:");
+            foreach (var line in item.Intent)
+            {
+                text.AppendLine($"- {line}");
+            }
+        }
+
+        if (item.PullRequestUrl is not null)
+        {
+            text.AppendLine($"Pull request #{item.PullRequestNumber}: {item.PullRequestUrl}");
+        }
+
+        if (item.Decision is { } decision)
+        {
+            text.AppendLine($"Decision: {decision.Decision} by {decision.DecidedBy}{(decision.Note is null ? "" : $" ({decision.Note})")}");
+        }
+
+        foreach (var run in Runs.Runs.Where(r => r.TicketId == item.TicketId && r.EvaluationId is null && Plan.BelongsTo(r, project.Config.Path)).OrderBy(r => r.StartedAt))
+        {
+            text.AppendLine(Invariant($"Run {run.RunId} (round {run.Round}, {run.Agent} {run.Model}): {run.Status.ToString().ToLowerInvariant()}{(run.Error is null ? "" : $" — {run.Error}")}, {Cost(run)}"));
+            if (run.Check is { } check)
+            {
+                text.AppendLine($"  check `{check.Command}`: {(check.Passed ? "passed" : "FAILED")}");
+            }
+
+            if (run.Review is { Error: null } review)
+            {
+                text.AppendLine($"  review: {review.Intent.Count(v => v.Status == IntentStatus.Met)}/{review.Intent.Count} intent lines met");
+                foreach (var verdict in review.Intent.Where(v => v.Status != IntentStatus.Met))
+                {
+                    text.AppendLine($"    {verdict.Status.ToString().ToLowerInvariant()}: {verdict.Line} — {verdict.Reason}");
+                }
+
+                foreach (var finding in review.Findings)
+                {
+                    text.AppendLine($"    finding: {finding}");
+                }
+            }
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    public string RunningText()
+    {
+        var running = Runs.Runs.Where(r => r.Status == RunStatus.Running && IsHostAlive(r)).OrderBy(r => r.StartedAt).ToList();
+        return running.Count == 0
+            ? "Nothing is running."
+            : string.Join("\n", running.Select(r => $"- {r.RunId}: {r.TicketId} {r.TicketTitle} ({r.Agent} {r.Model}){(r.EvaluationId is null ? "" : " [evaluation]")}"));
+    }
+
+    private static string Line(PlanItem item) =>
+        $"{item.TicketId} {item.Title} — {StateName(item.State)}{(item.PullRequestNumber is { } pr ? $" (PR #{pr})" : "")}"
+        + (item.LatestRun is { } run ? Invariant($", {item.RunCount} run(s), latest {run.Agent} {run.Model}") : "");
+
+    private static string StateName(TicketState state) => state switch
+    {
+        TicketState.NeedsYou => "needs the owner",
+        TicketState.InReview => "pull request open",
+        _ => state.ToString().ToLowerInvariant(),
+    };
+
+    private static string Cost(RunSummary run) =>
+        run.CostUsd is { } c ? Invariant($"${c:0.000}") : run.Tokens > 0 ? $"{run.Tokens} tokens" : "no cost";
+
+    private static string Invariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+}

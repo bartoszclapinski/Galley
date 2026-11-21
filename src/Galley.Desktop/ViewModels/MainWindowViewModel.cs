@@ -307,6 +307,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             NotifyReview();
             RefreshRetro();
             RefreshEvaluation();
+            RefreshAssistant();
+            OnPropertyChanged(nameof(AssistantButtonText));
             OnPropertyChanged(nameof(StartBlockedReason));
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
@@ -558,6 +560,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _retros.Apply(stored);
         _evaluations.Apply(stored);
+        _assistant.Apply(stored);
         var summary = _projection.Apply(stored);
         if (summary is null)
         {

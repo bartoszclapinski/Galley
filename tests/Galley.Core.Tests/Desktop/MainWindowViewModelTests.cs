@@ -382,6 +382,57 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_assistant_panel_sends_messages_and_carries_out_only_approved_requests()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "haiku" });
+
+        vm.ToggleAssistantCommand.Execute(null);
+        Assert.True(vm.IsAssistantOpen);
+        Assert.False(vm.CanSendToAssistant);
+        vm.AssistantInput = "What needs me?";
+        vm.SendToAssistantCommand.Execute(null);
+
+        var ask = Assert.Single(_launcher.Asks);
+        Assert.Equal(["ask", "--conversation", vm.ConversationId!, "--", "What needs me?"], ask.Arguments);
+        Assert.True(vm.IsAssistantThinking);
+        Assert.Equal("", vm.AssistantInput);
+
+        var chat = vm.ConversationId!;
+        _log.Add(new AssistantMessage { RunId = chat, OccurredAt = _now, Role = "owner", Text = "What needs me?" });
+        _log.Add(new AssistantMessage { RunId = chat, OccurredAt = _now, Role = "assistant", Text = "T-1 is planned.", Model = "claude-sonnet", CostUsd = 0.03m });
+        _log.Add(new AssistantRequested { RunId = chat, OccurredAt = _now, RequestId = "req-1", Action = AssistantAction.StartRun, Project = Api, TicketId = "T-1", Agent = "claude-code", Summary = "Start T-1" });
+        _log.Add(new AssistantRequested
+        {
+            RunId = chat, OccurredAt = _now, RequestId = "req-2", Action = AssistantAction.DraftTicket, Project = Api, Title = "Add mul",
+            Intent = ["mul works"], Summary = "Add ticket \"Add mul\"",
+        });
+        _log.Add(new AssistantRequested { RunId = chat, OccurredAt = _now, RequestId = "req-3", Action = AssistantAction.StartRetro, Project = Api, Summary = "Run a retro" });
+        await vm.RefreshAsync();
+
+        Assert.False(vm.IsAssistantThinking);
+        Assert.Equal(["What needs me?", "T-1 is planned."], vm.AssistantMessages.Select(m => m.Text));
+        Assert.Equal("claude-sonnet · $0.03", vm.AssistantMessages[1].Meta);
+        Assert.Equal(3, vm.PendingAssistantRequests);
+        Assert.Equal("Assistant · 3", vm.AssistantButtonText);
+        Assert.Empty(_launcher.Started); // nothing happens before approval
+
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests[0]);
+        var run = Assert.Single(_launcher.Started);
+        Assert.Equal(("T-1", "claude-code", "haiku", "sonnet"), (Path.GetFileNameWithoutExtension(run.TicketPath), run.Agent, run.Model, run.ReviewModel));
+
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests[1]);
+        Assert.True(File.Exists(Path.Combine(Api, ".galley", "tickets", "T-001.md")));
+
+        await vm.RejectRequestCommand.ExecuteAsync(vm.AssistantRequests[2]);
+        Assert.Empty(_launcher.Retros);
+
+        Assert.Equal(["Approved · Started T-1.", "Approved · Added ticket T-001.", "Rejected"], vm.AssistantRequests.Select(r => r.StatusText));
+        Assert.Equal("Assistant", vm.AssistantButtonText);
+    }
+
+    [Fact]
     public async Task Agents_come_from_the_project_and_cursor_runs_are_not_held_by_the_usd_budget()
     {
         Tickets(Api, "T-1");
@@ -695,6 +746,10 @@ public sealed class MainWindowViewModelTests : IDisposable
         public List<EvaluationLaunchRequest> Evaluations { get; } = [];
 
         public void StartEvaluation(EvaluationLaunchRequest request, Action<string> onEarlyExit) => Evaluations.Add(request);
+
+        public List<AskLaunchRequest> Asks { get; } = [];
+
+        public void StartAsk(AskLaunchRequest request, Action<string> onEarlyExit) => Asks.Add(request);
     }
 
     private sealed class ListEventLog : IEventLog

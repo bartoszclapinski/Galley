@@ -1,0 +1,152 @@
+using System.Globalization;
+using System.Text.Json;
+using Galley.Agents.ClaudeCode;
+using Galley.Core;
+using Galley.Core.Agents;
+using Galley.Core.Assistant;
+using Galley.Core.Events;
+
+namespace Galley.Cli;
+
+/// <summary>
+/// <c>galley ask</c>: one turn of a conversation with the Assistant. The owner's message and the answer go
+/// to the event log (the app shows them); the Assistant is an agent that only has Galley's MCP tools.
+/// </summary>
+public static class AskCommand
+{
+    private const string Usage = """
+        usage: galley ask [options] <message>
+
+        Asks the Assistant: it reads Galley's state and can ask for actions (draft a ticket, start or stop
+        a run, send back, open a pull request, run a retro). Every action waits for your approval in the app.
+
+          --conversation <id>  continue a conversation (default: a new one; its id is printed)
+          --model <name>       the Assistant's model (default: sonnet)
+          --budget <usd>       spending limit for this answer (default: 0.50)
+        """;
+
+    public const string DefaultModel = "sonnet";
+
+    public static async Task<int> RunAsync(string[] args)
+    {
+        string? conversationId = null, model = null;
+        var budget = 0.50m;
+        var words = new List<string>();
+        try
+        {
+            for (var i = 0; i < args.Length; i++)
+            {
+                string Value() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
+                switch (args[i])
+                {
+                    case "--conversation": conversationId = Value(); break;
+                    case "--model": model = Value(); break;
+                    case "--budget":
+                        budget = decimal.TryParse(Value(), NumberStyles.Number, CultureInfo.InvariantCulture, out var b) && b > 0
+                            ? b : throw new ArgumentException("--budget must be a positive number");
+                        break;
+                    case "--help" or "-h": Console.Error.WriteLine(Usage); return 2;
+                    case "--": words.AddRange(args[(i + 1)..]); i = args.Length; break;
+                    default: words.Add(args[i]); break;
+                }
+            }
+
+            if (words.Count == 0)
+            {
+                throw new ArgumentException("no message given");
+            }
+        }
+        catch (ArgumentException e)
+        {
+            Console.Error.WriteLine($"error: {e.Message}\n\n{Usage}");
+            return 2;
+        }
+
+        conversationId ??= AssistantProjection.NewConversationId();
+        model ??= DefaultModel;
+        var message = string.Join(' ', words).Trim();
+
+        var eventLog = await SqliteEventLog.OpenAsync(GalleyPaths.EventLog);
+        var assistant = new AssistantProjection();
+        await foreach (var stored in eventLog.ReadAfterAsync(0))
+        {
+            assistant.Apply(stored);
+        }
+
+        var session = assistant.Find(conversationId)?.SessionFor(AgentNames.ClaudeCode);
+        await eventLog.AppendAsync(new AssistantMessage { RunId = conversationId, Role = "owner", Text = message });
+
+        var workspace = Path.Combine(GalleyPaths.Home, "assistant", conversationId);
+        Directory.CreateDirectory(workspace);
+        var mcpConfig = Path.Combine(workspace, "mcp.json");
+        await File.WriteAllTextAsync(mcpConfig, McpConfig(conversationId));
+
+        var request = new AgentRunRequest
+        {
+            RunId = conversationId,
+            Prompt = session is null ? AssistantPrompt.Preamble + "\n\n" + message : message,
+            WorkingDirectory = workspace,
+            Model = model,
+            MaxBudgetUsd = budget,
+            NativeLogPath = Path.Combine(workspace, "native.ndjson"),
+            McpConfigPath = mcpConfig,
+            ResumeSessionId = session,
+        };
+
+        using var stop = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+
+        string? sessionId = session, actualModel = model;
+        decimal? cost = null;
+        long tokens = 0;
+        RunFinished? end = null;
+        await foreach (var e in new ClaudeCodeAdapter(new ClaudeCodeOptions()).RunAsync(request, stop.Token))
+        {
+            switch (e)
+            {
+                case AgentSessionStarted s: (sessionId, actualModel) = (s.SessionId, s.Model ?? model); break;
+                case UsageReported u: (cost, tokens) = (u.CostUsd, u.InputTokens + u.OutputTokens); break;
+                case RunFinished f: end = f; break;
+            }
+        }
+
+        var ok = end is { Outcome: RunOutcome.Completed, Summary: { Length: > 0 } };
+        var reply = new AssistantMessage
+        {
+            RunId = conversationId,
+            Role = "assistant",
+            Text = ok ? end!.Summary!.Trim() : "",
+            Error = ok ? null : end?.Error ?? (stop.IsCancellationRequested ? "Stopped." : "The Assistant ended without an answer."),
+            SessionId = sessionId,
+            Agent = AgentNames.ClaudeCode,
+            Model = actualModel,
+            CostUsd = cost,
+            Tokens = tokens,
+        };
+        await eventLog.AppendAsync(reply);
+
+        Console.WriteLine($"[{conversationId}]");
+        Console.WriteLine(ok ? reply.Text : $"error: {reply.Error}");
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>Starts this very galley program as the MCP server, with the conversation the requests belong to.</summary>
+    private static string McpConfig(string conversationId)
+    {
+        var self = Environment.ProcessPath ?? "galley";
+        var viaDotnet = Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+        var args = viaDotnet ? new[] { typeof(AskCommand).Assembly.Location, "mcp" } : ["mcp"];
+        return JsonSerializer.Serialize(new
+        {
+            mcpServers = new Dictionary<string, object>
+            {
+                ["galley"] = new
+                {
+                    command = self,
+                    args,
+                    env = new Dictionary<string, string> { ["GALLEY_HOME"] = GalleyPaths.Home, ["GALLEY_CONVERSATION"] = conversationId },
+                },
+            },
+        });
+    }
+}

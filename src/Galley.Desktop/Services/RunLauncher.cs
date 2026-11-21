@@ -44,6 +44,22 @@ public interface IRunLauncher
 
     /// <summary>Starts <c>galley evaluate</c> for an R ticket in the background.</summary>
     void StartEvaluation(EvaluationLaunchRequest request, Action<string> onEarlyExit);
+
+    /// <summary>Sends a message to the Assistant (<c>galley ask</c>) in the background; the answer comes through the log.</summary>
+    void StartAsk(AskLaunchRequest request, Action<string> onEarlyExit);
+}
+
+/// <summary>One message to the Assistant.</summary>
+public sealed record AskLaunchRequest
+{
+    public required string ConversationId { get; init; }
+    public required string Message { get; init; }
+    public string? Model { get; init; }
+
+    public IReadOnlyList<string> Arguments =>
+        Model is null
+            ? ["ask", "--conversation", ConversationId, "--", Message]
+            : ["ask", "--conversation", ConversationId, "--model", Model, "--", Message];
 }
 
 /// <summary>Trying an instructions change (an R ticket) on earlier tickets.</summary>
@@ -89,6 +105,10 @@ public sealed class ProcessRunLauncher : IRunLauncher
     public void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, request.Arguments,
             () => onEarlyExit("galley retro could not start (exit code 2). Try the same command in a terminal to see why."));
+
+    public void StartAsk(AskLaunchRequest request, Action<string> onEarlyExit) =>
+        StartCli(Environment.CurrentDirectory, request.Arguments,
+            () => onEarlyExit("galley ask could not start (exit code 2). Try the same command in a terminal to see why."));
 
     public void StartEvaluation(EvaluationLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, request.Arguments,

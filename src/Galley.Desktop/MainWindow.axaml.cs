@@ -19,6 +19,17 @@ public partial class MainWindow : Window
     {
         DataContext = viewModel;
         viewModel.LinesAppended += (_, _) => Dispatcher.UIThread.Post(() => LogScroller.ScrollToEnd(), DispatcherPriority.Background);
+        viewModel.AssistantChanged += (_, _) => Dispatcher.UIThread.Post(() => AssistantScroller.ScrollToEnd(), DispatcherPriority.Background);
+
+        // Ctrl+Enter sends to the Assistant; Enter alone makes a new line.
+        AssistantInputBox.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Enter && e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control))
+            {
+                viewModel.SendToAssistantCommand.Execute(null);
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
 
         _timer.Tick += async (_, _) => await viewModel.RefreshAsync();
         Opened += async (_, _) =>
