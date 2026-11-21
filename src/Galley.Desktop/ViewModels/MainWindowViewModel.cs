@@ -302,6 +302,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             RebuildPlans();
+            ApplyOverlaps();
+            _ = ScanOverlapsAsync();
             RefreshHeader();
             SyncTicketRuns();
             await SyncPullRequestsAsync();

@@ -210,7 +210,7 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private Task Merge() => RequestAsync(_config.Confirm.Merge || CheckFailed,
         () => (CheckFailed ? $"The check {LatestCheck!.Command} FAILED. " : "")
-            + $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. This cannot be undone.",
+            + $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. {AfterMergeWarning}This cannot be undone.",
         async () =>
         {
             var note = CheckFailed ? Join($"Merged although the check {LatestCheck!.Command} failed.", NoteOrNull()) : NoteOrNull();
@@ -223,30 +223,33 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private Task SendBack() => RequestAsync(_config.Confirm.SendBack,
         () => $"Send {Ticket?.TicketId} back for round {(Ticket?.LatestRun?.Round ?? 1) + 1}{(PullRequestHasConflicts ? " (merging the latest base branch first)" : "")}?",
-        async () =>
-        {
-            var item = Ticket!;
-            var run = item.LatestRun!;
-            TryParseBudget(StartBudget, out var budget);
-            await _review.RecordSendBackAsync(item, NoteOrNull());
-            _launcher.Start(
-                new LaunchRequest
-                {
-                    TicketPath = item.SourcePath!,
-                    ProjectPath = SelectedProject!.Path,
-                    Agent = StartAgent,
-                    Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
-                    ReviewAgent = StartReviewAgent,
-                    ReviewModel = ReviewModelForLaunch,
-                    BudgetUsd = budget,
-                    Allow = SelectedProject.Config?.Allow ?? [],
-                    ContinueRunId = run.RunId,
-                    Note = NoteOrNull(),
-                    MergeBase = PullRequestHasConflicts,
-                },
-                reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
-            StatusText = $"Sent {item.TicketId} back; round {run.Round + 1} is starting…";
-        });
+        () => StartNextRoundAsync(NoteOrNull(), PullRequestHasConflicts));
+
+    /// <summary>Records the send back and starts the next round on the same branch.</summary>
+    private async Task StartNextRoundAsync(string? note, bool mergeBase)
+    {
+        var item = Ticket!;
+        var run = item.LatestRun!;
+        TryParseBudget(StartBudget, out var budget);
+        await _review.RecordSendBackAsync(item, note);
+        _launcher.Start(
+            new LaunchRequest
+            {
+                TicketPath = item.SourcePath!,
+                ProjectPath = SelectedProject!.Path,
+                Agent = StartAgent,
+                Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
+                ReviewAgent = StartReviewAgent,
+                ReviewModel = ReviewModelForLaunch,
+                BudgetUsd = budget,
+                Allow = SelectedProject.Config?.Allow ?? [],
+                ContinueRunId = run.RunId,
+                Note = note,
+                MergeBase = mergeBase,
+            },
+            reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+        StatusText = $"Sent {item.TicketId} back; round {run.Round + 1} is starting…";
+    }
 
     [RelayCommand]
     private Task Drop() => RequestAsync(_config.Confirm.Drop,

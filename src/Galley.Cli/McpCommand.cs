@@ -67,6 +67,38 @@ public sealed class GalleyTools
     [Description("Runs in progress now, with their run ids (needed to stop one).")]
     public static async Task<string> Running() => (await LoadAsync()).State.RunningText();
 
+    [McpServerTool(Name = "galley_overlaps", ReadOnly = true)]
+    [Description("Open tickets of a project that change the same files, whether merging them would conflict (a merge test in memory), which to merge first, and tickets that no longer merge cleanly into the base.")]
+    public static async Task<string> Overlaps([Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (_, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        var map = await new Galley.Core.Git.OverlapDetector().FindAsync(p.Items);
+        var lines = new List<string>();
+        lines.AddRange(map.Open.Where(w => w.BaseConflicts.Count > 0)
+            .Select(w => $"- {w.TicketId} conflicts with the latest base in {string.Join(", ", w.BaseConflicts)} (update it with the base: request_send_back with a note to resolve the conflicts)"));
+        foreach (var o in map.Overlaps)
+        {
+            lines.Add(o.ConflictFiles switch
+            {
+                null => $"- {o.TicketA} and {o.TicketB} change the same files ({string.Join(", ", o.SharedFiles)}); one is still running",
+                { Count: 0 } => $"- {o.TicketA} and {o.TicketB} change the same files ({string.Join(", ", o.SharedFiles)}) but merge cleanly",
+                var files => $"- {o.TicketA} and {o.TicketB} would conflict in {string.Join(", ", files)}; merge {map.MergeFirst(o)} first",
+            });
+        }
+
+        if (map.MergeOrder() is { Count: > 1 } order)
+        {
+            lines.Add($"Suggested merge order (ready first, then smaller changes): {string.Join(", ", order)}; update each later ticket with the base after the earlier ones are merged.");
+        }
+
+        return lines.Count == 0 ? $"No overlapping work among the {map.Open.Count} open tickets of {p.Name}." : string.Join("\n", lines);
+    }
+
     [McpServerTool(Name = "galley_requests", ReadOnly = true)]
     [Description("The requests made in this conversation and whether the owner approved them, and what happened.")]
     public static async Task<string> Requests()

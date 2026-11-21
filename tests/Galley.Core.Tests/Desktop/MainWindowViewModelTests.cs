@@ -1,6 +1,7 @@
 using Galley.Core.Events;
 using Galley.Core.Git;
 using Galley.Core.Projects;
+using Galley.Core.Runs;
 using Galley.Core.Tickets;
 using Galley.Desktop.Services;
 using Galley.Desktop.ViewModels;
@@ -541,6 +542,46 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.DownloadSpeechModelCommand.ExecuteAsync(null);
         Assert.True(vm.CanTalk);
         Assert.Equal("Speech model ready.", vm.VoiceStatus);
+    }
+
+    [Fact]
+    public async Task Overlapping_tickets_get_badges_a_merge_order_a_warning_at_merge_and_an_update_with_base()
+    {
+        Tickets(Api, "T-1", "T-2", "T-3");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        _log.Add(new PullRequestOpened { RunId = "r1", OccurredAt = _now, Number = 5, Url = "u", Branch = "galley/r1", BaseBranch = "main" });
+        Run("r2", Api, "T-2", RunOutcome.Completed);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        RunSummary RunOf(string ticket) => vm.Projects[0].Items.Single(i => i.TicketId == ticket).LatestRun!;
+        vm.FindOverlaps = _ => Task.FromResult(new OverlapMap(
+            [new OpenWork("T-1", "x", RunOf("T-1"), ["calc.py"], []), new OpenWork("T-2", "x", RunOf("T-2") with { Insertions = 40 }, ["calc.py", "test.py"], ["calc.py"])],
+            [new Overlap("T-1", "T-2", ["calc.py"], ["calc.py"])]));
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync(); // starts the background scan
+        await vm.RefreshAsync(); // shows its result
+
+        var row = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+        Assert.Equal(("⚠ T-2", true), (row.OverlapText, row.OverlapConflicts));
+
+        vm.SelectedRow = row;
+        await vm.RefreshAsync();
+        Assert.Contains("T-2 would conflict with this ticket in calc.py.", vm.OverlapLines);
+        Assert.StartsWith("Suggested order: merge this ticket before T-2", vm.MergeOrderHint);
+        await vm.MergeCommand.ExecuteAsync(null);
+        Assert.Contains("After this merge T-2 will conflict in calc.py", vm.ConfirmText);
+        vm.CancelConfirmCommand.Execute(null);
+
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-2");
+        await vm.RefreshAsync();
+        Assert.Contains("Conflicts with the latest base branch in calc.py.", vm.OverlapLines);
+        Assert.True(vm.CanUpdateWithBase);
+        await vm.UpdateWithBaseCommand.ExecuteAsync(null);
+        var request = Assert.Single(_launcher.Started);
+        Assert.Equal(("r2", true, MainWindowViewModel.UpdateWithBaseNote), (request.ContinueRunId, request.MergeBase, request.Note));
+
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-3"); // planned: told what is in progress
+        await vm.RefreshAsync();
+        Assert.StartsWith("In progress in this project: T-1 (calc.py); T-2 (calc.py, test.py)", vm.InProgressText);
     }
 
     [Fact]

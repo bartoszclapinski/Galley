@@ -16,10 +16,12 @@ public static class ProcessRunner
         var info = new ProcessStartInfo(fileName)
         {
             WorkingDirectory = workingDirectory,
-            RedirectStandardInput = stdin is not null,
+            // Always our own stdin (closed when there is nothing to send): a child must never inherit the
+            // parent's stdin, which may be a protocol pipe (e.g. galley mcp) that git would wait on.
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardInputEncoding = stdin is null ? null : Utf8,
+            StandardInputEncoding = Utf8,
             StandardOutputEncoding = Utf8,
             StandardErrorEncoding = Utf8,
             UseShellExecute = false,
@@ -51,8 +53,9 @@ public static class ProcessRunner
         if (stdin is not null)
         {
             await process.StandardInput.WriteAsync(stdin);
-            process.StandardInput.Close();
         }
+
+        process.StandardInput.Close();
 
         await process.WaitForExitAsync();
         return (process.ExitCode, (await stdout).Trim(), await stderr);

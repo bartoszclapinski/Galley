@@ -60,6 +60,25 @@ public sealed class PlanRowViewModel : ObservableObject
         ? run.StartedAt.ToLocalTime().ToString("dd MMM HH:mm", CultureInfo.InvariantCulture)
         : IsTicket ? "not run yet" : "";
 
+    /// <summary>"⚠ T-004" when merging both would conflict, "≈ T-004" when they only change the same files.</summary>
+    public string OverlapText { get; private set; } = "";
+
+    public bool HasOverlap => OverlapText.Length > 0;
+    public bool OverlapConflicts { get; private set; }
+
+    public void SetOverlap(string text, bool conflicts)
+    {
+        if (text == OverlapText && conflicts == OverlapConflicts)
+        {
+            return;
+        }
+
+        (OverlapText, OverlapConflicts) = (text, conflicts);
+        OnPropertyChanged(nameof(OverlapText));
+        OnPropertyChanged(nameof(HasOverlap));
+        OnPropertyChanged(nameof(OverlapConflicts));
+    }
+
     public void Update(string? header, PlanItem? item)
     {
         Header = header;

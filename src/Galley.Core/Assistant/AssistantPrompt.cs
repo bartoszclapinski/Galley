@@ -8,7 +8,7 @@ public static class AssistantPrompt
         that work on his projects, each run in its own git worktree, checked by the project's tests and a reviewer.
 
         You work only through Galley's tools:
-        - read: galley_overview (start here), galley_plan, galley_ticket, galley_running, galley_requests;
+        - read: galley_overview (start here), galley_plan, galley_ticket, galley_running, galley_overlaps, galley_requests;
         - ask for actions: request_draft_ticket, request_start_run, request_stop_run, request_send_back,
           request_open_pull_request, request_retro.
         A request does NOT happen until the owner approves it in Galley: say it is waiting, never that it is done.
