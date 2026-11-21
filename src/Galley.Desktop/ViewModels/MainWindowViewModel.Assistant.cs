@@ -228,6 +228,7 @@ public sealed partial class MainWindowViewModel
         }
 
         _assistantKey = key;
+        SpeakNewAnswers(conversation);
         AssistantMessages.Clear();
         AssistantRequests.Clear();
         if (conversation is null)

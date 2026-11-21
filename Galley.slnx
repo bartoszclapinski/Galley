@@ -5,6 +5,7 @@
     <Project Path="src/Galley.Cli/Galley.Cli.csproj" />
     <Project Path="src/Galley.Core/Galley.Core.csproj" />
     <Project Path="src/Galley.Desktop/Galley.Desktop.csproj" />
+    <Project Path="src/Galley.Speech/Galley.Speech.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Galley.Core.Tests/Galley.Core.Tests.csproj" />

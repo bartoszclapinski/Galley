@@ -1,0 +1,41 @@
+using Galley.Speech;
+
+namespace Galley.Core.Tests.Assistant;
+
+public sealed class VoiceTests
+{
+    private static float[] Tone(double seconds, float amplitude) =>
+        Enumerable.Range(0, (int)(16_000 * seconds)).Select(i => amplitude * MathF.Sin(i * 0.05f)).ToArray();
+
+    [Fact]
+    public void Short_presses_and_silence_are_not_speech()
+    {
+        Assert.False(VoiceText.IsSpeechLike(Tone(0.2, 0.3f), 16_000));
+        Assert.False(VoiceText.IsSpeechLike(Tone(2, 0.001f), 16_000));
+        Assert.True(VoiceText.IsSpeechLike(Tone(1, 0.1f), 16_000));
+    }
+
+    [Theory]
+    [InlineData(" Dziękuję. ", null)]
+    [InlineData("Napisy wykonane przez społeczność Amara.org", null)]
+    [InlineData("[Muzyka]", null)]
+    [InlineData("   ", null)]
+    [InlineData("Uruchom tyket T003 na Composerze", "Uruchom tyket T-003 na Composerze")]
+    [InlineData("Wyślij r 1 do oceny", "Wyślij R-1 do oceny")]
+    [InlineData("Ile to trwa? Około 5 minut, a test 2 przeszedł", "Ile to trwa? Około 5 minut, a test 2 przeszedł")]
+    [InlineData("Dziękuję, uruchom T-001", "Dziękuję, uruchom T-001")]
+    public void Recognised_text_drops_phantoms_and_tidies_ticket_ids(string recognised, string? expected) =>
+        Assert.Equal(expected, VoiceText.Clean(recognised));
+
+    [Theory]
+    [InlineData("Tak.", true)]
+    [InlineData("Zatwierdź!", true)]
+    [InlineData("approve", true)]
+    [InlineData("Tak, ale najpierw pokaż plan", false)]
+    [InlineData("Nie", false)]
+    public void Only_a_bare_yes_approves(string text, bool approval) => Assert.Equal(approval, VoiceText.IsApproval(text));
+
+    [Fact]
+    public void Answers_are_read_without_markdown() =>
+        Assert.Equal("Run T-001: completed, check passed", VoiceText.ForSpeaking("**Run** `T-001`: completed,\n check passed"));
+}

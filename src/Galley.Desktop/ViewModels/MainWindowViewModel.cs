@@ -54,8 +54,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Func<DateTimeOffset>? now = null,
         IRunLauncher? launcher = null,
         IPullRequests? pullRequests = null,
-        Action<string>? openUrl = null)
+        Action<string>? openUrl = null,
+        Galley.Speech.IVoice? voice = null)
     {
+        _voice = voice;
         _launcher = launcher ?? new ProcessRunLauncher();
         _pullRequests = pullRequests ?? new GitHubPullRequests();
         _review = new ReviewActions(eventLog, _pullRequests);

@@ -31,6 +31,26 @@ public partial class MainWindow : Window
             }
         }, RoutingStrategies.Tunnel);
 
+        // Push to talk: hold the button, or F8 while Galley has the focus.
+        TalkButton.AddHandler(PointerPressedEvent, (_, _) => viewModel.StartTalking(), RoutingStrategies.Tunnel);
+        TalkButton.AddHandler(PointerReleasedEvent, async (_, _) => await viewModel.StopTalkingAsync(), RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.F8 && viewModel.IsAssistantOpen)
+            {
+                viewModel.StartTalking();
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, async (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.F8)
+            {
+                await viewModel.StopTalkingAsync();
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
+
         _timer.Tick += async (_, _) => await viewModel.RefreshAsync();
         Opened += async (_, _) =>
         {

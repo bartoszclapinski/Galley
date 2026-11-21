@@ -262,6 +262,19 @@
                         <TextBox Classes="field" Width="150" Text="{Binding AssistantModel}" PlaceholderText="{Binding AssistantModelPlaceholder}" HorizontalAlignment="Left" />
                         <TextBlock Classes="muted" Text="Thinking…" IsVisible="{Binding IsAssistantThinking}" VerticalAlignment="Center" Margin="10,0,0,0" />
                     </DockPanel>
+                    <StackPanel Spacing="6" IsVisible="{Binding HasVoice}">
+                        <Button x:Name="TalkButton" Classes="secondary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                Content="{Binding TalkButtonText}" IsEnabled="{Binding CanTalk}" IsVisible="{Binding !NeedsSpeechModel}"
+                                ToolTip.Tip="Hold and speak; release to send. Say 'tak' to approve the only waiting request." />
+                        <Button Classes="secondary" Content="Download the speech model (1.6 GB, once)" Command="{Binding DownloadSpeechModelCommand}"
+                                IsVisible="{Binding NeedsSpeechModel}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                ToolTip.Tip="Whisper large-v3-turbo, recognised locally on this computer; nothing is sent anywhere" />
+                        <ProgressBar Classes="bar" Value="{Binding SpeechModelProgress}" IsVisible="{Binding IsDownloadingSpeechModel}" HorizontalAlignment="Stretch" />
+                        <DockPanel>
+                            <CheckBox DockPanel.Dock="Right" Content="Read answers aloud" IsChecked="{Binding ReadAnswersAloud}" FontSize="12" />
+                            <TextBlock Classes="muted" Text="{Binding VoiceStatus}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </StackPanel>
                     <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
                                Text="Ctrl+Enter sends. The Assistant reads Galley and can ask for actions; nothing happens until you approve. It cannot merge, drop, or change permissions, budgets or instructions." />
                 </StackPanel>

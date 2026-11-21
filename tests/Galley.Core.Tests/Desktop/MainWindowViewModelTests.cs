@@ -432,6 +432,117 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal("Assistant", vm.AssistantButtonText);
     }
 
+    private sealed class FakeVoice(params string?[] heard) : Galley.Speech.IVoice
+    {
+        private readonly Queue<string?> _heard = new(heard);
+        public bool IsModelReady { get; set; } = true;
+        public bool Recording { get; private set; }
+        public List<string> Spoken { get; } = [];
+
+        public Task DownloadModelAsync(IProgress<double> progress, CancellationToken cancellationToken = default)
+        {
+            progress.Report(1);
+            IsModelReady = true;
+            return Task.CompletedTask;
+        }
+
+        public void StartRecording() => Recording = true;
+
+        public Task<string?> StopAndTranscribeAsync(CancellationToken cancellationToken = default)
+        {
+            Recording = false;
+            return Task.FromResult(_heard.Dequeue());
+        }
+
+        public void Speak(string text) => Spoken.Add(text);
+        public Task WarmUpAsync() => Task.CompletedTask;
+    }
+
+    private async Task<(MainWindowViewModel Vm, FakeVoice Voice)> WithVoiceAsync(params string?[] heard)
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1");
+        await new GalleyConfig().WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
+        var voice = new FakeVoice(heard);
+        var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
+            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add, voice);
+        await vm.RefreshAsync();
+        vm.ToggleAssistantCommand.Execute(null);
+        return (vm, voice);
+    }
+
+    [Fact]
+    public async Task Holding_to_talk_sends_what_was_said_and_silence_sends_nothing()
+    {
+        var (vm, voice) = await WithVoiceAsync("Co na mnie czeka?", null);
+
+        vm.StartTalking();
+        Assert.True(vm.IsRecording);
+        Assert.True(voice.Recording);
+        await vm.StopTalkingAsync();
+        Assert.Equal("Co na mnie czeka?", Assert.Single(_launcher.Asks).Message);
+
+        _log.Add(new AssistantMessage { RunId = vm.ConversationId!, OccurredAt = _now, Role = "owner", Text = "Co na mnie czeka?" });
+        _log.Add(new AssistantMessage { RunId = vm.ConversationId!, OccurredAt = _now, Role = "assistant", Text = "Nic." });
+        await vm.RefreshAsync();
+        vm.StartTalking();
+        await vm.StopTalkingAsync();
+        Assert.Single(_launcher.Asks);
+        Assert.Equal("Heard nothing.", vm.VoiceStatus);
+    }
+
+    [Fact]
+    public async Task Saying_yes_approves_the_only_safe_request_but_never_a_decision_about_work()
+    {
+        var (vm, _) = await WithVoiceAsync();
+        vm.ConversationId = "chat-1";
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-1", Action = AssistantAction.SendBack, Project = Api, TicketId = "T-1", Note = "fix", Summary = "Send T-1 back" });
+        await vm.RefreshAsync();
+
+        await vm.HandleSpeechAsync("Tak.");
+        Assert.True(vm.AssistantRequests[0].IsPending);
+        Assert.Contains("need a click", vm.VoiceStatus);
+
+        _log.Add(new AssistantRequestDecided { RunId = "chat-1", OccurredAt = _now, RequestId = "req-1", Approved = false, DecidedBy = "desktop" });
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-2", Action = AssistantAction.StartRetro, Project = Api, Summary = "Run a retro" });
+        await vm.RefreshAsync();
+
+        await vm.HandleSpeechAsync("Zatwierdź!");
+        Assert.Single(_launcher.Retros);
+        Assert.Empty(_launcher.Asks); // an approval is not sent to the Assistant as a message
+    }
+
+    [Fact]
+    public async Task New_answers_are_read_aloud_only_when_asked_and_only_new_ones()
+    {
+        var (vm, voice) = await WithVoiceAsync();
+        vm.ConversationId = "chat-1";
+        _log.Add(new AssistantMessage { RunId = "chat-1", OccurredAt = _now, Role = "assistant", Text = "Old answer." });
+        await vm.RefreshAsync();
+        vm.ReadAnswersAloud = true;
+
+        _log.Add(new AssistantMessage { RunId = "chat-1", OccurredAt = _now, Role = "owner", Text = "And now?" });
+        _log.Add(new AssistantMessage { RunId = "chat-1", OccurredAt = _now, Role = "assistant", Text = "**New** answer." });
+        await vm.RefreshAsync();
+
+        Assert.Equal(["**New** answer."], voice.Spoken);
+    }
+
+    [Fact]
+    public async Task Without_the_speech_model_the_app_offers_to_download_it()
+    {
+        var (vm, voice) = await WithVoiceAsync();
+        voice.IsModelReady = false;
+        vm.IsAssistantOpen = false;
+        vm.IsAssistantOpen = true;
+
+        Assert.True(vm.NeedsSpeechModel);
+        Assert.False(vm.CanTalk);
+        await vm.DownloadSpeechModelCommand.ExecuteAsync(null);
+        Assert.True(vm.CanTalk);
+        Assert.Equal("Speech model ready.", vm.VoiceStatus);
+    }
+
     [Fact]
     public async Task Agents_come_from_the_project_and_cursor_runs_are_not_held_by_the_usd_budget()
     {
