@@ -88,7 +88,7 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>Live counts for the flow's badges: running, waiting for you, retro proposals to decide.</summary>
     public int FlowRunning => SelectedProject?.Running ?? 0;
-    public int FlowNeedsYou => SelectedProject?.NeedsYou ?? 0;
+    public int FlowNeedsYou => SelectedProject?.TicketsNeedingYou ?? 0;
     public int FlowProposals => SelectedProject is { } p ? _retros.Latest(p.Path) is { Finished.Proposals: { } proposals } retro ? proposals.Count(x => !retro.Decisions.ContainsKey(x.Id)) : 0 : 0;
 
     [ObservableProperty] public partial bool FlowFit { get; set; } = true;

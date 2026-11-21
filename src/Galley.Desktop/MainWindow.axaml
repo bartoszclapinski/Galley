@@ -163,6 +163,19 @@
         <Style Selector="Border.pill.abandoned TextBlock"><Setter Property="Foreground" Value="#9A5A0B" /></Style>
         <Style Selector="Border.pill.review"><Setter Property="Background" Value="#E8E1F7" /></Style>
         <Style Selector="Border.pill.review TextBlock"><Setter Property="Foreground" Value="#5B3FA0" /></Style>
+        <Style Selector="Border.pill.proposal"><Setter Property="Background" Value="#ECEEF1" /></Style>
+        <Style Selector="Border.pill.proposal TextBlock"><Setter Property="Foreground" Value="#454A52" /></Style>
+        <Style Selector="Border.pill.asks"><Setter Property="Background" Value="#FFDAD0" /></Style>
+        <Style Selector="Border.pill.asks TextBlock"><Setter Property="Foreground" Value="#8F3126" /></Style>
+        <Style Selector="Border.diffLine"><Setter Property="Padding" Value="14,0" /></Style>
+        <Style Selector="Border.diffLine TextBlock"><Setter Property="FontFamily" Value="{StaticResource MonoFont}" /><Setter Property="FontSize" Value="11.5" /><Setter Property="LineHeight" Value="21" /><Setter Property="Foreground" Value="#454A52" /></Style>
+        <Style Selector="Border.diffLine.added"><Setter Property="Background" Value="#EAF7EC" /></Style>
+        <Style Selector="Border.diffLine.added TextBlock"><Setter Property="Foreground" Value="#1F6B37" /></Style>
+        <Style Selector="Border.diffLine.removed"><Setter Property="Background" Value="#FDEDEA" /></Style>
+        <Style Selector="Border.diffLine.removed TextBlock"><Setter Property="Foreground" Value="#9A3A2C" /></Style>
+        <Style Selector="Button.option"><Setter Property="Padding" Value="14,8" /><Setter Property="CornerRadius" Value="5" /><Setter Property="BorderBrush" Value="#17191C" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Background" Value="White" /><Setter Property="Foreground" Value="#17191C" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+        <Style Selector="Button.option.primary"><Setter Property="Background" Value="#17191C" /><Setter Property="Foreground" Value="White" /></Style>
+        <Style Selector="Button.option.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#2D3036" /><Setter Property="Foreground" Value="White" /></Style>
         <Style Selector="Border.pill.done"><Setter Property="Background" Value="#DFF2E3" /></Style>
         <Style Selector="Border.pill.done TextBlock"><Setter Property="Foreground" Value="#23733A" /></Style>
         <Style Selector="Border.pill.met"><Setter Property="Background" Value="#DFF2E3" /></Style>
@@ -849,7 +862,7 @@
                                                 <Button Classes="inboxRow" Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}">
                                                     <StackPanel Spacing="3">
                                                         <DockPanel>
-                                                            <Border DockPanel.Dock="Right" Classes="pill" Classes.needs="{Binding IsNeedsYou}" Classes.review="{Binding IsInReview}">
+                                                            <Border DockPanel.Dock="Right" Classes="pill" Classes.needs="{Binding IsNeedsYou}" Classes.review="{Binding IsInReview}" Classes.proposal="{Binding IsProposalRow}" Classes.asks="{Binding IsRequestRow}">
                                                                 <TextBlock Text="{Binding StateText}" />
                                                             </Border>
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -991,7 +1004,99 @@
                                                 </Grid>
                                             </Button>
 
-                                            <ContentControl IsVisible="{Binding IsExpanded}" Content="{Binding #Root.DataContext}" ContentTemplate="{StaticResource ExpandedRow}" />
+                                            <!-- a retro proposal or an Assistant request waiting in NEEDS ME -->
+                                            <Button IsVisible="{Binding IsWaitingRow}" Classes="tableRow" Classes.expanded="{Binding IsExpanded}"
+                                                    Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ExpandRowCommand}" CommandParameter="{Binding}">
+                                                <Grid ColumnDefinitions="64,*,140,130,210,58,54,66,48" Height="44">
+                                                    <TextBlock Grid.Column="0" Classes="mono cell" FontSize="11.5" Text="{Binding TicketId}" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" FontWeight="SemiBold" Text="{Binding Title}" />
+                                                    <TextBlock Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                        <Run Text="{Binding WaitingWho}" />
+                                                        <Run Classes="sub" Text="{Binding WaitingModel}" />
+                                                    </TextBlock>
+                                                    <Border Grid.Column="3" Classes="pill" Classes.proposal="{Binding IsProposalRow}" Classes.asks="{Binding IsRequestRow}" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding StateText}" />
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+
+                                            <ContentControl IsVisible="{Binding IsExpandedTicket}" Content="{Binding #Root.DataContext}" ContentTemplate="{StaticResource ExpandedRow}" />
+
+                                            <!-- expanded proposal (prototype: Debrief row) -->
+                                            <Border Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1">
+                                                <Border.IsVisible>
+                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                        <Binding Path="IsExpanded" />
+                                                        <Binding Path="IsWaitingRow" />
+                                                    </MultiBinding>
+                                                </Border.IsVisible>
+                                                <Panel>
+                                                    <Grid IsVisible="{Binding IsProposalRow}" ColumnDefinitions="*,300">
+                                                        <Border BorderBrush="#E4E6E9" BorderThickness="0,0,1,0" Padding="18,16">
+                                                            <StackPanel Spacing="10" DataContext="{Binding Proposal}" x:DataType="vm:ProposalViewModel">
+                                                                <TextBlock Classes="caps" Text="{Binding ChangeTarget}" />
+                                                                <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="0,8">
+                                                                    <ItemsControl ItemsSource="{Binding ChangeLines}">
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate x:DataType="vm:DiffLineViewModel">
+                                                                                <Border Classes="diffLine" Classes.added="{Binding IsAdded}" Classes.removed="{Binding IsRemoved}">
+                                                                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                                                                </Border>
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+                                                                </Border>
+                                                                <TextBlock Text="{Binding Reason}" TextWrapping="Wrap" Foreground="#454A52" LineHeight="20" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <DockPanel Grid.Column="1" Margin="16" DataContext="{Binding Proposal}" x:DataType="vm:ProposalViewModel">
+                                                            <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,6,*" Margin="0,12,0,0">
+                                                                <Button Classes="decide primary" HorizontalContentAlignment="Center" Content="{Binding AcceptLabel}" CommandParameter="{Binding}"
+                                                                        Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).AcceptProposalCommand}" />
+                                                                <Button Grid.Column="2" Classes="decide" HorizontalContentAlignment="Center" Content="Reject" CommandParameter="{Binding}"
+                                                                        Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectProposalCommand}" />
+                                                            </Grid>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Classes="caps" Text="EVIDENCE" />
+                                                                <ItemsControl ItemsSource="{Binding EvidenceCards}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="vm:EvidenceViewModel">
+                                                                            <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="10,9" Margin="0,0,0,8">
+                                                                                <StackPanel Spacing="2">
+                                                                                    <TextBlock FontWeight="Bold" Text="{Binding Title}" TextWrapping="Wrap" />
+                                                                                    <TextBlock IsVisible="{Binding HasNote}" Foreground="#454A52" Text="{Binding Note}" TextWrapping="Wrap" />
+                                                                                </StackPanel>
+                                                                            </Border>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </Grid>
+
+                                                    <!-- expanded Assistant request (prototype: a station that asks) -->
+                                                    <Grid IsVisible="{Binding IsRequestRow}" ColumnDefinitions="*,260">
+                                                        <Border BorderBrush="#E4E6E9" BorderThickness="0,0,1,0" Padding="18,16">
+                                                            <StackPanel Spacing="10" DataContext="{Binding Request}" x:DataType="vm:AssistantRequestViewModel">
+                                                                <TextBlock Classes="caps alert" Text="THE ASSISTANT ASKS" />
+                                                                <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding Summary}" TextWrapping="Wrap" />
+                                                                <TextBlock IsVisible="{Binding HasDetails}" Text="{Binding Details}" TextWrapping="Wrap" Foreground="#454A52" LineHeight="20" MaxWidth="640" HorizontalAlignment="Left" />
+                                                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                                                    <Button Classes="option primary" Content="Approve" CommandParameter="{Binding}"
+                                                                            Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ApproveRequestCommand}" />
+                                                                    <Button Classes="option" Content="Reject" CommandParameter="{Binding}"
+                                                                            Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectRequestCommand}" />
+                                                                </StackPanel>
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Margin="16" Spacing="8">
+                                                            <TextBlock Classes="caps" Text="OR" />
+                                                            <Button Classes="decide" Content="Answer in words via the Assistant" CommandParameter="{Binding}"
+                                                                    Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).AnswerInAssistantCommand}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Panel>
+                                            </Border>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>

@@ -4,7 +4,10 @@ using Galley.Core.Runs;
 
 namespace Galley.Desktop.ViewModels;
 
-/// <summary>A row in a project's plan: either a group header or a ticket.</summary>
+/// <summary>
+/// A row in a project's plan: a group header, a ticket, or something else waiting for the owner in NEEDS ME
+/// (prototype: a Debrief proposal or a question): a retro proposal or a request of the Assistant.
+/// </summary>
 public sealed class PlanRowViewModel : ObservableObject
 {
     private PlanRowViewModel(string key, string? header, PlanItem? item, string projectName)
@@ -21,26 +24,45 @@ public sealed class PlanRowViewModel : ObservableObject
     public static PlanRowViewModel ForTicket(PlanItem item, string projectName) =>
         new("ticket:" + item.TicketId, null, item, projectName);
 
+    public static PlanRowViewModel ForProposal(ProposalViewModel proposal, string projectName) =>
+        new($"proposal:{proposal.Retro.RetroId}:{proposal.Id}", null, null, projectName) { Proposal = proposal };
+
+    public static PlanRowViewModel ForRequest(AssistantRequestViewModel request, string projectName) =>
+        new("request:" + request.State.Request.RequestId, null, null, projectName) { Request = request };
+
+    public ProposalViewModel? Proposal { get; private init; }
+    public AssistantRequestViewModel? Request { get; private init; }
+
+    public bool IsProposalRow => Proposal is not null;
+    public bool IsRequestRow => Request is not null;
+    public bool IsWaitingRow => IsProposalRow || IsRequestRow;
+
     public string Key { get; }
     public string? Header { get; private set; }
     public PlanItem? Item { get; private set; }
     public string ProjectName { get; }
 
-    public bool IsHeader => Item is null;
+    public bool IsHeader => Header is not null;
 
     /// <summary>The "Needs me" group header is red, as in the prototype.</summary>
     public bool IsNeedsGroup => Header?.StartsWith("NEEDS", StringComparison.Ordinal) == true;
     public bool IsTicket => Item is not null;
 
-    public string TicketId => Item?.TicketId ?? "";
-    public string Title => Item?.Title ?? "";
+    public string TicketId => Item?.TicketId ?? Proposal?.Id ?? Request?.State.Request.TicketId
+        ?? (Request?.State.Request.Action == Galley.Core.Events.AssistantAction.DraftTicket ? "new" : "");
+    public string Title => Item?.Title
+        ?? (Proposal is { } p ? "Retro proposes: " + p.Title : Request?.Summary ?? "");
+
+    /// <summary>Who waits: the retro (and its model) or the Assistant.</summary>
+    public string WaitingWho => IsProposalRow ? "retro" : IsRequestRow ? "assistant" : "";
+    public string WaitingModel => Proposal?.Retro.Finished?.Model ?? Proposal?.LayerText ?? "";
 
     public string StateText => Item?.State switch
     {
         TicketState.NeedsYou => "needs you",
         TicketState.InReview => Item.PullRequestNumber is { } n ? $"PR #{n}" : "PR open",
         { } state => state.ToString().ToLowerInvariant(),
-        null => "",
+        null => IsProposalRow ? "proposal" : IsRequestRow ? "asks you" : "",
     };
 
     public bool IsNeedsYou => Item?.State == TicketState.NeedsYou;
@@ -71,12 +93,16 @@ public sealed class PlanRowViewModel : ObservableObject
     /// <summary>The expanded row: its review, live output or result opens right under it.</summary>
     public bool IsExpanded { get; private set; }
 
+    /// <summary>A ticket's expansion is the selected ticket's review; waiting rows have their own panels.</summary>
+    public bool IsExpandedTicket => IsExpanded && IsTicket;
+
     public void SetExpanded(bool expanded)
     {
         if (expanded != IsExpanded)
         {
             IsExpanded = expanded;
             OnPropertyChanged(nameof(IsExpanded));
+            OnPropertyChanged(nameof(IsExpandedTicket));
         }
     }
 

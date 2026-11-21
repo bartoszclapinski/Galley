@@ -52,13 +52,59 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    /// <summary>The open retro proposal or Assistant request in NEEDS ME; while one is open, the ticket's panel is closed.</summary>
+    private string? _expandedWaitingKey;
+
     [RelayCommand]
     private void ExpandRow(PlanRowViewModel? row)
     {
-        if (row is { IsTicket: true })
+        if (row is { IsWaitingRow: true })
         {
+            _expandedWaitingKey = _expandedWaitingKey == row.Key ? null : row.Key;
+            SyncExpanded();
+        }
+        else if (row is { IsTicket: true })
+        {
+            _expandedWaitingKey = null;
+            if (SelectedRow == row)
+            {
+                SyncExpanded();
+            }
+
             SelectedRow = row;
         }
+    }
+
+    /// <summary>Retro proposals still to decide (latest retro only) and pending Assistant requests about the project.</summary>
+    private List<PlanRowViewModel> WaitingRows(ProjectViewModel project)
+    {
+        var rows = new List<PlanRowViewModel>();
+        if (_retros.Latest(project.Path) is { Finished: { Error: null } finished } retro)
+        {
+            rows.AddRange(finished.Proposals.Where(p => !retro.Decisions.ContainsKey(p.Id))
+                .Select(p => PlanRowViewModel.ForProposal(new ProposalViewModel(retro, p, null), project.Name)));
+        }
+
+        rows.AddRange(_assistant.Conversations
+            .SelectMany(c => c.Requests)
+            .Where(r => r.IsPending && r.Request.Project is { } path && Galley.Core.Projects.ProjectPaths.Same(path, project.Path))
+            .OrderBy(r => r.Request.OccurredAt)
+            .Select(r => PlanRowViewModel.ForRequest(new AssistantRequestViewModel(r), project.Name)));
+        return rows;
+    }
+
+    /// <summary>Answering a request in words: the Assistant panel opens on its conversation.</summary>
+    [RelayCommand]
+    private void AnswerInAssistant(PlanRowViewModel? row)
+    {
+        if (row?.Request is not { } request)
+        {
+            return;
+        }
+
+        IsAssistantOpen = true;
+        ConversationId = request.State.Request.RunId;
+        RefreshAssistant();
     }
 
     /// <summary>New tickets are drafted with the Assistant (it writes the intent with you).</summary>
@@ -79,9 +125,14 @@ public sealed partial class MainWindowViewModel
 
     private void SyncExpanded()
     {
+        if (_expandedWaitingKey is not null && SelectedProject?.Rows.Any(r => r.Key == _expandedWaitingKey) != true)
+        {
+            _expandedWaitingKey = null; // decided, or another project: back to the selected ticket
+        }
+
         foreach (var row in SelectedProject?.Rows ?? [])
         {
-            row.SetExpanded(row == SelectedRow);
+            row.SetExpanded(_expandedWaitingKey is null ? row == SelectedRow : row.Key == _expandedWaitingKey);
         }
 
         foreach (var name in (string[])[nameof(StepLines), nameof(OutputLines), nameof(IsSelectedPlanned), nameof(IsSelectedRunning), nameof(IsSelectedFinished),

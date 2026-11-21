@@ -33,7 +33,14 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
     public IReadOnlyList<TicketFile> TicketFiles { get; set; } = [];
 
     public int Running => Items.Count(i => i.State == TicketState.Running);
-    public int NeedsYou => Items.Count(i => i.State is TicketState.NeedsYou or TicketState.InReview);
+    /// <summary>Tickets waiting for a decision (a review or a pull request).</summary>
+    public int TicketsNeedingYou => Items.Count(i => i.State is TicketState.NeedsYou or TicketState.InReview);
+
+    /// <summary>Retro proposals and Assistant requests waiting for the owner.</summary>
+    public int WaitingCount { get; private set; }
+
+    /// <summary>Everything in NEEDS ME (prototype: questions, results, proposals).</summary>
+    public int NeedsYou => TicketsNeedingYou + WaitingCount;
     public int Done => Items.Count(i => i.State == TicketState.Done);
     public int Planned => Items.Count(i => i.State == TicketState.Planned);
     public int Failed => Items.Count(i => i.State is TicketState.Failed or TicketState.Stopped or TicketState.Abandoned);
@@ -154,21 +161,26 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
     }
 
     /// <summary>Rebuilds the plan, reusing row objects so the selection survives refreshes.</summary>
-    public void SetPlan(IReadOnlyList<PlanItem> items, decimal costTodayUsd)
+    /// <param name="waiting">Retro proposals and Assistant requests: they open the NEEDS ME group.</param>
+    public void SetPlan(IReadOnlyList<PlanItem> items, decimal costTodayUsd, IReadOnlyList<PlanRowViewModel>? waiting = null)
     {
         Items = items;
         CostTodayUsd = costTodayUsd;
+        waiting ??= [];
+        WaitingCount = waiting.Count;
 
         var wanted = new List<(string Key, string? Header, PlanItem? Item)>();
         foreach (var (title, states) in Groups)
         {
             var group = items.Where(i => states.Contains(i.State)).ToList();
-            if (group.Count == 0)
+            var extra = states.Contains(TicketState.NeedsYou) ? waiting : [];
+            if (group.Count + extra.Count == 0)
             {
                 continue;
             }
 
-            wanted.Add(("header:" + title, $"{title.ToUpperInvariant()} · {group.Count}", null));
+            wanted.Add(("header:" + title, $"{title.ToUpperInvariant()} · {group.Count + extra.Count}", null));
+            wanted.AddRange(extra.Select(w => (w.Key, (string?)null, (PlanItem?)null)));
             var ordered = states.Contains(TicketState.Planned)
                 ? group.OrderBy(i => i.TicketId, StringComparer.OrdinalIgnoreCase)
                 : states.Contains(TicketState.Done)
@@ -177,11 +189,25 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
             wanted.AddRange(ordered.Select(i => ("ticket:" + i.TicketId, (string?)null, (PlanItem?)i)));
         }
 
+        var fresh = waiting.ToDictionary(w => w.Key);
         if (wanted.Select(w => w.Key).SequenceEqual(Rows.Select(r => r.Key)))
         {
             for (var i = 0; i < wanted.Count; i++)
             {
-                Rows[i].Update(wanted[i].Header, wanted[i].Item);
+                if (fresh.TryGetValue(wanted[i].Key, out var waitingRow))
+                {
+                    if (Equals(Rows[i].Proposal, waitingRow.Proposal) && Equals(Rows[i].Request, waitingRow.Request))
+                    {
+                        continue; // unchanged: keep the row (and its expanded panel) as it is
+                    }
+
+                    waitingRow.SetExpanded(Rows[i].IsExpanded);
+                    Rows[i] = waitingRow; // a proposal or request carries its own data: take the new one
+                }
+                else
+                {
+                    Rows[i].Update(wanted[i].Header, wanted[i].Item);
+                }
             }
         }
         else
@@ -190,6 +216,12 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
             Rows.Clear();
             foreach (var (key, header, item) in wanted)
             {
+                if (fresh.TryGetValue(key, out var waitingRow))
+                {
+                    Rows.Add(waitingRow);
+                    continue;
+                }
+
                 if (existing.TryGetValue(key, out var row))
                 {
                     row.Update(header, item);

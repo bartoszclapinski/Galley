@@ -124,6 +124,44 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Retro_proposals_and_assistant_requests_wait_in_needs_me_until_decided()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1", "T-2");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        _log.Add(new RetroStarted { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", RunIds = ["r1"] });
+        _log.Add(new RetroFinished
+        {
+            RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", Model = "opus",
+            Causes = [new FailureCause { RunId = "r1", TicketId = "T-1", Cause = FailureCauseKind.MissingContext, Note = "did not know the API" }],
+            Proposals = [new RetroProposal { Id = "P1", Title = "Describe the API", Layer = ProposalLayer.Process, Change = "Link the API docs in tickets.", Evidence = ["r1"] }],
+        });
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-1", Action = AssistantAction.StartRun, Project = Api, TicketId = "T-2", Agent = "claude-code", Summary = "Start T-2" });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+
+        var rows = vm.SelectedProject.Rows;
+        Assert.Equal(["NEEDS ME · 3", "P1", "T-2", "T-1"], rows.Take(4).Select(r => r.IsHeader ? r.Header : r.TicketId));
+        var proposal = rows[1];
+        Assert.Equal(("Retro proposes: Describe the API", "proposal"), (proposal.Title, proposal.StateText));
+        Assert.Equal("T-1 · missing_context", Assert.Single(proposal.Proposal!.EvidenceCards).Title);
+        Assert.Equal("asks you", rows[2].StateText);
+        Assert.Equal(3, vm.SelectedProject.NeedsYou);
+        Assert.Contains(vm.NeedsYouRows, r => r.Key == proposal.Key); // also on All projects
+
+        vm.ExpandRowCommand.Execute(proposal);
+        Assert.True(proposal.IsExpanded);
+        Assert.False(rows.Single(r => r.TicketId == "T-1" && r.IsTicket).IsExpanded); // one panel at a time
+
+        var request = rows[2].Request;
+        await vm.RejectProposalCommand.ExecuteAsync(proposal.Proposal);
+        await vm.RejectRequestCommand.ExecuteAsync(request);
+        await vm.RefreshAsync();
+        Assert.Equal(["NEEDS ME · 1", "T-1"], vm.SelectedProject.Rows.Take(2).Select(r => r.IsHeader ? r.Header : r.TicketId));
+        Assert.True(vm.SelectedProject.Rows[1].IsExpanded); // back to the selected ticket
+    }
+
+    [Fact]
     public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
     {
         Tickets(Api, "T-1");

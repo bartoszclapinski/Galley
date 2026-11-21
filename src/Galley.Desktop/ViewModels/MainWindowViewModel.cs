@@ -250,13 +250,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void Open(PlanRowViewModel? row)
     {
-        if (row?.Item is null || Projects.FirstOrDefault(p => p.Name == row.ProjectName) is not { } project)
+        if (row is null || row.IsHeader || Projects.FirstOrDefault(p => p.Name == row.ProjectName) is not { } project)
         {
             return;
         }
 
         SelectedProject = project;
+        if (row.IsWaitingRow)
+        {
+            _expandedWaitingKey = row.Key;
+            SyncExpanded();
+            return;
+        }
+
+        _expandedWaitingKey = null;
         SelectedRow = project.Rows.FirstOrDefault(r => r.Key == row.Key);
+        SyncExpanded();
     }
 
     /// <summary>Adds a folder as a project (its git repository root). Returns an error message, or null.</summary>
@@ -420,7 +429,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             foreach (var project in Projects)
             {
                 var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path)).ToList();
-                project.SetPlan(Plan.Build(project.TicketFiles, runs, _isHostAlive), CostSummary.Of(runs, now, zone).TodayUsd);
+                project.SetPlan(Plan.Build(project.TicketFiles, runs, _isHostAlive), CostSummary.Of(runs, now, zone).TodayUsd, WaitingRows(project));
                 project.SetCard(now, _config.DailyBudgetUsd);
             }
         }
@@ -442,6 +451,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         NeedsYouRows.Clear();
         foreach (var project in Projects)
         {
+            foreach (var waiting in project.Rows.Where(r => r.IsWaitingRow))
+            {
+                NeedsYouRows.Add(waiting);
+            }
+
             foreach (var item in project.Items.Where(i => i.State is TicketState.NeedsYou or TicketState.InReview).OrderByDescending(i => i.LatestRun?.FinishedAt))
             {
                 NeedsYouRows.Add(PlanRowViewModel.ForTicket(item, project.Name));

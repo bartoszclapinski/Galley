@@ -39,6 +39,43 @@ public sealed record ProposalViewModel(RetroSummary Retro, RetroProposal Proposa
         _ => "Rejected",
     };
 
+    /// <summary>The expanded row's heading (prototype: CHANGE TO recipes/…).</summary>
+    public string ChangeTarget => Proposal.Layer switch
+    {
+        ProposalLayer.Instructions => "CHANGE TO .galley/instructions.md",
+        ProposalLayer.Settings => "CHANGE TO projects.json",
+        _ => "CHANGE TO THE PROCESS",
+    };
+
+    /// <summary>The change as lines: added instructions in green, a setting as + or −, a process change as text.</summary>
+    public IReadOnlyList<DiffLineViewModel> ChangeLines => Proposal switch
+    {
+        { Layer: ProposalLayer.Settings, Setting: { } s } => [new(s.Op == "remove" ? $"- {s.Key}: {s.Value}" : $"+ {s.Key}: {s.Value}", s.Op == "remove" ? DiffLineKind.Removed : DiffLineKind.Added)],
+        { Layer: ProposalLayer.Instructions } => Lines(Proposal.Change).Select(l => new DiffLineViewModel("+ " + l, DiffLineKind.Added)).ToList(),
+        _ => Lines(Proposal.Change).Select(l => new DiffLineViewModel(l, DiffLineKind.Context)).ToList(),
+    };
+
+    private static IEnumerable<string> Lines(string text) => text.ReplaceLineEndings("\n").Split('\n');
+
+    /// <summary>Why: the cause it addresses and the effect it should have.</summary>
+    public string Reason => string.Join(" ", new[]
+    {
+        Proposal.Cause is { } cause ? $"Addresses {MainWindowViewModel.Snake(cause)}." : null,
+        Proposal.Layer == ProposalLayer.Settings ? Proposal.Change : null,
+        Proposal.ExpectedEffect is { Length: > 0 } effect ? "Expected: " + effect : null,
+        Proposal.WeakEvidence ? "Backed by fewer than two runs." : null,
+    }.Where(x => x is not null));
+
+    /// <summary>The runs behind it (prototype: EVIDENCE cards): the ticket and what went wrong there.</summary>
+    public IReadOnlyList<EvidenceViewModel> EvidenceCards => Proposal.Evidence.Select(runId =>
+    {
+        var causes = Retro.Finished?.Causes.Where(c => c.RunId == runId).ToList() ?? [];
+        var ticket = causes.FirstOrDefault()?.TicketId;
+        return new EvidenceViewModel(
+            (ticket ?? runId) + (causes.Count > 0 ? " · " + string.Join(", ", causes.Select(c => MainWindowViewModel.Snake(c.Cause)).Distinct()) : ""),
+            string.Join(" ", causes.Select(c => c.Note).Where(n => !string.IsNullOrWhiteSpace(n))));
+    }).ToList();
+
     /// <summary>What accepting does, so the button says it.</summary>
     public string AcceptLabel => Proposal.Layer switch
     {
@@ -46,6 +83,12 @@ public sealed record ProposalViewModel(RetroSummary Retro, RetroProposal Proposa
         ProposalLayer.Settings => "Apply setting",
         _ => "Accept",
     };
+}
+
+/// <summary>A run behind a proposal: which ticket, and what went wrong.</summary>
+public sealed record EvidenceViewModel(string Title, string Note)
+{
+    public bool HasNote => Note.Length > 0;
 }
 
 /// <summary>The project's retro: run one, read its causes and proposals, accept or reject each.</summary>
