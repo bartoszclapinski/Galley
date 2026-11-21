@@ -289,9 +289,9 @@ public sealed partial class MainWindowViewModel
 
     private string? NoteOrNull() => string.IsNullOrWhiteSpace(DecisionNote) ? null : DecisionNote.Trim();
 
-    private async Task RequestAsync(bool confirm, Func<string> question, Func<Task> action)
+    private async Task RequestAsync(bool confirm, Func<string> question, Func<Task> action, bool needsTicket = true)
     {
-        if (IsBusy || Ticket is null)
+        if (IsBusy || needsTicket && Ticket is null)
         {
             return;
         }

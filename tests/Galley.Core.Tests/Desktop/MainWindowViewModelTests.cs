@@ -275,6 +275,58 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_retro_panel_starts_a_retro_on_new_runs_and_shows_its_proposals()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        Run("r2", Api, "T-1", RunOutcome.Failed);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+
+        vm.OpenRetroCommand.Execute(null);
+        Assert.True(vm.IsRetroOpen);
+        Assert.False(vm.ShowTicket);
+        Assert.Equal("2 finished runs since the last retro.", vm.RetroMaterial);
+        Assert.True(vm.CanStartRetro);
+
+        vm.StartRetroCommand.Execute(null);
+        var request = Assert.Single(_launcher.Retros);
+        Assert.Equal((Api, "claude-code", "opus"), (request.ProjectPath, request.Agent, request.Model));
+        Assert.Equal(["retro", "--cwd", Api, "--agent", "claude-code", "--model", "opus", "--budget", "2.00"], request.Arguments);
+
+        _log.Add(new RetroStarted { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", Model = "opus", RunIds = ["r1", "r2"], HostProcessId = Environment.ProcessId });
+        _log.Add(new RetroFinished
+        {
+            RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", Model = "claude-opus-5-5", CostUsd = 0.3m, Summary = "Refusals.",
+            Causes = [new FailureCause { RunId = "r2", TicketId = "T-1", Cause = FailureCauseKind.Environment, Note = "git refused" }],
+            Proposals =
+            [
+                new RetroProposal { Id = "P1", Title = "One command per call", Layer = ProposalLayer.Instructions, Change = "- One command per call.", Evidence = ["r1", "r2"] },
+                new RetroProposal { Id = "P2", Title = "Allow git log", Layer = ProposalLayer.Settings, Change = "", Evidence = ["r2"],
+                    Setting = new SettingChange { Key = "allow", Op = "add", Value = "Bash(git log:*)" } },
+            ],
+        });
+        await vm.RefreshAsync();
+
+        Assert.StartsWith("Retro 20 Nov", vm.RetroHeader);
+        Assert.Equal("environment ×1", Assert.Single(vm.RetroCauses).Header);
+        Assert.Equal(["Accept → ticket", "Apply setting"], vm.RetroProposals.Select(p => p.AcceptLabel));
+        Assert.Equal("No finished runs since the last retro.", vm.RetroMaterial);
+        Assert.False(vm.CanStartRetro);
+
+        await vm.AcceptProposalCommand.ExecuteAsync(vm.RetroProposals[0]); // creates a ticket, no question
+        Assert.True(File.Exists(Path.Combine(Api, ".galley", "tickets", "R-001.md")));
+        Assert.StartsWith("Accepted · Created ticket R-001", vm.RetroProposals[0].StatusText);
+
+        await vm.AcceptProposalCommand.ExecuteAsync(vm.RetroProposals[1]); // edits projects.json: asks first
+        Assert.Contains("add allow Bash(git log:*)", vm.ConfirmText);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal(["Bash(git log:*)"], (await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single().Allow);
+        Assert.False(vm.RetroProposals[1].IsOpen);
+    }
+
+    [Fact]
     public async Task Agents_come_from_the_project_and_cursor_runs_are_not_held_by_the_usd_budget()
     {
         Tickets(Api, "T-1");
@@ -580,6 +632,10 @@ public sealed class MainWindowViewModelTests : IDisposable
         public List<LaunchRequest> Started { get; } = [];
 
         public void Start(LaunchRequest request, Action<string> onEarlyExit) => Started.Add(request);
+
+        public List<RetroLaunchRequest> Retros { get; } = [];
+
+        public void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit) => Retros.Add(request);
     }
 
     private sealed class ListEventLog : IEventLog

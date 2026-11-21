@@ -60,6 +60,14 @@ public sealed record RunSummary
 
     /// <summary>The reviewer's verdict on this run.</summary>
     public ReviewFinished? Review { get; init; }
+
+    public string? InstructionsVersion { get; init; }
+
+    /// <summary>Distinct failed tool calls (first lines, at most <see cref="RunsProjection.MaxToolErrors"/>), e.g. refused commands.</summary>
+    public IReadOnlyList<string> ToolErrors { get; init; } = [];
+
+    /// <summary>All failed tool calls, counted.</summary>
+    public int ToolErrorCount { get; init; }
 }
 
 /// <summary>
@@ -68,6 +76,8 @@ public sealed record RunSummary
 /// </summary>
 public sealed class RunsProjection
 {
+    public const int MaxToolErrors = 8;
+
     private readonly Dictionary<string, RunSummary> _runs = [];
 
     private readonly Dictionary<string, LimitsReported> _limits = [];
@@ -127,6 +137,7 @@ public sealed class RunsProjection
                 BaseRef = w.BaseRef,
                 BaseCommit = w.BaseCommit,
                 BaseBranch = w.BaseBranch,
+                InstructionsVersion = w.InstructionsVersion,
             },
             BaseBranchMerged m => run with { BaseMergeConflicts = m.Conflicts },
             BranchPushed => run with { PushedAt = e.OccurredAt },
@@ -145,6 +156,13 @@ public sealed class RunsProjection
                 Deletions = c.Deletions,
             },
             ToolCall => run with { ToolCalls = run.ToolCalls + 1 },
+            ToolResult { IsError: true } r => run with
+            {
+                ToolErrorCount = run.ToolErrorCount + 1,
+                ToolErrors = run.ToolErrors.Count >= MaxToolErrors || run.ToolErrors.Contains(ToolInput.FirstLine(r.Output))
+                    ? run.ToolErrors
+                    : [.. run.ToolErrors, ToolInput.FirstLine(r.Output)],
+            },
             StopRequested => run with { StopRequested = run.Status == RunStatus.Running },
             UsageReported u => run with { Turns = u.Turns, CostUsd = u.CostUsd, Tokens = u.InputTokens + u.OutputTokens },
             RunFinished f => run with

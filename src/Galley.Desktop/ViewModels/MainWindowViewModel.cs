@@ -88,10 +88,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // ── Selected ticket ───────────────────────────────────────────────────────
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasTicket), nameof(TicketIntent), nameof(HasIntent), nameof(TicketSource))]
+    [NotifyPropertyChangedFor(nameof(HasTicket), nameof(TicketIntent), nameof(HasIntent), nameof(TicketSource), nameof(ShowTicket))]
     public partial PlanRowViewModel? SelectedRow { get; set; }
 
     public bool HasTicket => SelectedRow is { IsTicket: true };
+
+    /// <summary>The right column shows the selected ticket, unless the project's retro is open.</summary>
+    public bool ShowTicket => HasTicket && !IsRetroOpen;
     public IReadOnlyList<IntentLineViewModel> TicketIntent => IntentLineViewModel.Of(SelectedRow?.Item);
     public bool HasIntent => TicketIntent.Count > 0;
     public string TicketSource => SelectedRow?.Item?.SourcePath ?? "ticket file not found; known from its runs";
@@ -302,6 +305,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await SyncPullRequestsAsync();
             await LoadChangesAsync();
             NotifyReview();
+            RefreshRetro();
             OnPropertyChanged(nameof(StartBlockedReason));
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
@@ -473,6 +477,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        if (newValue is not null && newValue.Key != _selectedRowKey)
+        {
+            IsRetroOpen = false; // picking a ticket shows the ticket
+        }
+
         if (newValue?.Key != _selectedRowKey)
         {
             // Another ticket: prefill run settings from its project, forget the half-made decision.
@@ -546,6 +555,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <returns>True when a line was added to the selected run.</returns>
     private bool Apply(StoredEvent stored)
     {
+        _retros.Apply(stored);
         var summary = _projection.Apply(stored);
         if (summary is null)
         {

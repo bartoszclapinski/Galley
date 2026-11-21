@@ -23,6 +23,9 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(CheckFinished), "check_finished")]
 [JsonDerivedType(typeof(ReviewFinished), "review_finished")]
 [JsonDerivedType(typeof(TicketDecided), "ticket_decided")]
+[JsonDerivedType(typeof(RetroStarted), "retro_started")]
+[JsonDerivedType(typeof(RetroFinished), "retro_finished")]
+[JsonDerivedType(typeof(RetroDecided), "retro_decided")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
 {
@@ -66,6 +69,9 @@ public sealed record WorktreeCreated : RunEvent
 
     /// <summary>True when a later round reuses the worktree of an earlier run.</summary>
     public bool Reused { get; init; }
+
+    /// <summary>Version (content hash) of the project's .galley/instructions.md the agent got; null = none.</summary>
+    public string? InstructionsVersion { get; init; }
 }
 
 /// <summary>The agent process is up and reported its session details.</summary>

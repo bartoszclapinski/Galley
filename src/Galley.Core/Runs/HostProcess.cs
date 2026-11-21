@@ -6,18 +6,21 @@ namespace Galley.Core.Runs;
 /// <summary>Checks whether the Galley process that started a run is still alive.</summary>
 public static class HostProcess
 {
-    public static bool IsAlive(RunSummary run)
+    public static bool IsAlive(RunSummary run) => IsAlive(run.HostProcessId, run.StartedAt);
+
+    /// <summary>Whether process <paramref name="pid"/> is alive and was already running at <paramref name="startedAt"/>.</summary>
+    public static bool IsAlive(int? pid, DateTimeOffset startedAt)
     {
-        if (run.HostProcessId is not { } pid)
+        if (pid is null)
         {
-            return true; // older runs did not record their host; do not guess
+            return true; // older records did not note their host; do not guess
         }
 
         try
         {
-            using var process = Process.GetProcessById(pid);
+            using var process = Process.GetProcessById(pid.Value);
             // A process started after the run cannot be its host: the id was reused.
-            return !process.HasExited && process.StartTime.ToUniversalTime() <= run.StartedAt.UtcDateTime.AddSeconds(1);
+            return !process.HasExited && process.StartTime.ToUniversalTime() <= startedAt.UtcDateTime.AddSeconds(1);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
         {

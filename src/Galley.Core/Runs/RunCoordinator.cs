@@ -111,8 +111,10 @@ public sealed class RunCoordinator(
             yield break;
         }
 
+        var (instructions, instructionsVersion) = ProjectInstructions.Read(workspace.Path);
         yield return await RecordAsync(new WorktreeCreated
         {
+            InstructionsVersion = instructionsVersion,
             RunId = runId,
             RepositoryRoot = workspace.RepositoryRoot,
             Path = workspace.Path,
@@ -160,7 +162,7 @@ public sealed class RunCoordinator(
             var request = new AgentRunRequest
             {
                 RunId = runId,
-                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check),
+                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions),
                 WorkingDirectory = workspace.Path,
                 Model = settings.Model,
                 MaxBudgetUsd = settings.MaxBudgetUsd,
@@ -266,7 +268,7 @@ public sealed class RunCoordinator(
                 }
 
                 if (settings.ReviewModel is { } reviewModel && !stop.IsCancellationRequested
-                    && await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, stop.Token) is { } review)
+                    && await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, stop.Token) is { } review)
                 {
                     yield return await RecordAsync(review);
                 }
@@ -284,12 +286,20 @@ public sealed class RunCoordinator(
         }
     }
 
-    public static string BuildPrompt(Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null)
+    public static string BuildPrompt(
+        Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null, string? instructions = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are working on ticket {ticket.Id}: {ticket.Title}")
             .AppendLine()
             .AppendLine(ticket.Body);
+
+        if (!string.IsNullOrWhiteSpace(instructions))
+        {
+            prompt.AppendLine()
+                .AppendLine($"The project's instructions for agents ({ProjectInstructions.RelativePath}); follow them:")
+                .AppendLine(instructions.Trim());
+        }
 
         if (resume is not null)
         {
@@ -360,7 +370,7 @@ public sealed class RunCoordinator(
     /// budget, never more. Returns null when there is nothing to review or the run was stopped.
     /// </summary>
     private async Task<ReviewFinished?> ReviewAsync(
-        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal budget, CheckFinished? check, CancellationToken stop)
+        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal budget, CheckFinished? check, string? instructions, CancellationToken stop)
     {
         if (budget < IntentReview.MinBudgetUsd)
         {
@@ -386,7 +396,7 @@ public sealed class RunCoordinator(
         var request = new AgentRunRequest
         {
             RunId = runId,
-            Prompt = IntentReview.BuildPrompt(ticket, diff, check),
+            Prompt = IntentReview.BuildPrompt(ticket, diff, check, instructions),
             WorkingDirectory = workspace.Path,
             Model = model,
             MaxBudgetUsd = budget,

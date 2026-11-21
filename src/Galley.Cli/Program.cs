@@ -1,7 +1,5 @@
 ﻿using System.Globalization;
 using System.Text;
-using Galley.Agents.ClaudeCode;
-using Galley.Agents.Cursor;
 using Galley.Cli;
 using Galley.Core;
 using Galley.Core.Agents;
@@ -14,10 +12,16 @@ using Galley.Core.Tickets;
 
 Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+if (args.Length >= 1 && args[0] == "retro")
+{
+    return await RetroCommand.RunAsync(args[1..]);
+}
+
 if (args.Length < 2 || args[0] != "run")
 {
     Console.Error.WriteLine("""
         usage: galley run <ticket.md> [<ticket.md> ...] [options]
+               galley retro [options]   (see galley retro --help)
 
         Each ticket runs in its own git worktree on its own branch (galley/<run-id>);
         several tickets run in parallel. Your working directory and branches stay untouched.
@@ -137,16 +141,7 @@ foreach (var name in (string[])[agent, reviewAgent])
     }
 }
 
-IAgentAdapter Adapter(string name)
-{
-    if (name == AgentNames.Cursor)
-    {
-        return new CursorAdapter(new CursorOptions { ExecutablePath = config.CursorCli ?? "agent", AllowedTools = options.ExtraTools });
-    }
-
-    var claudeOptions = new ClaudeCodeOptions();
-    return new ClaudeCodeAdapter(claudeOptions with { AllowedTools = [.. claudeOptions.AllowedTools, .. options.ExtraTools] });
-}
+IAgentAdapter Adapter(string name) => AgentFactory.Create(name, config, options.ExtraTools);
 
 var timeLimitMinutes = options.TimeLimitMinutes ?? project?.TimeLimitMinutes ?? (AgentNames.ReportsCost(agent) ? null : 20);
 

@@ -38,6 +38,24 @@ public interface IRunLauncher
     /// record anything (e.g. bad arguments), <paramref name="onEarlyExit"/> gets the reason.
     /// </summary>
     void Start(LaunchRequest request, Action<string> onEarlyExit);
+
+    /// <summary>Starts <c>galley retro</c> for a project in the background, like a run.</summary>
+    void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit);
+}
+
+/// <summary>A retro of one project's recent runs.</summary>
+public sealed record RetroLaunchRequest
+{
+    public required string ProjectPath { get; init; }
+    public required string Agent { get; init; }
+    public required string Model { get; init; }
+    public required decimal BudgetUsd { get; init; }
+
+    public IReadOnlyList<string> Arguments =>
+    [
+        "retro", "--cwd", ProjectPath, "--agent", Agent, "--model", Model,
+        "--budget", BudgetUsd.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    ];
 }
 
 /// <summary>
@@ -46,17 +64,25 @@ public interface IRunLauncher
 /// </summary>
 public sealed class ProcessRunLauncher : IRunLauncher
 {
-    public void Start(LaunchRequest request, Action<string> onEarlyExit)
+    public void Start(LaunchRequest request, Action<string> onEarlyExit) =>
+        StartCli(request.ProjectPath, BuildArguments(request),
+            () => onEarlyExit($"galley run could not start {Path.GetFileName(request.TicketPath)} (exit code 2). Try the same command in a terminal to see why."));
+
+    public void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit) =>
+        StartCli(request.ProjectPath, request.Arguments,
+            () => onEarlyExit("galley retro could not start (exit code 2). Try the same command in a terminal to see why."));
+
+    private static void StartCli(string workingDirectory, IEnumerable<string> arguments, Action onBadStart)
     {
         var (fileName, prefix) = LocateCli();
         var info = new ProcessStartInfo(fileName)
         {
-            WorkingDirectory = request.ProjectPath,
+            WorkingDirectory = workingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
 
-        foreach (var arg in prefix.Concat(BuildArguments(request)))
+        foreach (var arg in prefix.Concat(arguments))
         {
             info.ArgumentList.Add(arg);
         }
@@ -64,10 +90,10 @@ public sealed class ProcessRunLauncher : IRunLauncher
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         process.Exited += (_, _) =>
         {
-            // Exit code 2 = galley could not start the run (bad arguments, unreadable ticket); nothing reached the log.
+            // Exit code 2 = galley could not start (bad arguments, unreadable ticket); nothing reached the log.
             if (process.ExitCode == 2)
             {
-                onEarlyExit($"galley run could not start {Path.GetFileName(request.TicketPath)} (exit code 2). Try the same command in a terminal to see why.");
+                onBadStart();
             }
 
             process.Dispose();
