@@ -166,8 +166,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         { SourcePath: null } => "The ticket file is gone; only its past runs remain.",
         { State: TicketState.Running } => "This ticket is already running.",
         _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project to run its tickets.",
-        _ when SpendsUsd && _costTodayUsd >= _config.DailyBudgetUsd => $"Today's budget ({Money(_config.DailyBudgetUsd)}) is used up. Raise daily_budget_usd in projects.json, or run on Cursor's plan.",
         _ when !TryParseBudget(StartBudget, out _) => "Budget must be a positive amount in USD, e.g. 1.00.",
+        _ when BudgetRefusal(PlannedRunUsd) is { } overBudget => overBudget,
         _ => null,
     };
 
@@ -323,6 +323,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SyncTicketRuns();
             await SyncPullRequestsAsync();
             await LoadChangesAsync();
+            DropStaleQuestion();
             NotifyReview();
             RefreshRetro();
             RefreshEvaluation();
@@ -641,7 +642,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     private static bool TryParseBudget(string text, out decimal budget) =>
-        decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out budget) && budget > 0;
+        Usd.TryParse(text, out budget);
 
     private static string Money(decimal usd) => "$" + usd.ToString("0.00", CultureInfo.InvariantCulture);
 }

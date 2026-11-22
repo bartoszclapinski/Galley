@@ -158,6 +158,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        CancelConfirm(); // a question about one proposal must not stay open under another
         _expandedRetroKey = _expandedRetroKey == row.Key ? null : row.Key;
         foreach (var r in PendingRetroRows.Concat(DecidedRetroRows))
         {
@@ -287,8 +288,7 @@ public sealed partial class MainWindowViewModel
             : fresh == 0 ? "Nothing new to look at."
             : !project.IsRegistered ? "Add this repository as a project first."
             : !TryParseBudget(RetroBudget, out _) ? "Budget must be a positive amount in USD."
-            : AgentNames.ReportsCost(RetroAgent) && _costTodayUsd >= _config.DailyBudgetUsd ? "Today's budget is used up."
-            : null;
+            : BudgetRefusal(TryParseBudget(RetroBudget, out var retroBudget) ? DailyBudget.Planned(retroBudget, RetroAgent, null) : 0);
 
         var key = latest is null ? null : $"{project.Path}|{latest.RetroId}|{latest.Finished?.OccurredAt}|{_retros.Retros.Sum(r => r.Decisions.Count)}|{running}";
         if (key == _retroKey)

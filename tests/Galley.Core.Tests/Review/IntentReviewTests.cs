@@ -58,16 +58,19 @@ public sealed class IntentReviewTests
     }
 
     [Theory]
-    [InlineData("haiku", null, "sonnet")]
-    [InlineData("claude-haiku-4-5", null, "sonnet")]
+    [InlineData("haiku", null, "opus")]
+    [InlineData("claude-haiku-4-5", null, "opus")]
     [InlineData("sonnet", null, "opus")]
-    [InlineData("opus", null, "sonnet")]
-    [InlineData(null, null, "sonnet")]
-    [InlineData("haiku", "opus", "opus")]
+    [InlineData("claude-sonnet-5-5@high", null, "opus")]
+    [InlineData("claude-fable-5-2", null, "opus")]
+    [InlineData("opus", null, "claude-fable-5-2")] // never a weaker model judging a stronger one
+    [InlineData("claude-opus-5-5@max", null, "claude-fable-5-2")]
+    [InlineData(null, null, "opus")]
+    [InlineData("haiku", "sonnet", "sonnet")] // the owner's own choice always wins
     [InlineData("haiku", "off", null)]
     [InlineData("haiku", "OFF", null)]
-    [InlineData("haiku", "", "sonnet")]
-    public void The_reviewer_uses_another_model_than_the_author_unless_set(string? author, string? configured, string? expected) =>
+    [InlineData("haiku", "", "opus")]
+    public void The_reviewer_is_a_strong_model_other_than_the_authors_unless_set(string? author, string? configured, string? expected) =>
         Assert.Equal(expected, IntentReview.ReviewerModel(author, configured));
 
     [Theory]

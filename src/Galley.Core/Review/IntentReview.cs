@@ -35,8 +35,8 @@ public static class IntentReview
         """;
 
     /// <summary>
-    /// The reviewer's model: the one set for the project, or else a different model than the author's,
-    /// so the work is not judged by the same model that wrote it. Null means no review.
+    /// The reviewer's model: the one set for the project, or else a strong model other than the author's, so the
+    /// work is neither judged by the model that wrote it nor by a weaker one. Null means no review.
     /// </summary>
     public static string? ReviewerModel(string? authorModel, string? configured, string reviewAgent = AgentNames.ClaudeCode)
     {
@@ -51,8 +51,11 @@ public static class IntentReview
             return author.Contains("opus") ? "claude-sonnet-5-thinking-high" : CursorDefaultReviewer;
         }
 
-        return author.Contains("sonnet") ? "opus" : "sonnet";
+        // Opus reviews everything except its own work; that goes to the one stronger model.
+        return author.Contains("opus") ? ClaudeReviewerOfOpus : "opus";
     }
+
+    public const string ClaudeReviewerOfOpus = "claude-fable-5-2";
 
     /// <summary>The reviewer is critical, so on Cursor it defaults to a strong model, not a fast one.</summary>
     public const string CursorDefaultReviewer = "claude-opus-5-5-high";

@@ -382,6 +382,47 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task The_time_limit_is_for_the_agent_and_does_not_cut_the_check_or_the_review()
+    {
+        var checks = new SlowChecks(async cancel => await Task.Delay(400, cancel));
+        var coordinator = new RunCoordinator(_log, AuthorAndReviewer(), _workspaces, "home", TimeSpan.FromMilliseconds(10), checks: checks);
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { TimeLimit = TimeSpan.FromMilliseconds(100), Check = "dotnet test", ReviewModel = "sonnet" })
+            .ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.True(Assert.Single(events.OfType<CheckFinished>()).Passed);
+        Assert.Single(events.OfType<ReviewFinished>());
+        Assert.Equal(RunOutcome.Completed, Assert.IsType<RunFinished>(events.Last()).Outcome);
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_check_leaves_a_failed_check_and_a_stopped_run_never_a_clean_result()
+    {
+        string? runId = null;
+        var checks = new SlowChecks(async cancel =>
+        {
+            await _log.AppendAsync(new StopRequested { RunId = runId!, RequestedBy = "desktop" });
+            await Task.Delay(TimeSpan.FromSeconds(10), cancel);
+        });
+        var coordinator = new RunCoordinator(_log, AuthorAndReviewer(), _workspaces, "home", TimeSpan.FromMilliseconds(10), checks: checks);
+
+        var events = new List<RunEvent>();
+        await foreach (var stored in coordinator.RunAsync(Ticket, Settings with { Check = "dotnet test", ReviewModel = "sonnet" }))
+        {
+            runId = stored.Event.RunId;
+            events.Add(stored.Event);
+        }
+
+        var check = Assert.Single(events.OfType<CheckFinished>());
+        Assert.False(check.Passed);
+        Assert.Contains("interrupted", check.Output);
+        Assert.DoesNotContain(events, e => e is ReviewFinished);
+        var finished = Assert.IsType<RunFinished>(events.Last());
+        Assert.Equal(RunOutcome.Stopped, finished.Outcome);
+        Assert.Contains("not checked", finished.Error);
+    }
+
+    [Fact]
     public void A_later_round_hears_about_the_failed_check_and_the_reviewers_objections()
     {
         var resume = Round2(@"C:\wt") with
@@ -405,6 +446,16 @@ public sealed class RunCoordinatorTests
         Assert.Contains("Intent \"sub(5, 3) returns 2\": partly. Returns 2.0.", prompt);
         Assert.DoesNotContain("fine line", prompt);
         Assert.Contains("- calc.pyc was committed.", prompt);
+    }
+
+    /// <summary>A check that takes a while and passes, unless it is cancelled first (then it throws, as a killed process would).</summary>
+    private sealed class SlowChecks(Func<CancellationToken, Task> work) : ICheckRunner
+    {
+        public async Task<CheckFinished> RunAsync(string runId, string command, string workingDirectory, CancellationToken cancellationToken = default)
+        {
+            await work(cancellationToken);
+            return new CheckFinished { RunId = runId, Command = command, Passed = true, ExitCode = 0, Output = "ok" };
+        }
     }
 
     private sealed class FakeChecks(bool passed) : ICheckRunner

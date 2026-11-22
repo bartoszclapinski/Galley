@@ -136,6 +136,12 @@ if (options.ContinueRunId is { } previousRunId)
 
     previousAgent = previous.Agent;
     var sameBranch = projection.Runs.Where(r => r.Branch == branch).ToList();
+    if (sameBranch.FirstOrDefault(r => r.Status == RunStatus.Running && HostProcess.IsAlive(r)) is { } live)
+    {
+        Console.Error.WriteLine($"error: run {live.RunId} is still working on this branch; two agents cannot share a worktree");
+        return 2;
+    }
+
     resume = new ContinueRun
     {
         PreviousRunId = previousRunId,
@@ -167,6 +173,15 @@ foreach (var name in (string[])[agent, reviewAgent])
 
 IAgentAdapter Adapter(string name) => AgentFactory.Create(name, config, options.ExtraTools);
 
+// The daily budget: going over it is the owner's decision, so no run starts past it, whoever asked for the run.
+var reviewerModel = IntentReview.ReviewerModel(options.Model, options.ReviewModel ?? project?.ReviewModel, reviewAgent);
+var plannedUsd = DailyBudget.Planned(options.BudgetUsd, agent, reviewerModel is null ? null : reviewAgent) * tickets.Count;
+if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).BudgetRefusal(plannedUsd, DateTimeOffset.Now) is { } overBudget)
+{
+    Console.Error.WriteLine($"error: {overBudget}");
+    return 3;
+}
+
 var timeLimitMinutes = options.TimeLimitMinutes ?? project?.TimeLimitMinutes ?? (AgentNames.ReportsCost(agent) ? null : 20);
 
 var coordinator = new RunCoordinator(
@@ -196,7 +211,7 @@ var settings = new RunSettings
     MaxBudgetUsd = options.BudgetUsd,
     Continue = resume,
     Check = project?.Check,
-    ReviewModel = IntentReview.ReviewerModel(options.Model, options.ReviewModel ?? project?.ReviewModel, reviewAgent),
+    ReviewModel = reviewerModel,
     TimeLimit = timeLimitMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null,
 };
 
@@ -269,7 +284,7 @@ internal sealed record RunArguments(
                 case "--base": baseRef = Value(); break;
                 case "--model": model = Value(); break;
                 case "--budget":
-                    budget = decimal.TryParse(Value(), NumberStyles.Number, CultureInfo.InvariantCulture, out var b) && b > 0
+                    budget = Galley.Core.Runs.Usd.TryParse(Value(), out var b)
                         ? b
                         : throw new ArgumentException("--budget must be a positive number, e.g. 0.50");
                     break;

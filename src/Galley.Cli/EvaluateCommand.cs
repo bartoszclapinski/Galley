@@ -49,7 +49,7 @@ public static class EvaluateCommand
                     case "--tickets": tickets = Count(); break;
                     case "--repeat": repeat = Count(); break;
                     case "--budget":
-                        budget = decimal.TryParse(Value(), NumberStyles.Number, CultureInfo.InvariantCulture, out var b) && b > 0
+                        budget = Galley.Core.Runs.Usd.TryParse(Value(), out var b)
                             ? b : throw new ArgumentException("--budget must be a positive number");
                         break;
                     case "--help" or "-h": Console.Error.WriteLine(Usage); return 2;
@@ -114,6 +114,12 @@ public static class EvaluateCommand
         var project = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, projectPath));
         var reviewAgent = project?.ReviewAgent ?? AgentNames.ClaudeCode;
         var perRun = budget ?? project?.BudgetUsd ?? 1.00m;
+        var plannedUsd = originals.Sum(o => DailyBudget.Planned(perRun, o.Agent, reviewAgent)) * repeat;
+        if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).BudgetRefusal(plannedUsd, DateTimeOffset.Now) is { } overBudget)
+        {
+            Fail(overBudget);
+            return 3;
+        }
 
         var started = new EvaluationStarted
         {

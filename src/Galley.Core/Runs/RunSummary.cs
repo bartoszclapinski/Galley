@@ -38,6 +38,10 @@ public sealed record RunSummary
     public long Tokens { get; init; }
 
     public decimal? CostUsd { get; init; }
+
+    /// <summary>What the run may spend in USD; while it runs, the rest of this is held from the daily budget.</summary>
+    public decimal? BudgetUsd { get; init; }
+
     public string? Error { get; init; }
 
     /// <summary>A stop was requested and the run has not finished yet.</summary>
@@ -129,6 +133,7 @@ public sealed class RunsProjection
                 Round = started.Round,
                 ContinuesRunId = started.ContinuesRunId,
                 RequestedModel = started.Model,
+                BudgetUsd = started.BudgetUsd,
                 EvaluationId = started.EvaluationId,
                 StartedAt = e.OccurredAt,
                 LastEventAt = e.OccurredAt,

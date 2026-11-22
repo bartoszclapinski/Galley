@@ -42,7 +42,7 @@ public static class AskCommand
                     case "--conversation": conversationId = Value(); break;
                     case "--model": model = Value(); break;
                     case "--budget":
-                        budget = decimal.TryParse(Value(), NumberStyles.Number, CultureInfo.InvariantCulture, out var b) && b > 0
+                        budget = Galley.Core.Runs.Usd.TryParse(Value(), out var b)
                             ? b : throw new ArgumentException("--budget must be a positive number");
                         break;
                     case "--help" or "-h": Console.Error.WriteLine(Usage); return 2;

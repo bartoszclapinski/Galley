@@ -80,6 +80,8 @@ public sealed partial class MainWindowViewModel
     private string? _changesKey;
     private string? _changesBaseRef;
     private Func<Task>? _pendingAction;
+    private Func<bool>? _pendingAllowed;
+    private string? _pendingTarget;
 
     // ── Changes ───────────────────────────────────────────────────────────────
 
@@ -196,8 +198,8 @@ public sealed partial class MainWindowViewModel
         { SourcePath: null } => "The ticket file is gone; a new round needs it.",
         { LatestRun.WorktreePath: null } => "The last run has no worktree to continue in.",
         _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project first.",
-        _ when SpendsUsd && _costTodayUsd >= _config.DailyBudgetUsd => $"Today's budget ({Money(_config.DailyBudgetUsd)}) is used up.",
         _ when !TryParseBudget(StartBudget, out _) => "Budget must be a positive amount in USD, e.g. 1.00.",
+        _ when BudgetRefusal(PlannedRunUsd) is { } overBudget => overBudget,
         _ => null,
     };
 
@@ -206,7 +208,7 @@ public sealed partial class MainWindowViewModel
     // ── Commands ──────────────────────────────────────────────────────────────
 
     [RelayCommand]
-    private Task OpenPr() => RequestAsync(_config.Confirm.OpenPr,
+    private Task OpenPr() => RequestAsync(() => CanOpenPr, _config.Confirm.OpenPr,
         () => $"Push {Ticket?.LatestRun?.Branch} to GitHub and open a pull request?",
         async () =>
         {
@@ -216,7 +218,7 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>A failed check never stops the owner, but merging over it always takes a confirmation.</summary>
     [RelayCommand]
-    private Task Merge() => RequestAsync(_config.Confirm.Merge || CheckFailed,
+    private Task Merge() => RequestAsync(() => CanMerge, _config.Confirm.Merge || CheckFailed,
         () => (CheckFailed ? $"The check {LatestCheck!.Command} FAILED. " : "")
             + $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. {AfterMergeWarning}This cannot be undone.",
         async () =>
@@ -229,7 +231,7 @@ public sealed partial class MainWindowViewModel
     private static string Join(string first, string? second) => second is null ? first : $"{first} {second}";
 
     [RelayCommand]
-    private Task SendBack() => RequestAsync(_config.Confirm.SendBack,
+    private Task SendBack() => RequestAsync(() => CanSendBack, _config.Confirm.SendBack,
         () => $"Send {Ticket?.TicketId} back for round {(Ticket?.LatestRun?.Round ?? 1) + 1}{(PullRequestHasConflicts ? " (merging the latest base branch first)" : "")}?",
         () => StartNextRoundAsync(NoteOrNull(), PullRequestHasConflicts));
 
@@ -239,6 +241,12 @@ public sealed partial class MainWindowViewModel
         var item = Ticket!;
         var run = item.LatestRun!;
         TryParseBudget(StartBudget, out var budget);
+        if (item.State == TicketState.Running)
+        {
+            throw new InvalidOperationException($"{item.TicketId} is running; two agents cannot share a worktree.");
+        }
+
+        EnsureBudget(PlannedRunUsd); // before anything is recorded: a round that cannot start was not sent back
         await _review.RecordSendBackAsync(item, note);
         _launcher.Start(
             new LaunchRequest
@@ -260,7 +268,7 @@ public sealed partial class MainWindowViewModel
     }
 
     [RelayCommand]
-    private Task Drop() => RequestAsync(_config.Confirm.Drop,
+    private Task Drop() => RequestAsync(() => CanDrop, _config.Confirm.Drop,
         () => $"Drop {Ticket?.TicketId}?{(HasPullRequest ? $" Pull request #{Ticket?.PullRequestNumber} will be closed." : "")} The branch is kept.",
         async () =>
         {
@@ -271,22 +279,43 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private async Task Confirm()
     {
-        var action = _pendingAction;
-        _pendingAction = null;
-        ConfirmText = null;
-        _confirmingCleanup = false;
-        if (action is not null)
+        var (action, allowed, target) = (_pendingAction, _pendingAllowed, _pendingTarget);
+        CancelConfirm();
+        if (action is null)
         {
-            await RunActionAsync(action);
+            return;
         }
+
+        // "Yes" answers the question that was asked: about that ticket, in the state it was in.
+        if (target is not null && target != DecisionTarget() || allowed?.Invoke() == false)
+        {
+            StatusText = "Nothing was done: what the question was about has changed. Ask again.";
+            return;
+        }
+
+        await RunActionAsync(action);
     }
 
     [RelayCommand]
     private void CancelConfirm()
     {
         _pendingAction = null;
+        _pendingAllowed = null;
+        _pendingTarget = null;
         ConfirmText = null;
         _confirmingCleanup = false;
+    }
+
+    /// <summary>What a decision is about: the selected ticket, its latest run and its state. A question lives only as long as this stays the same.</summary>
+    private string DecisionTarget() => $"{SelectedProject?.Path}|{Ticket?.TicketId}|{Ticket?.LatestRun?.RunId}|{Ticket?.State}";
+
+    /// <summary>Withdraws an open question when the ticket it was asked about moved on (a refresh, another selection).</summary>
+    private void DropStaleQuestion()
+    {
+        if (_pendingAction is not null && _pendingTarget is not null && _pendingTarget != DecisionTarget())
+        {
+            CancelConfirm();
+        }
     }
 
     [RelayCommand]
@@ -302,9 +331,13 @@ public sealed partial class MainWindowViewModel
 
     private string? NoteOrNull() => string.IsNullOrWhiteSpace(DecisionNote) ? null : DecisionNote.Trim();
 
-    private async Task RequestAsync(bool confirm, Func<string> question, Func<Task> action, bool needsTicket = true)
+    private Task RequestAsync(bool confirm, Func<string> question, Func<Task> action, bool needsTicket = true) =>
+        RequestAsync(null, confirm, question, action, needsTicket);
+
+    /// <param name="allowed">The action's own condition: checked now and again when the question is answered, not only by a button's enabled state.</param>
+    private async Task RequestAsync(Func<bool>? allowed, bool confirm, Func<string> question, Func<Task> action, bool needsTicket = true)
     {
-        if (IsBusy || needsTicket && Ticket is null)
+        if (IsBusy || needsTicket && Ticket is null || allowed?.Invoke() == false)
         {
             return;
         }
@@ -312,6 +345,8 @@ public sealed partial class MainWindowViewModel
         if (confirm)
         {
             _pendingAction = action;
+            _pendingAllowed = allowed;
+            _pendingTarget = needsTicket ? DecisionTarget() : null;
             _confirmingCleanup = false;
             ConfirmText = question();
             return;

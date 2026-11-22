@@ -40,7 +40,7 @@ public sealed partial class MainWindowViewModel
     {
         RefreshEvaluation();
         return _evaluationAction is { } start && CanEvaluate
-            ? RequestAsync(true, () => $"Run the evaluation? {EvaluationPlanText}", start)
+            ? RequestAsync(() => CanEvaluate, true, () => $"Run the evaluation? {EvaluationPlanText}", start)
             : Task.CompletedTask;
     }
 
@@ -73,7 +73,8 @@ public sealed partial class MainWindowViewModel
             : originals.Count == 0 ? "None of the proposal's evidence runs can be repeated."
             : running ? "An evaluation is running."
             : !repeatOk ? "Repeat must be a number from 1 to 10."
-            : null;
+            : !TryParseBudget(StartBudget, out var perRun) ? "Budget must be a positive amount in USD, e.g. 1.00."
+            : BudgetRefusal(originals.Sum(o => DailyBudget.Planned(perRun, o.Agent, project.Config?.ReviewAgent ?? Galley.Core.Agents.AgentNames.ClaudeCode)) * repeat);
 
         if (EvaluationBlockedReason is null)
         {

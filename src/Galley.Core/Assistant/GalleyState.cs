@@ -76,6 +76,13 @@ public sealed class GalleyState
     public string ProjectNotFound(string? nameOrPath) =>
         $"No project '{nameOrPath}'. Projects: {string.Join(", ", Projects.Select(p => p.Name))}.";
 
+    /// <summary>Why work that may spend <paramref name="plannedUsd"/> cannot start now (the daily budget), or null.</summary>
+    public string? BudgetRefusal(decimal plannedUsd, DateTimeOffset now)
+    {
+        var (spent, reserved) = DailyBudget.Today(Runs.Runs, OtherCosts, now, TimeZoneInfo.Local, IsHostAlive);
+        return DailyBudget.Refusal(Config.DailyBudgetUsd, spent, reserved, plannedUsd);
+    }
+
     public string Overview(DateTimeOffset now)
     {
         var text = new StringBuilder();

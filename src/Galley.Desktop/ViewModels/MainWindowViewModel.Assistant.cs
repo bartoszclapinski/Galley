@@ -116,18 +116,13 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>Approving is the owner's confirmation: the action is carried out now, and recorded.</summary>
     [RelayCommand]
-    private Task ApproveRequest(AssistantRequestViewModel? request) => request is null ? Task.CompletedTask : RunActionAsync(async () =>
+    private Task ApproveRequest(AssistantRequestViewModel? request) =>
+        request is null || IsBusy || _assistant.Request(request.State.Request.RequestId) is not { IsPending: true } // decided meanwhile, or a second click
+            ? Task.CompletedTask
+            : RunActionAsync(async () =>
     {
-        string outcome;
-        try
-        {
-            outcome = await CarryOutAsync(request.State.Request);
-        }
-        catch (Exception e) when (e is InvalidOperationException or IOException or GitException)
-        {
-            outcome = "could not be done: " + e.Message;
-        }
-
+        // An action that cannot be done throws: nothing is recorded, and the request keeps waiting to be approved again or rejected.
+        var outcome = await CarryOutAsync(request.State.Request);
         await _eventLog.AppendAsync(new AssistantRequestDecided { RunId = request.State.Request.RunId, RequestId = request.State.Request.RequestId, Approved = true, DecidedBy = "desktop", Outcome = outcome });
         StatusText = outcome;
     });
@@ -162,10 +157,7 @@ public sealed partial class MainWindowViewModel
                 var model = request.Model ?? p.Config!.Model;
                 var reviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewModel = IntentReview.ReviewerModel(model, p.Config.ReviewModel, reviewAgent) ?? IntentReview.Off;
-                if ((AgentNames.ReportsCost(agent) || reviewModel != IntentReview.Off && AgentNames.ReportsCost(reviewAgent)) && _costTodayUsd >= _config.DailyBudgetUsd)
-                {
-                    throw new InvalidOperationException($"today's budget ({Money(_config.DailyBudgetUsd)}) is used up");
-                }
+                EnsureBudget(DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, agent, reviewModel == IntentReview.Off ? null : reviewAgent));
 
                 _launcher.Start(new LaunchRequest
                 {
@@ -188,6 +180,14 @@ public sealed partial class MainWindowViewModel
                     throw new InvalidOperationException($"{item.TicketId} cannot be sent back now.");
                 }
 
+                if (item.State == TicketState.Running)
+                {
+                    throw new InvalidOperationException($"{item.TicketId} is running; two agents cannot share a worktree.");
+                }
+
+                var sendBackReviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
+                var reviewed = IntentReview.ReviewerModel(run.RequestedModel, p.Config.ReviewModel, sendBackReviewAgent) is not null;
+                EnsureBudget(DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, run.Agent, reviewed ? sendBackReviewAgent : null));
                 var conflicts = _pullRequestStatus.GetValueOrDefault(Key(p.Path, item.TicketId))?.HasConflicts == true;
                 await _review.RecordSendBackAsync(item, request.Note, decidedBy: "assistant");
                 _launcher.Start(new LaunchRequest
@@ -204,6 +204,7 @@ public sealed partial class MainWindowViewModel
                 return $"Opened pull request #{pr.Number}.";
 
             case AssistantAction.StartRetro:
+                EnsureBudget(DailyBudget.Planned(2.00m, AgentNames.ClaudeCode, null));
                 _launcher.StartRetro(new RetroLaunchRequest { ProjectPath = Required(project).Path, Agent = AgentNames.ClaudeCode, Model = DefaultRetroModel(AgentNames.ClaudeCode), BudgetUsd = 2.00m },
                     reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
                 return "Started the retro.";

@@ -102,7 +102,7 @@ public sealed partial class RetroActions(IEventLog eventLog, string configPath)
             ("review_agent", "set") => (project with { ReviewAgent = Text() }, $"review_agent = {value}"),
             ("time_limit_minutes", "set") when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) && minutes > 0
                 => (project with { TimeLimitMinutes = minutes }, $"time_limit_minutes = {minutes}"),
-            ("budget_usd", "set") when decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var usd) && usd > 0
+            ("budget_usd", "set") when Galley.Core.Runs.Usd.TryParse(value, out var usd)
                 => (project with { BudgetUsd = usd }, $"budget_usd = {usd.ToString(CultureInfo.InvariantCulture)}"),
             _ => throw new InvalidOperationException($"Cannot apply '{change.Op} {change.Key} {value}'."),
         };

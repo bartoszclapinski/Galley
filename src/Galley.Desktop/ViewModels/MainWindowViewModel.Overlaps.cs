@@ -58,6 +58,7 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>The ticket's branch no longer merges cleanly into its base (GitHub says so, or the merge test does).</summary>
     public bool CanUpdateWithBase => !IsBusy && Ticket is { State: TicketState.NeedsYou or TicketState.InReview, SourcePath: not null, LatestRun.WorktreePath: not null }
+        && SendBackBlockedReason is null // it is a new round like any other: same rules, same budget
         && (PullRequestHasConflicts || CurrentOverlaps?.Work(Ticket.TicketId) is { BaseConflicts.Count: > 0 });
 
     private OverlapMap? CurrentOverlaps => SelectedProject is { } p ? _overlaps.GetValueOrDefault(p.Path) : null;
@@ -81,7 +82,7 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>Sends the ticket back only to merge the latest base and resolve the conflicts (a new round; costs a run).</summary>
     [RelayCommand]
-    private Task UpdateWithBase() => RequestAsync(_config.Confirm.SendBack,
+    private Task UpdateWithBase() => RequestAsync(() => CanUpdateWithBase, _config.Confirm.SendBack,
         () => $"Update {Ticket?.TicketId} with the latest base branch (a new round that only resolves the conflicts)?",
         () => StartNextRoundAsync(UpdateWithBaseNote, mergeBase: true));
 

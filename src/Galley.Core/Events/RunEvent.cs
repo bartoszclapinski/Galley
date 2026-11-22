@@ -60,6 +60,9 @@ public sealed record RunStarted : RunEvent
     /// <summary>The run this one continues on the same branch (send back), if any.</summary>
     public string? ContinuesRunId { get; init; }
 
+    /// <summary>What the run may spend in USD (author and reviewer together); null when neither reports cost.</summary>
+    public decimal? BudgetUsd { get; init; }
+
     /// <summary>
     /// Set when the run only tests a change of the project's instructions on an earlier ticket: it is
     /// compared with the original run and never becomes part of the ticket's plan or pull request.

@@ -45,7 +45,7 @@ public static class RetroCommand
                     case "--agent": agent = Value(); break;
                     case "--model": model = Value(); break;
                     case "--budget":
-                        budget = decimal.TryParse(Value(), NumberStyles.Number, CultureInfo.InvariantCulture, out var b) && b > 0
+                        budget = Galley.Core.Runs.Usd.TryParse(Value(), out var b)
                             ? b : throw new ArgumentException("--budget must be a positive number, e.g. 2.00");
                         break;
                     case "--all": all = true; break;
@@ -86,6 +86,13 @@ public static class RetroCommand
             .Where(f => f.Ticket is not null)
             .GroupBy(f => f.Ticket!.Id)
             .ToDictionary(g => g.Key, g => g.First().Ticket!.Intent);
+
+        if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config))
+            .BudgetRefusal(DailyBudget.Planned(budget, agent, null), DateTimeOffset.Now) is { } overBudget)
+        {
+            Console.Error.WriteLine($"error: {overBudget}");
+            return 3;
+        }
 
         var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
         model ??= agent == AgentNames.Cursor ? IntentReview.CursorDefaultReviewer : "opus";

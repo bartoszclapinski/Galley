@@ -58,6 +58,7 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void ExpandRow(PlanRowViewModel? row)
     {
+        CancelConfirm(); // a question belongs to the panel it was asked in: opening another one withdraws it
         if (row is { IsWaitingRow: true })
         {
             _expandedWaitingKey = _expandedWaitingKey == row.Key ? null : row.Key;

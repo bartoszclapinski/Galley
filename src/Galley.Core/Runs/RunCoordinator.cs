@@ -104,6 +104,7 @@ public sealed class RunCoordinator(
             Round = resume?.Round ?? 1,
             ContinuesRunId = resume?.PreviousRunId,
             EvaluationId = settings.EvaluationId,
+            BudgetUsd = DailyBudget.Planned(settings.MaxBudgetUsd, adapter.Name, settings.ReviewModel is null ? null : (reviewer ?? adapter).Name) is > 0 and var planned ? planned : null,
         });
         yield return started;
 
@@ -207,6 +208,10 @@ public sealed class RunCoordinator(
                 };
             }
 
+            // The time limit is for the agent: from here on only a stop request can interrupt (the check has its own timeout).
+            var agentStopped = stop.IsCancellationRequested;
+            timeLimit.CancelAfter(Timeout.InfiniteTimeSpan);
+
             CommitInfo? commit = null;
             string? commitError = null;
             try
@@ -263,23 +268,53 @@ public sealed class RunCoordinator(
                 }
             }
 
-            // Checks only make sense for work the agent finished; a stop request skips them.
-            if (finished.Outcome == RunOutcome.Completed && !stop.IsCancellationRequested)
+            // Checks only make sense for work the agent finished; an agent that was stopped skips them.
+            if (finished.Outcome == RunOutcome.Completed && !agentStopped)
             {
                 CheckFinished? check = null;
+                var notDone = "";
                 if (!string.IsNullOrWhiteSpace(settings.Check))
                 {
-                    check = await _checks.RunAsync(runId, settings.Check.Trim(), workspace.Path, stop.Token);
-                    if (!stop.IsCancellationRequested)
+                    try
                     {
-                        yield return await RecordAsync(check);
+                        check = await _checks.RunAsync(runId, settings.Check.Trim(), workspace.Path, stop.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // stopped while the check ran: recorded just below
+                    }
+
+                    // A check that was cut short is a failed check: a missing result must never look like a pass.
+                    if (check is null || stop.IsCancellationRequested)
+                    {
+                        check = new CheckFinished { RunId = runId, Command = settings.Check.Trim(), Passed = false, Output = "The check was interrupted before it finished: the run was stopped." };
+                        notDone = "checked";
+                    }
+
+                    yield return await RecordAsync(check);
+                }
+
+                if (settings.ReviewModel is { } reviewModel)
+                {
+                    var review = stop.IsCancellationRequested ? null
+                        : await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, stop.Token);
+                    if (stop.IsCancellationRequested)
+                    {
+                        notDone = notDone.Length > 0 ? "checked or reviewed" : "reviewed"; // an interrupted review is no review
+                    }
+                    else if (review is not null)
+                    {
+                        yield return await RecordAsync(review);
                     }
                 }
 
-                if (settings.ReviewModel is { } reviewModel && !stop.IsCancellationRequested
-                    && await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, stop.Token) is { } review)
+                if (notDone.Length > 0)
                 {
-                    yield return await RecordAsync(review);
+                    finished = finished with
+                    {
+                        Outcome = RunOutcome.Stopped,
+                        Error = Join(finished.Error, $"Stopped after the agent finished: the work is committed but was not {notDone}."),
+                    };
                 }
             }
 

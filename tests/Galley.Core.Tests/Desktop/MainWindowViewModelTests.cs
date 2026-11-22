@@ -274,6 +274,134 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task With_the_daily_budget_used_up_no_path_starts_paid_work_or_records_a_send_back()
+    {
+        Tickets(Api, "T-1", "T-2", "R-001");
+        Run("o1", Api, "T-1", RunOutcome.Completed, cost: 0.02m);
+        Run("r2", Api, "T-2", RunOutcome.Completed);
+        _log.Add(new RetroStarted { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code" });
+        _log.Add(new RetroFinished
+        {
+            RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code",
+            Proposals = [new RetroProposal { Id = "P1", Title = "One command", Layer = ProposalLayer.Instructions, Change = "x", Evidence = ["o1"] }],
+        });
+        _log.Add(new RetroDecided { RunId = "retro-1", OccurredAt = _now, ProposalId = "P1", Accepted = true, DecidedBy = "desktop", TicketId = "R-001" });
+        Run("r1", Api, "R-001", RunOutcome.Completed);
+        _log.Add(new ChangesCommitted { RunId = "r1", OccurredAt = _now, Branch = "galley/r1", Commit = "abc" });
+        Run("spent", Web, "T-9", RunOutcome.Completed, cost: 25m); // more than today's budget (10)
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-1", Action = AssistantAction.SendBack, Project = Api, TicketId = "T-2", Note = "again", Summary = "Send T-2 back" });
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-2", Action = AssistantAction.StartRetro, Project = Api, Summary = "Run a retro" });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        RunSummary RunOf(string ticket) => vm.Projects[0].Items.Single(i => i.TicketId == ticket).LatestRun!;
+        vm.FindOverlaps = _ => Task.FromResult(new OverlapMap([new OpenWork("T-2", "x", RunOf("T-2"), ["calc.py"], ["calc.py"])], []));
+        vm.SelectedProject = vm.Projects.Single(p => p.Path == Api);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        int SentBack() => _log.Events.Count(e => e.Event is TicketDecided { Decision: TicketDecision.SentBack });
+
+        // The Assistant's requests, approved by the owner: refused, and nothing is recorded as sent back.
+        var waiting = vm.SelectedProject.Rows.Where(r => r.IsRequestRow).Select(r => r.Request!).ToList();
+        Assert.Equal(2, waiting.Count);
+        foreach (var request in waiting)
+        {
+            await vm.ApproveRequestCommand.ExecuteAsync(request);
+        }
+
+        Assert.Contains("budget", vm.StatusText);
+
+        // Update with base is a new round like any other.
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.IsTicket && r.TicketId == "T-2");
+        await vm.RefreshAsync();
+        Assert.False(vm.CanUpdateWithBase);
+        await vm.UpdateWithBaseCommand.ExecuteAsync(null);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+
+        // An evaluation repeats runs, with reviews.
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "R-001");
+        await vm.RefreshAsync();
+        Assert.False(vm.CanEvaluate);
+        Assert.Contains("budget", vm.EvaluationBlockedReason);
+        await vm.EvaluateCommand.ExecuteAsync(null);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+
+        Assert.Empty(_launcher.Started);
+        Assert.Empty(_launcher.Retros);
+        Assert.Empty(_launcher.Evaluations);
+        Assert.Equal(0, SentBack());
+    }
+
+    [Fact]
+    public async Task Work_in_progress_holds_its_budget_so_parallel_starts_cannot_overrun_the_day()
+    {
+        Tickets(Api, "T-1", "T-2");
+        _log.Add(new RunStarted { RunId = "live", OccurredAt = _now, TicketId = "T-1", TicketTitle = "Run T-1", Agent = "claude-code", WorkingDirectory = Api, BudgetUsd = 9m });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, BudgetUsd = 3m }); // daily budget 10, nothing spent yet
+        vm.SelectedProject = vm.Projects[0];
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-2");
+
+        Assert.False(vm.CanStart);
+        Assert.Contains("$9.00 held by work in progress", vm.StartBlockedReason);
+
+        vm.StartBudget = "1,00"; // one dollar, typed with a comma: now it fits
+        Assert.True(vm.CanStart);
+        vm.StartRunCommand.Execute(null);
+        Assert.Equal(1.00m, Assert.Single(_launcher.Started).BudgetUsd);
+    }
+
+    [Fact]
+    public async Task Decision_commands_check_their_own_conditions_and_a_question_dies_when_its_ticket_changes()
+    {
+        Tickets(Api, "T-1");
+        Run("r1", Api, "T-1", RunOutcome.Completed); // waits for the owner; no pull request yet
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+
+        Assert.False(vm.CanMerge);
+        await vm.MergeCommand.ExecuteAsync(null); // the command refuses by itself, whatever a button shows
+        Assert.False(vm.IsConfirming);
+        Assert.Empty(_github.Merged);
+
+        await vm.DropCommand.ExecuteAsync(null);
+        Assert.True(vm.IsConfirming);
+        _now = _now.AddMinutes(1);
+        Run("r2", Api, "T-1", outcome: null); // meanwhile the ticket is running again
+        await vm.RefreshAsync();
+
+        Assert.False(vm.IsConfirming); // the question was about a ticket that waited; it is gone
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.DoesNotContain(_log.Events, e => e.Event is TicketDecided);
+    }
+
+    [Fact]
+    public async Task A_question_about_one_proposal_never_stays_open_under_another()
+    {
+        Tickets(Api, "T-1");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        _log.Add(new RetroStarted { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", RunIds = ["r1"] });
+        _log.Add(new RetroFinished
+        {
+            RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code",
+            Proposals =
+            [
+                new RetroProposal { Id = "P1", Title = "Allow git log", Layer = ProposalLayer.Settings, Change = "", Evidence = ["r1"], Setting = new SettingChange { Key = "allow", Op = "add", Value = "Bash(git log:*)" } },
+                new RetroProposal { Id = "P2", Title = "Use haiku", Layer = ProposalLayer.Settings, Change = "", Evidence = ["r1"], Setting = new SettingChange { Key = "model", Op = "set", Value = "haiku" } },
+            ],
+        });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        var rows = vm.SelectedProject.Rows.Where(r => r.IsProposalRow).ToList();
+
+        await vm.AcceptProposalCommand.ExecuteAsync(rows[0].Proposal);
+        Assert.True(vm.IsConfirming);
+        vm.ExpandRowCommand.Execute(rows[1]); // looking at P2 now: "Confirm" there must not apply P1
+
+        Assert.False(vm.IsConfirming);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.Empty((await GalleyConfig.LoadAsync(ConfigPath)).Projects[0].Allow);
+    }
+
+    [Fact]
     public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
     {
         Tickets(Api, "T-1");
@@ -607,7 +735,7 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests[0]);
         var run = Assert.Single(_launcher.Started);
-        Assert.Equal(("T-1", "claude-code", "haiku", "sonnet"), (Path.GetFileNameWithoutExtension(run.TicketPath), run.Agent, run.Model, run.ReviewModel));
+        Assert.Equal(("T-1", "claude-code", "haiku", "opus"), (Path.GetFileNameWithoutExtension(run.TicketPath), run.Agent, run.Model, run.ReviewModel));
 
         await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests[1]);
         Assert.True(File.Exists(Path.Combine(Api, ".galley", "tickets", "T-001.md")));
@@ -833,9 +961,9 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal("opus", vm.StartReviewModel);
 
         vm.StartReviewModel = "";
-        Assert.Equal("auto: sonnet", vm.ReviewModelPlaceholder);
+        Assert.Equal("auto: opus", vm.ReviewModelPlaceholder);
         vm.StartRunCommand.Execute(null);
-        Assert.Equal("sonnet", _launcher.Started[^1].ReviewModel);
+        Assert.Equal("opus", _launcher.Started[^1].ReviewModel);
 
         vm.StartReviewModel = "off";
         vm.StartRunCommand.Execute(null);
