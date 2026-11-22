@@ -1,0 +1,77 @@
+namespace Galley.Core.Events;
+
+// Plan events use the plan's id (e.g. "plan-20261122-201500-ab12") as their RunId: a plan is recorded in the
+// same append-only log as runs, and everything about it (what was merged, what waits, what it cost) is derived.
+
+/// <summary>One ticket of a plan, as the Assistant proposed it.</summary>
+public sealed record PlanTicket
+{
+    /// <summary>A short name inside the plan (e.g. "api", "tests"), used by <see cref="DependsOn"/>; the ticket's id is given at approval.</summary>
+    public required string Key { get; init; }
+
+    public required string Title { get; init; }
+
+    /// <summary>3-6 yes/no checkable conditions of done.</summary>
+    public IReadOnlyList<string> Intent { get; init; } = [];
+
+    /// <summary>What to do and why, for the agent.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>Keys of the tickets that must be merged before this one starts.</summary>
+    public IReadOnlyList<string> DependsOn { get; init; } = [];
+
+    /// <summary>"claude-code" or "cursor"; null = the project's agent.</summary>
+    public string? Agent { get; init; }
+
+    /// <summary>The model, with the effort where the agent takes one (e.g. "claude-opus-5-5@high"); null = the project's model.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The reviewer's model, or "off" for no review; null = the project's setting, else automatic.</summary>
+    public string? Review { get; init; }
+
+    /// <summary>What the run may spend in USD; null = the project's budget per run.</summary>
+    public decimal? BudgetUsd { get; init; }
+}
+
+/// <summary>
+/// The Assistant proposed how to do one piece of work: tickets, what waits for what, who does each, and what
+/// the whole may cost. Nothing happens until the owner approves it. A later proposal for the same project
+/// replaces an undecided earlier one.
+/// </summary>
+public sealed record WorkPlanProposed : RunEvent
+{
+    public required string ProjectPath { get; init; }
+
+    /// <summary>What the owner asked for, in his words.</summary>
+    public required string Goal { get; init; }
+
+    /// <summary>Why this split and these agents, briefly.</summary>
+    public string? Rationale { get; init; }
+
+    /// <summary>What all the plan's runs together may spend.</summary>
+    public required decimal BudgetUsd { get; init; }
+
+    /// <summary>How many of the plan's runs may go on at once.</summary>
+    public int MaxParallel { get; init; } = 3;
+
+    public IReadOnlyList<PlanTicket> Tickets { get; init; } = [];
+
+    /// <summary>The conversation with the Assistant it came from.</summary>
+    public string? ConversationId { get; init; }
+}
+
+/// <summary>The owner approved or rejected a plan. Approving creates its tickets and lets Galley start its runs within the plan's budget.</summary>
+public sealed record WorkPlanDecided : RunEvent
+{
+    public required bool Approved { get; init; }
+    public required string DecidedBy { get; init; }
+
+    /// <summary>For an approved plan: the id each ticket got, by its key in the plan.</summary>
+    public IReadOnlyDictionary<string, string> TicketIds { get; init; } = new Dictionary<string, string>();
+}
+
+/// <summary>The owner called an approved plan off: no more of its runs start; running ones finish, its tickets stay in the backlog.</summary>
+public sealed record WorkPlanCancelled : RunEvent
+{
+    public required string CancelledBy { get; init; }
+}

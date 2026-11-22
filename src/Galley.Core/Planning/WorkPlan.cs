@@ -1,0 +1,256 @@
+using Galley.Core.Events;
+using Galley.Core.Projects;
+using Galley.Core.Runs;
+
+namespace Galley.Core.Planning;
+
+/// <summary>A plan as derived from its events.</summary>
+public sealed record WorkPlanState(WorkPlanProposed Proposed, WorkPlanDecided? Decision, WorkPlanCancelled? Cancelled, bool Superseded)
+{
+    public string Id => Proposed.RunId;
+
+    /// <summary>Waits for the owner's decision (and was not replaced by a newer proposal).</summary>
+    public bool IsPending => Decision is null && !Superseded;
+
+    /// <summary>Approved and not called off: Galley may start its runs.</summary>
+    public bool IsApproved => Decision is { Approved: true } && Cancelled is null;
+
+    /// <summary>The ticket id of a plan ticket (known once the plan is approved).</summary>
+    public string? TicketIdOf(string key) => Decision?.TicketIds.GetValueOrDefault(key);
+}
+
+/// <summary>Plans as derived from the event log.</summary>
+public sealed class WorkPlanProjection
+{
+    private readonly Dictionary<string, WorkPlanState> _plans = [];
+    private readonly List<string> _order = [];
+
+    public IReadOnlyList<WorkPlanState> Plans => _order.Select(id => _plans[id]).ToList();
+
+    public WorkPlanState? Find(string planId) => _plans.GetValueOrDefault(planId);
+
+    public void Apply(StoredEvent stored)
+    {
+        switch (stored.Event)
+        {
+            case WorkPlanProposed proposed:
+                // A new proposal for the project replaces the ones still waiting: the owner asked for changes.
+                foreach (var id in _order.Where(id => _plans[id].IsPending && ProjectPaths.Same(_plans[id].Proposed.ProjectPath, proposed.ProjectPath)).ToList())
+                {
+                    _plans[id] = _plans[id] with { Superseded = true };
+                }
+
+                _plans[proposed.RunId] = new WorkPlanState(proposed, null, null, false);
+                _order.Add(proposed.RunId);
+                break;
+            case WorkPlanDecided decided when _plans.TryGetValue(decided.RunId, out var plan) && plan.Decision is null:
+                _plans[decided.RunId] = plan with { Decision = decided };
+                break;
+            case WorkPlanCancelled cancelled when _plans.TryGetValue(cancelled.RunId, out var plan) && plan.Cancelled is null:
+                _plans[cancelled.RunId] = plan with { Cancelled = cancelled };
+                break;
+        }
+    }
+
+    /// <summary>The proposal that waits for the owner in a project, if any.</summary>
+    public WorkPlanState? Pending(string projectPath) =>
+        Plans.LastOrDefault(p => p.IsPending && ProjectPaths.Same(p.Proposed.ProjectPath, projectPath));
+
+    /// <summary>The project's latest approved plan that was not called off (it may be finished: see <see cref="WorkPlanProgress.IsFinished"/>).</summary>
+    public WorkPlanState? Approved(string projectPath) =>
+        Plans.LastOrDefault(p => p.IsApproved && ProjectPaths.Same(p.Proposed.ProjectPath, projectPath));
+}
+
+public enum PlanTicketStatus
+{
+    /// <summary>A ticket it depends on is not merged yet.</summary>
+    Waiting,
+
+    /// <summary>Nothing holds it: it starts when a slot and the budget allow.</summary>
+    Ready,
+    Running,
+
+    /// <summary>Finished or in a pull request: the owner decides.</summary>
+    NeedsYou,
+
+    /// <summary>Its run failed, was stopped or lost its process: the owner decides what next.</summary>
+    Stuck,
+    Done,
+    Dropped,
+
+    /// <summary>A ticket it depends on was dropped, so it cannot start as planned.</summary>
+    Blocked,
+}
+
+public sealed record PlanTicketProgress(PlanTicket Ticket, string TicketId, PlanTicketStatus Status, decimal SpentUsd, IReadOnlyList<string> WaitsFor);
+
+/// <summary>Where an approved plan stands, worked out from the project's tickets and runs. Nothing here is stored.</summary>
+public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTicketProgress> Tickets, decimal SpentUsd, decimal ReservedUsd)
+{
+    public int Merged => Tickets.Count(t => t.Status == PlanTicketStatus.Done);
+
+    /// <summary>Every ticket is merged or dropped (or cannot start because of a dropped one): the plan has nothing left to start.</summary>
+    public bool IsFinished => Tickets.All(t => t.Status is PlanTicketStatus.Done or PlanTicketStatus.Dropped or PlanTicketStatus.Blocked);
+
+    /// <summary>The plan may start more runs.</summary>
+    public bool IsActive => Plan.IsApproved && !IsFinished;
+
+    public static WorkPlanProgress Of(
+        WorkPlanState plan, IReadOnlyList<PlanItem> projectItems, IEnumerable<RunSummary> projectRuns, Func<RunSummary, bool> isHostAlive, decimal defaultTicketBudget)
+    {
+        var approvedAt = plan.Decision?.OccurredAt ?? DateTimeOffset.MaxValue;
+        var runs = projectRuns.Where(r => r.EvaluationId is null && r.StartedAt >= approvedAt).ToList();
+        var status = new Dictionary<string, PlanTicketStatus>();
+
+        // In the plan's order a ticket's dependencies come first (the proposal is checked for that), so one pass is enough.
+        var tickets = new List<PlanTicketProgress>();
+        foreach (var ticket in plan.Proposed.Tickets)
+        {
+            var id = plan.TicketIdOf(ticket.Key) ?? ticket.Key;
+            var item = projectItems.FirstOrDefault(i => string.Equals(i.TicketId, id, StringComparison.OrdinalIgnoreCase));
+            var dependencies = ticket.DependsOn.Select(key => (Key: key, Status: status.GetValueOrDefault(key, PlanTicketStatus.Dropped))).ToList();
+            var waitsFor = dependencies.Where(d => d.Status != PlanTicketStatus.Done).Select(d => plan.TicketIdOf(d.Key) ?? d.Key).ToList();
+            var now = item?.State switch
+            {
+                null => PlanTicketStatus.Dropped, // its file is gone and it never ran
+                TicketState.Done => PlanTicketStatus.Done,
+                TicketState.Dropped => PlanTicketStatus.Dropped,
+                TicketState.Running => PlanTicketStatus.Running,
+                TicketState.NeedsYou or TicketState.InReview => PlanTicketStatus.NeedsYou,
+                TicketState.Failed or TicketState.Stopped or TicketState.Abandoned => PlanTicketStatus.Stuck,
+                _ => dependencies.Any(d => d.Status is PlanTicketStatus.Dropped or PlanTicketStatus.Blocked) ? PlanTicketStatus.Blocked
+                    : waitsFor.Count > 0 ? PlanTicketStatus.Waiting
+                    : PlanTicketStatus.Ready,
+            };
+            status[ticket.Key] = now;
+            tickets.Add(new PlanTicketProgress(ticket, id, now, runs.Where(r => r.TicketId == id).Sum(r => r.CostUsd ?? 0), waitsFor));
+        }
+
+        var ids = tickets.Select(t => t.TicketId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var reserved = runs
+            .Where(r => ids.Contains(r.TicketId) && r.Status == RunStatus.Running && isHostAlive(r))
+            .Sum(r => Math.Max(0, (r.BudgetUsd ?? tickets.First(t => t.TicketId.Equals(r.TicketId, StringComparison.OrdinalIgnoreCase)).Ticket.BudgetUsd ?? defaultTicketBudget) - (r.CostUsd ?? 0)));
+        return new WorkPlanProgress(plan, tickets, tickets.Sum(t => t.SpentUsd), reserved);
+    }
+
+    /// <summary>
+    /// The tickets to start now: ready ones in the plan's order, as many as the free slots and the plan's budget
+    /// allow. <paramref name="starting"/> are tickets already being started (their run is not in the log yet).
+    /// </summary>
+    public IReadOnlyList<PlanTicketProgress> Startable(decimal defaultTicketBudget, IReadOnlyCollection<string>? starting = null)
+    {
+        if (!IsActive)
+        {
+            return [];
+        }
+
+        starting ??= [];
+        var slots = Plan.Proposed.MaxParallel - Tickets.Count(t => t.Status == PlanTicketStatus.Running) - starting.Count;
+        var left = Plan.Proposed.BudgetUsd - SpentUsd - ReservedUsd
+            - Tickets.Where(t => starting.Contains(t.TicketId)).Sum(t => t.Ticket.BudgetUsd ?? defaultTicketBudget);
+        var picked = new List<PlanTicketProgress>();
+        foreach (var ticket in Tickets.Where(t => t.Status == PlanTicketStatus.Ready && !starting.Contains(t.TicketId)))
+        {
+            var budget = ticket.Ticket.BudgetUsd ?? defaultTicketBudget;
+            if (picked.Count >= slots || budget > left)
+            {
+                break; // in order: a later ticket does not jump ahead of one the budget cannot cover
+            }
+
+            picked.Add(ticket);
+            left -= budget;
+        }
+
+        return picked;
+    }
+
+    /// <summary>Why nothing more starts although a ticket is ready, or null.</summary>
+    public string? Held(decimal defaultTicketBudget)
+    {
+        var ready = Tickets.FirstOrDefault(t => t.Status == PlanTicketStatus.Ready);
+        if (!IsActive || ready is null)
+        {
+            return null;
+        }
+
+        var budget = ready.Ticket.BudgetUsd ?? defaultTicketBudget;
+        return budget > Plan.Proposed.BudgetUsd - SpentUsd - ReservedUsd
+            ? FormattableString.Invariant($"the plan's budget (${Plan.Proposed.BudgetUsd:0.00}) does not cover {ready.TicketId}: ${SpentUsd:0.00} spent, ${ReservedUsd:0.00} held by running work, and it may spend ${budget:0.00}")
+            : null;
+    }
+}
+
+/// <summary>Checks a proposal before it is recorded, so a plan that cannot be carried out never reaches the owner.</summary>
+public static class WorkPlanRules
+{
+    public const int MaxTickets = 12;
+
+    /// <summary>What is wrong with the proposal (one line each); empty when it can be carried out.</summary>
+    public static IReadOnlyList<string> Problems(WorkPlanProposed plan)
+    {
+        var problems = new List<string>();
+        if (string.IsNullOrWhiteSpace(plan.Goal))
+        {
+            problems.Add("the goal is empty");
+        }
+
+        if (plan.Tickets.Count is 0 or > MaxTickets)
+        {
+            problems.Add($"a plan has 1 to {MaxTickets} tickets (this one has {plan.Tickets.Count})");
+        }
+
+        if (plan.BudgetUsd <= 0)
+        {
+            problems.Add("the plan's budget must be a positive amount in USD");
+        }
+
+        if (plan.MaxParallel is < 1 or > 8)
+        {
+            problems.Add("runs at once must be between 1 and 8");
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ticket in plan.Tickets)
+        {
+            if (string.IsNullOrWhiteSpace(ticket.Key) || !seen.Add(ticket.Key))
+            {
+                problems.Add($"ticket key '{ticket.Key}' is empty or used twice");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(ticket.Title))
+            {
+                problems.Add($"ticket '{ticket.Key}' has no title");
+            }
+
+            if (ticket.Intent.Count(l => !string.IsNullOrWhiteSpace(l)) == 0)
+            {
+                problems.Add($"ticket '{ticket.Key}' has no intent lines");
+            }
+
+            if (ticket.BudgetUsd is <= 0)
+            {
+                problems.Add($"ticket '{ticket.Key}' has a budget that is not positive");
+            }
+
+            if (ticket.Agent is { } agent && !Agents.AgentNames.All.Contains(agent))
+            {
+                problems.Add($"ticket '{ticket.Key}' names an unknown agent '{agent}' (known: {string.Join(", ", Agents.AgentNames.All)})");
+            }
+
+            // A dependency must be an earlier ticket: that also rules out cycles.
+            foreach (var dependency in ticket.DependsOn.Where(d => d == ticket.Key || !seen.Contains(d)))
+            {
+                problems.Add($"ticket '{ticket.Key}' depends on '{dependency}', which is not an earlier ticket of the plan (list tickets so that dependencies come first)");
+            }
+        }
+
+        var perTicket = plan.Tickets.Where(t => t.BudgetUsd is not null).Sum(t => t.BudgetUsd!.Value);
+        if (plan.BudgetUsd > 0 && perTicket > plan.BudgetUsd)
+        {
+            problems.Add(FormattableString.Invariant($"the tickets' budgets add up to ${perTicket:0.00}, more than the plan's budget ${plan.BudgetUsd:0.00}"));
+        }
+
+        return problems;
+    }
+}

@@ -19,8 +19,10 @@ public sealed record ProjectState(ProjectConfig Config, IReadOnlyList<PlanItem> 
 /// </summary>
 public sealed class GalleyState
 {
-    private GalleyState(GalleyConfig config, RunsProjection runs, IReadOnlyList<ProjectState> projects, Func<RunSummary, bool> isHostAlive, IReadOnlyList<(DateTimeOffset At, decimal Usd)> otherCosts)
+    private GalleyState(GalleyConfig config, RunsProjection runs, IReadOnlyList<ProjectState> projects, Func<RunSummary, bool> isHostAlive, IReadOnlyList<(DateTimeOffset At, decimal Usd)> otherCosts,
+        Galley.Core.Planning.WorkPlanProjection plans)
     {
+        Plans = plans;
         OtherCosts = otherCosts;
         Config = config;
         Runs = runs;
@@ -32,6 +34,13 @@ public sealed class GalleyState
     public RunsProjection Runs { get; }
     public IReadOnlyList<ProjectState> Projects { get; }
     public Func<RunSummary, bool> IsHostAlive { get; }
+    public Galley.Core.Planning.WorkPlanProjection Plans { get; }
+
+    /// <summary>Where the project's approved plan stands, or null when it has none.</summary>
+    public Galley.Core.Planning.WorkPlanProgress? PlanProgress(ProjectState project) =>
+        Plans.Approved(project.Config.Path) is { } plan
+            ? Galley.Core.Planning.WorkPlanProgress.Of(plan, project.Items, Runs.Runs.Where(r => Plan.BelongsTo(r, project.Config.Path)), IsHostAlive, project.Config.BudgetUsd ?? 1.00m)
+            : null;
 
     /// <summary>What retros and the Assistant cost; part of the daily budget.</summary>
     public IReadOnlyList<(DateTimeOffset At, decimal Usd)> OtherCosts { get; }
@@ -43,8 +52,10 @@ public sealed class GalleyState
         var runs = new RunsProjection();
         var retros = new Galley.Core.Retro.RetroProjection();
         var assistant = new AssistantProjection();
+        var plans = new Galley.Core.Planning.WorkPlanProjection();
         await foreach (var stored in eventLog.ReadAfterAsync(0))
         {
+            plans.Apply(stored);
             runs.Apply(stored);
             retros.Apply(stored);
             assistant.Apply(stored);
@@ -58,7 +69,7 @@ public sealed class GalleyState
             projects.Add(new ProjectState(project, items, files));
         }
 
-        return new GalleyState(config, runs, projects, isHostAlive, [.. CostSummary.Other(retros, assistant)]);
+        return new GalleyState(config, runs, projects, isHostAlive, [.. CostSummary.Other(retros, assistant)], plans);
     }
 
     /// <summary>A project by name (case-insensitive) or path; with one project, that one.</summary>
@@ -91,7 +102,20 @@ public sealed class GalleyState
         foreach (var project in Projects)
         {
             var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");
-            text.AppendLine($"- {project.Name}: {string.Join(", ", counts)}");
+            text.AppendLine($"- {project.Name} ({project.Config.Path}): {string.Join(", ", counts)}");
+            if (Plans.Pending(project.Config.Path) is { } waiting)
+            {
+                text.AppendLine($"  - a plan waits for the owner's approval: \"{waiting.Proposed.Goal}\" ({waiting.Proposed.Tickets.Count} tickets)");
+            }
+
+            if (PlanProgress(project) is { IsActive: true } plan)
+            {
+                text.AppendLine(Invariant($"  - plan in progress: \"{plan.Plan.Proposed.Goal}\": {plan.Merged} of {plan.Tickets.Count} merged, ${plan.SpentUsd:0.00} of ${plan.Plan.Proposed.BudgetUsd:0.00} spent"));
+                foreach (var ticket in plan.Tickets)
+                {
+                    text.AppendLine($"    - {ticket.TicketId} {ticket.Ticket.Title}: {ticket.Status.ToString().ToLowerInvariant()}{(ticket.WaitsFor.Count > 0 ? " (waits for " + string.Join(", ", ticket.WaitsFor) + ")" : "")}");
+                }
+            }
             foreach (var item in project.Items.Where(i => i.State is TicketState.NeedsYou or TicketState.InReview or TicketState.Running or TicketState.Failed))
             {
                 text.AppendLine($"  - {Line(item)}");

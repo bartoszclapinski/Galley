@@ -29,6 +29,37 @@ public static class McpCommand
     }
 }
 
+/// <summary>One ticket of a proposed plan, as the Assistant passes it to <c>propose_plan</c>.</summary>
+public sealed class PlanTicketInput
+{
+    [Description("A short name inside this plan, e.g. \"api\" or \"tests\"; other tickets name it in dependsOn")]
+    public string? Key { get; set; }
+
+    [Description("Short imperative title")]
+    public string? Title { get; set; }
+
+    [Description("3-6 intent lines, each a yes/no checkable condition of done")]
+    public string[]? Intent { get; set; }
+
+    [Description("What to do and why, for the agent: name the files and the approach")]
+    public string? Description { get; set; }
+
+    [Description("Keys of the tickets that must be merged before this one starts; empty when it can start at once")]
+    public string[]? DependsOn { get; set; }
+
+    [Description("claude-code or cursor (optional; default the project's agent)")]
+    public string? Agent { get; set; }
+
+    [Description("Model, e.g. claude-sonnet-5-5 or claude-opus-5-5@high for claude-code (effort after @), composer-2.5 for cursor (optional)")]
+    public string? Model { get; set; }
+
+    [Description("The reviewer's model, or \"off\" for no review (optional; default the project's setting)")]
+    public string? Review { get; set; }
+
+    [Description("What this ticket's run may spend in USD (optional; default the project's budget per run)")]
+    public decimal? BudgetUsd { get; set; }
+}
+
 [McpServerToolType]
 public sealed class GalleyTools
 {
@@ -243,6 +274,51 @@ public sealed class GalleyTools
             TicketId = item.TicketId, Summary = $"Open a pull request for {item.TicketId} \"{item.Title}\"",
         });
     }
+
+    [McpServerTool(Name = "propose_plan")]
+    [Description("Propose a plan for a piece of work in one project: the tickets, which must be merged before which, and for each ticket the agent, model, review and budget. The owner approves the whole plan once; Galley then creates the tickets and starts the runs by itself (a dependent ticket only after the tickets before it are merged). A new proposal replaces one that still waits. Read the code before you plan.")]
+    public static async Task<string> ProposePlan(
+        [Description("What the owner asked for, in his words")] string goal,
+        [Description("The tickets, dependencies first: a ticket may only depend on tickets listed before it")] PlanTicketInput[] tickets,
+        [Description("What all runs of the plan together may spend in USD: the tickets' budgets plus about 30% for rounds of fixes")] decimal budgetUsd,
+        [Description("Project name; may be omitted when there is one project")] string? project = null,
+        [Description("Why this split and these agents and models, in two or three sentences")] string? rationale = null,
+        [Description("How many of the plan's runs may go on at once (default 3)")] int maxParallel = 3)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (state.PlanProgress(p) is { IsActive: true } active)
+        {
+            return $"{p.Name} already has a plan in progress (\"{active.Plan.Proposed.Goal}\", {active.Merged} of {active.Tickets.Count} merged). One plan at a time: the owner can cancel it in Galley, or it ends when its tickets are merged or dropped.";
+        }
+
+        var plan = new WorkPlanProposed
+        {
+            RunId = $"plan-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..4]}",
+            ProjectPath = p.Config.Path, Goal = goal.Trim(), Rationale = rationale?.Trim(), BudgetUsd = budgetUsd, MaxParallel = maxParallel,
+            ConversationId = ConversationId,
+            Tickets = [.. (tickets ?? []).Select(t => new PlanTicket
+            {
+                Key = (t.Key ?? "").Trim(), Title = (t.Title ?? "").Trim(), Intent = [.. (t.Intent ?? []).Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim())],
+                Description = string.IsNullOrWhiteSpace(t.Description) ? null : t.Description.Trim(),
+                DependsOn = [.. (t.DependsOn ?? []).Select(d => d.Trim())],
+                Agent = Blank(t.Agent), Model = Blank(t.Model), Review = Blank(t.Review), BudgetUsd = t.BudgetUsd,
+            })],
+        };
+        if (Galley.Core.Planning.WorkPlanRules.Problems(plan) is { Count: > 0 } problems)
+        {
+            return "The plan was not recorded. Fix this and propose it again:\n- " + string.Join("\n- ", problems);
+        }
+
+        await log.AppendAsync(plan);
+        return $"Proposed plan {plan.RunId} for {p.Name}: {plan.Tickets.Count} tickets, budget ${plan.BudgetUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}. It waits for the owner's approval in Galley; nothing has started.";
+    }
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     [McpServerTool(Name = "request_retro")]
     [Description("Ask to run a retro of a project: causes of failures and proposed changes since the last retro.")]

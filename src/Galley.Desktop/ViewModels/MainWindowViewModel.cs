@@ -317,6 +317,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             RebuildPlans();
+            AdvancePlans();
             if (ProjectPick is null)
             {
                 // The picker always names a project, as in the prototype, without leaving the current screen.
@@ -622,6 +623,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _retros.Apply(stored);
         _evaluations.Apply(stored);
         _assistant.Apply(stored);
+        _plans.Apply(stored);
         var summary = _projection.Apply(stored);
         AddToFeed(stored);
         if (summary is null)

@@ -91,6 +91,11 @@ public sealed partial class MainWindowViewModel
     private List<PlanRowViewModel> WaitingRows(ProjectViewModel project)
     {
         var rows = new List<PlanRowViewModel>();
+        if (PlanRow(project) is { } plan)
+        {
+            rows.Add(plan); // a whole plan waiting: first
+        }
+
         if (_retros.Latest(project.Path) is { Finished: { Error: null } finished } retro)
         {
             rows.AddRange(finished.Proposals.Where(p => !retro.Decisions.ContainsKey(p.Id))

@@ -1,0 +1,144 @@
+using Galley.Core.Events;
+using Galley.Core.Planning;
+using Galley.Core.Runs;
+
+namespace Galley.Core.Tests.Planning;
+
+public sealed class WorkPlanTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 11, 22, 10, 0, 0, TimeSpan.Zero);
+    private const string Project = "/p";
+
+    private static WorkPlanProposed Proposal(string id = "plan-1", decimal budget = 10m, int parallel = 3, params PlanTicket[] tickets) => new()
+    {
+        RunId = id, OccurredAt = T0, ProjectPath = Project, Goal = "Add an export", BudgetUsd = budget, MaxParallel = parallel,
+        Tickets = tickets.Length > 0 ? tickets : [Ticket("api"), Ticket("ui"), Ticket("docs", dependsOn: ["api", "ui"])],
+    };
+
+    private static PlanTicket Ticket(string key, decimal? budget = 2m, params string[] dependsOn) =>
+        new() { Key = key, Title = "Do " + key, Intent = ["works"], DependsOn = dependsOn, BudgetUsd = budget };
+
+    private static WorkPlanState Approved(WorkPlanProposed proposal)
+    {
+        var projection = new WorkPlanProjection();
+        projection.Apply(new StoredEvent(1, proposal));
+        projection.Apply(new StoredEvent(2, new WorkPlanDecided
+        {
+            RunId = proposal.RunId, OccurredAt = T0.AddMinutes(1), Approved = true, DecidedBy = "desktop",
+            TicketIds = proposal.Tickets.Select((t, i) => (t.Key, Id: $"T-{i + 1:000}")).ToDictionary(x => x.Key, x => x.Id),
+        }));
+        return projection.Approved(Project)!;
+    }
+
+    private static PlanItem Item(string id, TicketState state) => new() { TicketId = id, Title = id, State = state };
+
+    private static RunSummary Run(string ticket, RunStatus status, decimal? cost = null, decimal? budget = null) => new()
+    {
+        RunId = "r-" + ticket, TicketId = ticket, TicketTitle = ticket, Agent = "claude-code", WorkingDirectory = Project,
+        StartedAt = T0.AddMinutes(5), Status = status, CostUsd = cost, BudgetUsd = budget,
+    };
+
+    private static WorkPlanProgress Progress(WorkPlanState plan, PlanItem[] items, params RunSummary[] runs) =>
+        WorkPlanProgress.Of(plan, items, runs, _ => true, defaultTicketBudget: 1m);
+
+    [Fact]
+    public void A_new_proposal_replaces_the_one_that_still_waits_and_decisions_are_remembered()
+    {
+        var projection = new WorkPlanProjection();
+        projection.Apply(new StoredEvent(1, Proposal("plan-1")));
+        projection.Apply(new StoredEvent(2, Proposal("plan-2")));
+
+        Assert.Equal("plan-2", projection.Pending(Project)!.Id);
+        Assert.True(projection.Find("plan-1")!.Superseded);
+        Assert.Null(projection.Approved(Project));
+
+        projection.Apply(new StoredEvent(3, new WorkPlanDecided { RunId = "plan-2", OccurredAt = T0, Approved = true, DecidedBy = "desktop" }));
+        Assert.Null(projection.Pending(Project));
+        Assert.Equal("plan-2", projection.Approved(Project)!.Id);
+
+        projection.Apply(new StoredEvent(4, new WorkPlanCancelled { RunId = "plan-2", OccurredAt = T0, CancelledBy = "desktop" }));
+        Assert.Null(projection.Approved(Project));
+    }
+
+    [Fact]
+    public void Tickets_without_dependencies_start_first_and_a_dependent_one_only_after_its_dependencies_are_merged()
+    {
+        var plan = Approved(Proposal());
+        PlanItem[] fresh = [Item("T-001", TicketState.Planned), Item("T-002", TicketState.Planned), Item("T-003", TicketState.Planned)];
+
+        var start = Progress(plan, fresh);
+        Assert.Equal(["T-001", "T-002"], start.Startable(1m).Select(t => t.TicketId));
+        Assert.Equal(PlanTicketStatus.Waiting, start.Tickets[2].Status);
+        Assert.Equal(["T-001", "T-002"], start.Tickets[2].WaitsFor);
+
+        var oneMerged = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.NeedsYou), Item("T-003", TicketState.Planned)]);
+        Assert.Empty(oneMerged.Startable(1m)); // finished is not merged: the owner's merge sets the pace
+        Assert.Equal(["T-002"], oneMerged.Tickets[2].WaitsFor);
+
+        var bothMerged = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Done), Item("T-003", TicketState.Planned)]);
+        Assert.Equal(["T-003"], bothMerged.Startable(1m).Select(t => t.TicketId));
+        Assert.Equal(2, bothMerged.Merged);
+        Assert.False(bothMerged.IsFinished);
+    }
+
+    [Fact]
+    public void No_more_runs_at_once_than_the_plan_allows_counting_the_ones_being_started()
+    {
+        var plan = Approved(Proposal(parallel: 2, tickets: [Ticket("a"), Ticket("b"), Ticket("c"), Ticket("d")]));
+        PlanItem[] items = [Item("T-001", TicketState.Running), Item("T-002", TicketState.Planned), Item("T-003", TicketState.Planned), Item("T-004", TicketState.Planned)];
+
+        var progress = Progress(plan, items, Run("T-001", RunStatus.Running, cost: 0.5m, budget: 2m));
+
+        Assert.Equal(["T-002"], progress.Startable(1m).Select(t => t.TicketId));
+        Assert.Empty(progress.Startable(1m, starting: ["T-002"])); // its run is on the way: the slot is taken
+    }
+
+    [Fact]
+    public void The_plans_budget_covers_what_was_spent_what_running_work_may_spend_and_the_next_run()
+    {
+        var plan = Approved(Proposal(budget: 5m, tickets: [Ticket("a"), Ticket("b"), Ticket("c")]));
+        PlanItem[] items = [Item("T-001", TicketState.Done), Item("T-002", TicketState.Running), Item("T-003", TicketState.Planned)];
+
+        var progress = Progress(plan, items, Run("T-001", RunStatus.Completed, cost: 1.8m), Run("T-002", RunStatus.Running, cost: 0.5m, budget: 2m));
+
+        Assert.Equal((2.3m, 1.5m), (progress.SpentUsd, progress.ReservedUsd)); // 5 - 2.3 - 1.5 = 1.2 left, T-003 may spend 2
+        Assert.Empty(progress.Startable(1m));
+        Assert.Contains("the plan's budget ($5.00) does not cover T-003", progress.Held(1m));
+    }
+
+    [Fact]
+    public void A_dropped_ticket_blocks_what_depends_on_it_and_the_plan_ends_when_nothing_is_left_to_start()
+    {
+        var plan = Approved(Proposal());
+
+        var dropped = Progress(plan, [Item("T-001", TicketState.Dropped), Item("T-002", TicketState.Done), Item("T-003", TicketState.Planned)]);
+        Assert.Equal(PlanTicketStatus.Blocked, dropped.Tickets[2].Status);
+        Assert.True(dropped.IsFinished);
+        Assert.Empty(dropped.Startable(1m));
+
+        var failed = Progress(plan, [Item("T-001", TicketState.Failed), Item("T-002", TicketState.Done), Item("T-003", TicketState.Planned)]);
+        Assert.Equal((PlanTicketStatus.Stuck, PlanTicketStatus.Waiting), (failed.Tickets[0].Status, failed.Tickets[2].Status)); // waits for the owner, nothing is retried
+        Assert.False(failed.IsFinished);
+    }
+
+    [Fact]
+    public void A_proposal_that_cannot_be_carried_out_is_refused_with_reasons()
+    {
+        Assert.Empty(WorkPlanRules.Problems(Proposal()));
+
+        var problems = WorkPlanRules.Problems(Proposal(budget: 3m, tickets:
+        [
+            Ticket("a", dependsOn: ["b"]), // b comes later: dependencies must come first, which also rules out cycles
+            Ticket("b"),
+            Ticket("b"),
+            new PlanTicket { Key = "c", Title = "", Agent = "copilot" },
+        ]));
+
+        Assert.Contains(problems, p => p.Contains("depends on 'b', which is not an earlier ticket"));
+        Assert.Contains(problems, p => p.Contains("'b' is empty or used twice"));
+        Assert.Contains(problems, p => p.Contains("'c' has no title"));
+        Assert.Contains(problems, p => p.Contains("'c' has no intent lines"));
+        Assert.Contains(problems, p => p.Contains("unknown agent 'copilot'"));
+        Assert.Contains(problems, p => p.Contains("add up to $6.00, more than the plan's budget $3.00"));
+    }
+}

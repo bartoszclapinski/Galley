@@ -196,7 +196,7 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
             {
                 if (fresh.TryGetValue(wanted[i].Key, out var waitingRow))
                 {
-                    if (Equals(Rows[i].Proposal, waitingRow.Proposal) && Equals(Rows[i].Request, waitingRow.Request))
+                    if (Equals(Rows[i].Proposal, waitingRow.Proposal) && Equals(Rows[i].Request, waitingRow.Request) && Equals(Rows[i].PlanProposal, waitingRow.PlanProposal))
                     {
                         continue; // unchanged: keep the row (and its expanded panel) as it is
                     }

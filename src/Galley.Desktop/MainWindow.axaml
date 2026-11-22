@@ -712,6 +712,44 @@
         </DataTemplate>
 
         <!-- A retro proposal opened (concept 3d / prototype Debrief row): the change and why | the evidence and the decision -->
+        <DataTemplate x:Key="PlanPanel" x:DataType="vm:PlanProposalViewModel">
+            <StackPanel Margin="18,16" Spacing="12">
+                <TextBlock Classes="caps alert" Text="THE ASSISTANT PROPOSES A PLAN" />
+                <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding Goal}" TextWrapping="Wrap" />
+                <TextBlock IsVisible="{Binding HasRationale}" Text="{Binding Rationale}" TextWrapping="Wrap" Foreground="#454A52" LineHeight="20" MaxWidth="900" HorizontalAlignment="Left" />
+                <ItemsControl ItemsSource="{Binding Tickets}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PlanTicketLineViewModel">
+                            <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,8">
+                                <Grid ColumnDefinitions="*,300" ColumnSpacing="18">
+                                    <StackPanel Spacing="5">
+                                        <TextBlock TextWrapping="Wrap"><Run Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding Key}" /><Run Text="  " /><Run FontWeight="SemiBold" Text="{Binding Title}" /></TextBlock>
+                                        <TextBlock IsVisible="{Binding HasDescription}" Text="{Binding Description}" TextWrapping="Wrap" Foreground="#454A52" LineHeight="19" />
+                                        <TextBlock Text="{Binding Intent}" TextWrapping="Wrap" LineHeight="19" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Who}" TextWrapping="Wrap" />
+                                        <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding Review}" TextWrapping="Wrap" />
+                                        <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding Budget, StringFormat='budget {0}'}" />
+                                        <TextBlock Classes="mono" FontSize="11.5" Foreground="#1D5FA3" Text="{Binding After}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Classes="mono" FontSize="12" FontWeight="SemiBold" Text="{Binding Totals}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Approving}" TextWrapping="Wrap" Foreground="#454A52" MaxWidth="900" HorizontalAlignment="Left" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Classes="option primary" Content="Approve plan" CommandParameter="{Binding}"
+                            Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ApprovePlanCommand}" />
+                    <Button Classes="option" Content="Reject" CommandParameter="{Binding}"
+                            Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectPlanCommand}" />
+                    <TextBlock Classes="muted" VerticalAlignment="Center" Margin="8,0,0,0" Text="To change it, tell the Assistant what to change: the new plan replaces this one." />
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+
         <DataTemplate x:Key="ProposalPanel" x:DataType="vm:ProposalViewModel">
             <Grid ColumnDefinitions="*,340">
                 <Border BorderBrush="#E4E6E9" BorderThickness="0,0,1,0" Padding="18,16">
@@ -1080,6 +1118,18 @@
                 <Panel>
                     <ScrollViewer>
                         <StackPanel>
+                            <Border IsVisible="{Binding HasPlan}" Margin="18,14,18,0" Background="#F2F6FB" BorderBrush="#BCD5F1" BorderThickness="1" CornerRadius="6" Padding="12,10">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Classes="ghost" Content="Cancel plan" Command="{Binding CancelPlanCommand}" VerticalAlignment="Top" Margin="12,0,0,0" />
+                                    <StackPanel Spacing="4">
+                                        <TextBlock TextWrapping="Wrap">
+                                            <Run Classes="mono" FontSize="11" FontWeight="Bold" Foreground="#1D5FA3" Text="PLAN  " /><Run FontWeight="SemiBold" Text="{Binding PlanTitle, Mode=OneWay}" />
+                                        </TextBlock>
+                                        <TextBlock Classes="mono" FontSize="11.5" Text="{Binding PlanProgressText}" />
+                                        <TextBlock Text="{Binding PlanNextText}" TextWrapping="Wrap" Foreground="#454A52" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
                             <ItemsControl ItemsSource="{Binding SelectedProject.Rows}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:PlanRowViewModel">
@@ -1123,7 +1173,7 @@
                                                 <Grid ColumnDefinitions="64,*,240,110" Height="40">
                                                     <TextBlock Grid.Column="0" Classes="mono" FontSize="11.5" Text="{Binding TicketId}" VerticalAlignment="Center" />
                                                     <TextBlock Grid.Column="1" Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#454A52" />
-                                                    <TextBlock Grid.Column="2" Classes="muted" Text="{Binding Suggestion, StringFormat='Starts on: {0}'}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="2" Classes="muted" Classes.working="{Binding HasPlanNote}" Text="{Binding PlannedNote}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PlannedNote}" />
                                                     <Border Grid.Column="3" Classes="startHint" HorizontalAlignment="Right" VerticalAlignment="Center">
                                                         <TextBlock Text="Start…" />
                                                     </Border>
@@ -1140,7 +1190,7 @@
                                                         <Run Text="{Binding WaitingWho}" />
                                                         <Run Classes="sub" Text="{Binding WaitingModel}" />
                                                     </TextBlock>
-                                                    <Border Grid.Column="3" Classes="pill" Classes.proposal="{Binding IsProposalRow}" Classes.asks="{Binding IsRequestRow}" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <Border Grid.Column="3" Classes="pill" Classes.proposal="{Binding IsProposalRow}" Classes.asks="{Binding IsAskRow}" HorizontalAlignment="Left" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding StateText}" />
                                                     </Border>
                                                 </Grid>
@@ -1158,6 +1208,7 @@
                                                 </Border.IsVisible>
                                                 <Panel>
                                                     <ContentControl IsVisible="{Binding IsProposalRow}" Content="{Binding Proposal}" ContentTemplate="{StaticResource ProposalPanel}" />
+                                                    <ContentControl IsVisible="{Binding IsPlanRow}" Content="{Binding PlanProposal}" ContentTemplate="{StaticResource PlanPanel}" />
 
                                                     <!-- expanded Assistant request (prototype: a station that asks) -->
                                                     <Grid IsVisible="{Binding IsRequestRow}" ColumnDefinitions="*,260">
@@ -2006,6 +2057,37 @@
                                 <Ellipse Width="6" Height="6" Fill="#9AA0A8" VerticalAlignment="Center" />
                                 <TextBlock Classes="muted" Text="The Assistant is checking…" />
                             </StackPanel>
+                            <ItemsControl ItemsSource="{Binding PendingPlans}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PlanProposalViewModel">
+                                        <Border Background="White" BorderBrush="#D5D8DC" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                            <StackPanel Spacing="8">
+                                                <TextBlock Text="{Binding Summary}" FontSize="13.5" FontWeight="Bold" TextWrapping="Wrap" />
+                                                <TextBlock Classes="mono" FontSize="11" Foreground="#454A52" Text="{Binding Totals}" TextWrapping="Wrap" />
+                                                <ItemsControl ItemsSource="{Binding Tickets}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:PlanTicketLineViewModel">
+                                                            <StackPanel Margin="0,0,0,6">
+                                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                                <TextBlock Classes="mono" FontSize="11" Foreground="#6B7078" TextWrapping="Wrap">
+                                                                    <Run Text="{Binding Who}" /><Run Text=" · " /><Run Text="{Binding Review}" /><Run Text=" · " /><Run Text="{Binding Budget}" /><Run Text=" · " /><Run Text="{Binding After}" />
+                                                                </TextBlock>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <TextBlock Classes="muted" FontSize="11.5" Text="The whole plan, with every ticket's intent, is in NEEDS ME of the project." TextWrapping="Wrap" />
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Button Classes="send" Content="Approve plan" CommandParameter="{Binding}"
+                                                            Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ApprovePlanCommand}" />
+                                                    <Button Classes="ghost" Content="Reject" CommandParameter="{Binding}"
+                                                            Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectPlanCommand}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                             <ItemsControl ItemsSource="{Binding AssistantRequests}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:AssistantRequestViewModel">

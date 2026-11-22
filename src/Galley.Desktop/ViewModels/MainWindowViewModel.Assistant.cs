@@ -296,7 +296,7 @@ public sealed partial class MainWindowViewModel
     }
 
     /// <summary>Requests still waiting for the owner, in any conversation (shown as a badge on the header button).</summary>
-    public int PendingAssistantRequests => _assistant.Conversations.Sum(c => c.Requests.Count(r => r.IsPending));
+    public int PendingAssistantRequests => _assistant.Conversations.Sum(c => c.Requests.Count(r => r.IsPending)) + PendingPlans.Count;
 
     public string AssistantButtonText => PendingAssistantRequests > 0 ? $"Assistant · {PendingAssistantRequests}" : "Assistant";
 }

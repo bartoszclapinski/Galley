@@ -1,5 +1,6 @@
 using Galley.Core.Events;
 using Galley.Core.Git;
+using Galley.Core.Planning;
 using Galley.Core.Projects;
 using Galley.Core.Runs;
 using Galley.Core.Tickets;
@@ -560,6 +561,139 @@ public sealed class MainWindowViewModelTests : IDisposable
         var again = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, isHostAlive: _ => true, loadTickets: _ => Task.FromResult<IReadOnlyList<TicketFile>>([]), now: () => _now, launcher: _launcher, pullRequests: _github);
         await again.RefreshAsync();
         Assert.Equal(450, again.AssistantWidth); // the next start opens it as it was left
+    }
+
+    private WorkPlanProposed PlanFor(string project, decimal budget = 9m, int parallel = 3) => new()
+    {
+        RunId = "plan-1", OccurredAt = _now, ProjectPath = project, Goal = "Export invoices", Rationale = "Three small pieces.", BudgetUsd = budget, MaxParallel = parallel,
+        ConversationId = "chat-1",
+        Tickets =
+        [
+            new PlanTicket { Key = "api", Title = "Export endpoint", Intent = ["GET /export returns CSV"], Description = "In api.py.", Model = "claude-opus-5-5@high", BudgetUsd = 3m },
+            new PlanTicket { Key = "ui", Title = "Export button", Intent = ["a button calls /export"], Agent = "cursor", Model = "composer-2.5", Review = "off", BudgetUsd = 2m },
+            new PlanTicket { Key = "docs", Title = "Describe the export", Intent = ["README says how"], DependsOn = ["api", "ui"], BudgetUsd = 1m },
+        ],
+    };
+
+    private void Merge(string runId, string project, string ticket, decimal cost = 0)
+    {
+        Run(runId, project, ticket, RunOutcome.Completed, cost);
+        _log.Add(new TicketDecided { RunId = runId, OccurredAt = _now, TicketId = ticket, Decision = TicketDecision.Merged, DecidedBy = "desktop" });
+    }
+
+    [Fact]
+    public async Task A_plan_waits_for_one_approval_then_its_tickets_are_created_and_started_in_order()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        _log.Add(PlanFor(Api));
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5", BudgetUsd = 1m });
+        vm.SelectedProject = vm.Projects[0];
+
+        // Proposed: one row in NEEDS ME and one card for the Assistant panel; nothing exists or runs yet.
+        var row = vm.SelectedProject.Rows.Single(r => r.IsPlanRow);
+        Assert.Equal(("plan", "Plan: Export invoices", "plan to approve"), (row.TicketId, row.Title, row.StateText));
+        var card = Assert.Single(vm.PendingPlans);
+        Assert.Equal(["starts at once", "starts at once", "after api, ui"], card.Tickets.Select(t => t.After));
+        Assert.Equal(("claude-code · claude-opus-5-5@high", "review: claude-fable-5-2", "$3.00"), (card.Tickets[0].Who, card.Tickets[0].Review, card.Tickets[0].Budget));
+        Assert.Equal(("cursor · composer-2.5", "no review"), (card.Tickets[1].Who, card.Tickets[1].Review));
+        Assert.Equal("Assistant · 1", vm.AssistantButtonText);
+        Assert.Empty(_launcher.Started);
+        Assert.False(vm.HasPlan);
+
+        // Approved once: the tickets are written, and the two that wait for nothing start with the plan's settings.
+        Tickets(Api, "T-001", "T-002", "T-003"); // what the backlog will read back
+        await vm.ApprovePlanCommand.ExecuteAsync(card);
+
+        Assert.True(File.Exists(Path.Combine(Api, ".galley", "tickets", "T-003.md")));
+        Assert.Contains("GET /export returns CSV", File.ReadAllText(Path.Combine(Api, ".galley", "tickets", "T-001.md")));
+        var decided = Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkPlanDecided>());
+        Assert.Equal(("T-001", "T-002", "T-003"), (decided.TicketIds["api"], decided.TicketIds["ui"], decided.TicketIds["docs"]));
+        Assert.Empty(vm.PendingPlans);
+        Assert.Equal(
+            [("T-001", "claude-code", "claude-opus-5-5@high", "claude-fable-5-2", 3m), ("T-002", "cursor", "composer-2.5", "off", 2m)],
+            _launcher.Started.Select(r => (Path.GetFileNameWithoutExtension(r.TicketPath), r.Agent!, r.Model!, r.ReviewModel!, r.BudgetUsd)));
+
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal(2, _launcher.Started.Count); // their runs are on the way: nothing starts twice
+
+        // The plan's strip tells where it stands; the dependent ticket's row says what it waits for.
+        Assert.True(vm.HasPlan);
+        Assert.Equal("Export invoices", vm.PlanTitle);
+        Assert.StartsWith("0 of 3 merged · $0.00 of $9.00 spent", vm.PlanProgressText);
+        Assert.Equal("plan · waits for T-001, T-002", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-003").PlanNote);
+
+        // One merged, one only finished: the dependent ticket still waits. Both merged: it starts.
+        _now = DateTimeOffset.UtcNow.AddMinutes(1);
+        Merge("r1", Api, "T-001", cost: 1.50m);
+        Run("r2", Api, "T-002", RunOutcome.Completed);
+        await vm.RefreshAsync();
+        Assert.Equal(2, _launcher.Started.Count);
+        Assert.Contains("waits for you: T-002", vm.PlanNextText);
+        Assert.StartsWith("1 of 3 merged · $1.50 of $9.00 spent", vm.PlanProgressText);
+
+        _log.Add(new TicketDecided { RunId = "r2", OccurredAt = _now, TicketId = "T-002", Decision = TicketDecision.Merged, DecidedBy = "desktop" });
+        await vm.RefreshAsync();
+        Assert.Equal(("T-003", 1m), (Path.GetFileNameWithoutExtension(_launcher.Started[^1].TicketPath), _launcher.Started[^1].BudgetUsd));
+        Assert.Equal(3, _launcher.Started.Count);
+
+        // Everything merged: the plan is over and its strip goes away.
+        Merge("r3", Api, "T-003");
+        await vm.RefreshAsync();
+        Assert.False(vm.HasPlan);
+    }
+
+    [Fact]
+    public async Task A_plan_stops_at_its_budget_and_its_slots_and_starts_nothing_once_cancelled()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        _log.Add(PlanFor(Api, budget: 6m, parallel: 1));
+        Tickets(Api, "T-001", "T-002", "T-003");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, BudgetUsd = 1m });
+        vm.SelectedProject = vm.Projects[0];
+
+        await vm.ApprovePlanCommand.ExecuteAsync(vm.PendingPlans.Single());
+        Assert.Equal(["T-001"], _launcher.Started.Select(r => Path.GetFileNameWithoutExtension(r.TicketPath))); // one run at a time
+
+        // T-001 cost more than planned: what is left of the plan's budget (6 - 4.50) does not cover T-002 (2).
+        _now = DateTimeOffset.UtcNow.AddMinutes(1);
+        Merge("r1", Api, "T-001", cost: 4.50m);
+        await vm.RefreshAsync();
+        Assert.Single(_launcher.Started);
+        Assert.Contains("stopped: the plan's budget ($6.00) does not cover T-002", vm.PlanNextText);
+
+        await vm.CancelPlanCommand.ExecuteAsync(null); // always asks
+        Assert.Contains("Cancel the plan", vm.ConfirmText);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+
+        Assert.False(vm.HasPlan);
+        Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkPlanCancelled>());
+        Assert.Equal("", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-002").PlanNote); // back to an ordinary planned ticket
+        await vm.RefreshAsync();
+        Assert.Single(_launcher.Started);
+    }
+
+    [Fact]
+    public async Task A_rejected_plan_creates_nothing_and_a_new_proposal_replaces_the_one_that_waits()
+    {
+        Directory.CreateDirectory(Api);
+        _log.Add(PlanFor(Api));
+        _log.Add(PlanFor(Api) with { RunId = "plan-2", Goal = "Export invoices as PDF" });
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+
+        var card = Assert.Single(vm.PendingPlans); // the first proposal was replaced
+        Assert.Equal("Export invoices as PDF", card.Goal);
+        Assert.Single(vm.SelectedProject.Rows, r => r.IsPlanRow);
+
+        await vm.RejectPlanCommand.ExecuteAsync(card);
+
+        Assert.Empty(vm.PendingPlans);
+        Assert.DoesNotContain(vm.SelectedProject.Rows, r => r.IsPlanRow);
+        Assert.False(Directory.Exists(Path.Combine(Api, ".galley", "tickets")));
+        Assert.Empty(_launcher.Started);
     }
 
     [Fact]

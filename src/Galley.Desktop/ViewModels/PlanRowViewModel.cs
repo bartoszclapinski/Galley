@@ -30,12 +30,23 @@ public sealed class PlanRowViewModel : ObservableObject
     public static PlanRowViewModel ForRequest(AssistantRequestViewModel request, string projectName) =>
         new("request:" + request.State.Request.RequestId, null, null, projectName) { Request = request };
 
+    public static PlanRowViewModel ForPlan(PlanProposalViewModel plan, string projectName) =>
+        new("plan:" + plan.PlanId, null, null, projectName) { PlanProposal = plan };
+
+    /// <summary>A plan the Assistant proposed, waiting for the owner's approval.</summary>
+    public PlanProposalViewModel? PlanProposal { get; private init; }
+
+    public bool IsPlanRow => PlanProposal is not null;
+
     public ProposalViewModel? Proposal { get; private init; }
     public AssistantRequestViewModel? Request { get; private init; }
 
     public bool IsProposalRow => Proposal is not null;
     public bool IsRequestRow => Request is not null;
-    public bool IsWaitingRow => IsProposalRow || IsRequestRow;
+    public bool IsWaitingRow => IsProposalRow || IsRequestRow || IsPlanRow;
+
+    /// <summary>A request or a plan: both come from the Assistant and share the pill's colour.</summary>
+    public bool IsAskRow => IsRequestRow || IsPlanRow;
 
     public string Key { get; }
     public string? Header { get; private set; }
@@ -49,20 +60,21 @@ public sealed class PlanRowViewModel : ObservableObject
     public bool IsTicket => Item is not null;
 
     public string TicketId => Item?.TicketId ?? Proposal?.Id ?? Request?.State.Request.TicketId
-        ?? (Request?.State.Request.Action == Galley.Core.Events.AssistantAction.DraftTicket ? "new" : "");
+        ?? (Request?.State.Request.Action == Galley.Core.Events.AssistantAction.DraftTicket ? "new" : IsPlanRow ? "plan" : "");
     public string Title => Item?.Title
-        ?? (Proposal is { } p ? "Retro proposes: " + p.Title : Request?.Summary ?? "");
+        ?? (Proposal is { } p ? "Retro proposes: " + p.Title : Request?.Summary ?? PlanProposal?.Summary ?? "");
 
     /// <summary>Who waits: the retro (and its model) or the Assistant.</summary>
-    public string WaitingWho => IsProposalRow ? "retro" : IsRequestRow ? "assistant" : "";
-    public string WaitingModel => Proposal?.Retro.Finished?.Model ?? Proposal?.LayerText ?? "";
+    public string WaitingWho => IsProposalRow ? "retro" : IsAskRow ? "assistant" : "";
+    public string WaitingModel => Proposal?.Retro.Finished?.Model ?? Proposal?.LayerText
+        ?? (PlanProposal is { } plan ? $"{plan.State.Proposed.Tickets.Count} tickets" : "");
 
     public string StateText => Item?.State switch
     {
         TicketState.NeedsYou => "needs you",
         TicketState.InReview => Item.PullRequestNumber is { } n ? $"PR #{n}" : "PR open",
         { } state => state.ToString().ToLowerInvariant(),
-        null => IsProposalRow ? "proposal" : IsRequestRow ? "asks you" : "",
+        null => IsProposalRow ? "proposal" : IsRequestRow ? "asks you" : IsPlanRow ? "plan to approve" : "",
     };
 
     public bool IsNeedsYou => Item?.State == TicketState.NeedsYou;
@@ -170,6 +182,25 @@ public sealed class PlanRowViewModel : ObservableObject
 
     /// <summary>Planned rows: what the project would start it on.</summary>
     public string Suggestion { get; set; } = "";
+
+    /// <summary>What the ticket has to do with a plan in progress: "plan · waits for T-003", "plan · starts next"…</summary>
+    public string PlanNote { get; private set; } = "";
+
+    public bool HasPlanNote => PlanNote.Length > 0;
+
+    /// <summary>For a planned row: the plan's word when it is part of one, otherwise what it would start on.</summary>
+    public string PlannedNote => HasPlanNote ? PlanNote : "Starts on: " + Suggestion;
+
+    public void SetPlanNote(string note)
+    {
+        if (note != PlanNote)
+        {
+            PlanNote = note;
+            OnPropertyChanged(nameof(PlanNote));
+            OnPropertyChanged(nameof(HasPlanNote));
+            OnPropertyChanged(nameof(PlannedNote));
+        }
+    }
 
     /// <summary>"⚠ T-004" when merging both would conflict, "≈ T-004" when they only change the same files.</summary>
     public string OverlapText { get; private set; } = "";
