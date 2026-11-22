@@ -30,6 +30,32 @@ public partial class MainWindow : Window
             }
         }, RoutingStrategies.Tunnel);
 
+        // The Assistant panel's left edge is a grip: dragging it resizes the panel, and the width is remembered.
+        double? gripAt = null;
+        AssistantGrip.PointerPressed += (_, e) =>
+        {
+            gripAt = e.GetPosition(this).X;
+            e.Pointer.Capture(AssistantGrip);
+        };
+        AssistantGrip.PointerMoved += (_, e) =>
+        {
+            if (gripAt is { } from)
+            {
+                var x = e.GetPosition(this).X;
+                viewModel.ResizeAssistant(x - from);
+                gripAt = x;
+            }
+        };
+        AssistantGrip.PointerReleased += async (_, e) =>
+        {
+            if (gripAt is not null)
+            {
+                gripAt = null;
+                e.Pointer.Capture(null);
+                await viewModel.SaveAssistantWidthAsync();
+            }
+        };
+
         // Push to talk: hold the button, or F8 while Galley has the focus.
         TalkButton.AddHandler(PointerPressedEvent, (_, _) => viewModel.StartTalking(), RoutingStrategies.Tunnel);
         TalkButton.AddHandler(PointerReleasedEvent, async (_, _) => await viewModel.StopTalkingAsync(), RoutingStrategies.Tunnel);

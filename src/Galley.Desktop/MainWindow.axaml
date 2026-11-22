@@ -852,9 +852,14 @@
         <!-- ═══ Status bar ═══ -->
         <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E4E4E0" BorderThickness="0,1,0,0" Padding="16,4">
             <DockPanel>
-                <TextBlock Classes="muted" FontSize="11" Text="{Binding StatusText}" />
-                <TextBlock Classes="muted mono" FontSize="11" HorizontalAlignment="Right"
-                           Text="{Binding EventLogPath, StringFormat='event log: {0}'}" />
+                <TextBlock DockPanel.Dock="Right" Classes="muted mono" FontSize="11" VerticalAlignment="Center" MaxWidth="560" TextTrimming="CharacterEllipsis" Margin="14,0,0,0"
+                           ToolTip.Tip="{Binding EventLogPath}">
+                    <Run Text="{Binding AppVersion, Mode=OneWay, StringFormat='Galley {0} · '}" /><Run Text="{Binding EventLogPath, Mode=OneWay, StringFormat='event log: {0}'}" />
+                </TextBlock>
+                <TextBlock DockPanel.Dock="Left" Classes="muted" FontSize="11" Text="{Binding StatusText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="700" />
+                <Button DockPanel.Dock="Left" Classes="link" FontSize="11" Padding="0" Margin="14,0,0,0" IsVisible="{Binding HasUpdate}"
+                        Content="{Binding UpdateText}" Command="{Binding InstallUpdateCommand}" IsEnabled="{Binding CanInstallUpdate}" VerticalAlignment="Center" />
+                <Panel />
             </DockPanel>
         </Border>
 
@@ -1915,7 +1920,8 @@
             </ScrollViewer>
           </Panel>
             <!-- ═══ Assistant (prototype: 380 px panel in the layout, #FBFBFC) ═══ -->
-            <Border Grid.Column="1" Width="380" IsVisible="{Binding IsAssistantOpen}" Background="#FBFBFC" BorderBrush="#E4E6E9" BorderThickness="1,0,0,0">
+            <Border Grid.Column="1" Width="{Binding AssistantWidth}" IsVisible="{Binding IsAssistantOpen}" Background="#FBFBFC" BorderBrush="#E4E6E9" BorderThickness="1,0,0,0">
+              <Panel>
                 <DockPanel>
                     <Border DockPanel.Dock="Top" Background="White" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="14,12">
                         <DockPanel>
@@ -1964,9 +1970,11 @@
                                      MaxHeight="120" PlaceholderText="Message the Assistant, or hold ● to talk" />
                             <Button Grid.Column="2" Classes="send" Content="Send" Command="{Binding SendToAssistantCommand}" IsEnabled="{Binding CanSendToAssistant}" />
                         </Grid>
-                        <Grid ColumnDefinitions="*,6,110" Margin="14,0,14,8">
-                            <ComboBox Classes="model small" IsEditable="True" HorizontalAlignment="Stretch" ItemsSource="{Binding AssistantModelPick.Models}" Text="{Binding AssistantModelPick.Model}" PlaceholderText="{Binding AssistantModelPlaceholder}" ToolTip.Tip="The Assistant's model" />
-                            <ComboBox Grid.Column="2" Classes="effort small" HorizontalAlignment="Stretch" ItemsSource="{Binding AssistantModelPick.Efforts}" SelectedItem="{Binding AssistantModelPick.Effort}" ToolTip.Tip="The Assistant's effort" />
+                        <Grid ColumnDefinitions="Auto,*,6,110" Margin="14,0,14,8">
+                            <TextBlock Classes="mono small" Text="claude-code" VerticalAlignment="Center" Margin="0,0,8,0"
+                                       ToolTip.Tip="The Assistant runs on Claude Code, on your Claude subscription. These are Claude Code's models." />
+                            <ComboBox Grid.Column="1" Classes="model small" IsEditable="True" HorizontalAlignment="Stretch" ItemsSource="{Binding AssistantModelPick.Models}" Text="{Binding AssistantModelPick.Model}" PlaceholderText="{Binding AssistantModelPlaceholder}" ToolTip.Tip="The Assistant's model" />
+                            <ComboBox Grid.Column="3" Classes="effort small" HorizontalAlignment="Stretch" ItemsSource="{Binding AssistantModelPick.Efforts}" SelectedItem="{Binding AssistantModelPick.Effort}" ToolTip.Tip="The Assistant's effort" />
                         </Grid>
                         <DockPanel Margin="14,0,14,12">
                             <Button Classes="link" Content="Download speech model (1.6 GB)" Command="{Binding DownloadSpeechModelCommand}" IsVisible="{Binding NeedsSpeechModel}"
@@ -2020,6 +2028,10 @@
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
+                <!-- drag the panel's left edge to make it wider or narrower -->
+                <Border x:Name="AssistantGrip" Width="6" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWestEast"
+                        ToolTip.Tip="Drag to resize the Assistant" />
+              </Panel>
             </Border>
         </Grid>
     </DockPanel>

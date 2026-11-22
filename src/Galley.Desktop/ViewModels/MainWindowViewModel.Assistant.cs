@@ -63,6 +63,44 @@ public sealed partial class MainWindowViewModel
 
     [ObservableProperty] public partial string AssistantModel { get; set; } = "";
 
+    public const double AssistantWidthDefault = 380, AssistantWidthMin = 300, AssistantWidthMax = 900;
+
+    /// <summary>Width of the Assistant panel; the owner drags its left edge, and the width is remembered in projects.json.</summary>
+    [ObservableProperty] public partial double AssistantWidth { get; set; } = AssistantWidthDefault;
+
+    private bool _assistantWidthLoaded;
+
+    /// <summary>Dragging the panel's edge: wider to the left, within sensible limits.</summary>
+    public void ResizeAssistant(double delta) =>
+        AssistantWidth = Math.Clamp(AssistantWidth - delta, AssistantWidthMin, AssistantWidthMax);
+
+    /// <summary>The drag ended: remember the width.</summary>
+    public async Task SaveAssistantWidthAsync()
+    {
+        try
+        {
+            var config = await GalleyConfig.LoadAsync(_configPath);
+            config = config with { AssistantWidth = (int)Math.Round(AssistantWidth) };
+            await config.SaveAsync(_configPath);
+            _config = config;
+        }
+        catch (IOException)
+        {
+            // the width is a convenience; it stays as dragged for this session
+        }
+    }
+
+    /// <summary>Takes the remembered width once, when the settings are first read.</summary>
+    private void LoadAssistantWidth()
+    {
+        if (!_assistantWidthLoaded && _config.AssistantWidth is { } width)
+        {
+            AssistantWidth = Math.Clamp(width, AssistantWidthMin, AssistantWidthMax);
+        }
+
+        _assistantWidthLoaded = true;
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSendToAssistant))]
     public partial bool IsAssistantThinking { get; set; }

@@ -75,6 +75,14 @@ public sealed class ModelCatalogTests
         Assert.Equal(effort, args.Contains("--effort") ? args[args.IndexOf("--effort") + 1] : null);
     }
 
+    [Theory]
+    [InlineData(@"%USERPROFILE%\bin;C:\tools", true, @"%USERPROFILE%\bin;C:\tools;C:\Apps\Galley\current")]
+    [InlineData(@"C:\tools;C:\Apps\Galley\current\", true, @"C:\tools;C:\Apps\Galley\current")] // already there: once, not twice
+    [InlineData(@"%USERPROFILE%\bin;c:\apps\galley\CURRENT;C:\tools", false, @"%USERPROFILE%\bin;C:\tools")]
+    [InlineData("", true, @"C:\Apps\Galley\current")]
+    public void The_installer_changes_only_its_own_entry_of_the_path(string path, bool present, string expected) =>
+        Assert.Equal(expected, Galley.Desktop.Services.AppUpdates.WithEntry(path, @"C:\Apps\Galley\current\", present));
+
     [Fact]
     public void A_pick_edits_the_one_string_and_follows_the_agent()
     {

@@ -23,6 +23,8 @@ public partial class App : Application
             desktop.MainWindow = new MainWindow(new MainWindowViewModel(eventLog, GalleyPaths.EventLog, GalleyPaths.Config,
                 voice: OperatingSystem.IsWindows() ? new Galley.Speech.WhisperVoice(Galley.Speech.WhisperVoice.DefaultModelPath(GalleyPaths.Home)) : null)
             {
+                AppVersion = Services.AppUpdates.CurrentVersion,
+                DownloadNewerVersion = Services.AppUpdates.DownloadNewerAsync,
                 ListCursorModels = async () => await Galley.Agents.Cursor.CursorCli.ListModelsAsync(
                     (await Galley.Core.Projects.GalleyConfig.LoadAsync(GalleyPaths.Config)).CursorCli ?? "agent"),
             });

@@ -350,6 +350,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RefreshUsageIfChanged();
             RefreshModelPicks();
             _ = LoadCursorModelsAsync();
+            NotifyUpdate();
+            _ = CheckForUpdateAsync();
 
             foreach (var item in _items.Values)
             {
@@ -381,6 +383,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _lastBacklogLoad = _now();
         _config = await GalleyConfig.LoadAsync(_configPath);
+        LoadAssistantWidth();
         SyncProjects();
         foreach (var project in Projects.Where(p => p.IsRegistered))
         {

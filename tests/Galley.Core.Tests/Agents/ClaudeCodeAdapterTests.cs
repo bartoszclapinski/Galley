@@ -33,6 +33,29 @@ public sealed class ClaudeCodeAdapterTests
     }
 
     [Fact]
+    public void The_assistant_gets_galleys_tools_and_may_read_the_projects_but_nothing_else()
+    {
+        var dir = Directory.CreateTempSubdirectory("galley-mcp").FullName;
+        var config = Path.Combine(dir, "mcp.json");
+        File.WriteAllText(config, """{"mcpServers":{"galley":{"command":"galley","args":["mcp"]}}}""");
+        var adapter = new ClaudeCodeAdapter(new ClaudeCodeOptions { AllowedTools = ["Edit", "Bash(python:*)"] });
+
+        var without = adapter.BuildStartInfo(Request(dir) with { McpConfigPath = config }, Guid.Empty).ArgumentList.ToList();
+        var with = adapter.BuildStartInfo(Request(dir) with { McpConfigPath = config, ReadableDirectories = [@"F:\Repos\One", @"F:\Repos\Two"] }, Guid.Empty).ArgumentList.ToList();
+
+        Assert.Equal("", without[without.IndexOf("--tools") + 1]); // no project to look at: Galley's tools only
+        Assert.DoesNotContain("--add-dir", without);
+
+        Assert.Equal("Read,Grep,Glob", with[with.IndexOf("--tools") + 1]); // reading and searching exist; editing and the shell do not
+        Assert.Equal([@"F:\Repos\One", @"F:\Repos\Two"], with.Skip(with.IndexOf("--add-dir") + 1).Take(2));
+        Assert.StartsWith("--", with[with.IndexOf("--add-dir") + 3]); // the list of directories ends there
+        Assert.Equal("dontAsk", with[with.IndexOf("--permission-mode") + 1]);
+        Assert.Equal(["--allowedTools", "mcp__galley", "Read", "Grep", "Glob"], with[^5..]);
+        Assert.DoesNotContain("Edit", with);
+        Assert.DoesNotContain("Bash(python:*)", with);
+    }
+
+    [Fact]
     public void A_normal_run_keeps_its_permission_mode_and_allowed_tools_last()
     {
         var adapter = new ClaudeCodeAdapter(new ClaudeCodeOptions { AllowedTools = ["Read", "Edit"] });

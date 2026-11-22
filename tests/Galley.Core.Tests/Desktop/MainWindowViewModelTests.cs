@@ -274,6 +274,31 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task An_update_is_offered_but_not_installed_while_an_agent_is_working()
+    {
+        Tickets(Api, "T-1");
+        Run("r1", Api, "T-1", outcome: null);
+        var installed = 0;
+        var vm = await CreateAsync(Api);
+        vm.DownloadNewerVersion = () => Task.FromResult<(string, Action)?>(("0.2.0", () => installed++));
+        await vm.RefreshAsync();
+        await vm.RefreshAsync(); // the check runs beside the refresh; the next one shows its result
+
+        Assert.True(vm.HasUpdate);
+        Assert.False(vm.CanInstallUpdate);
+        Assert.Contains("when no agent is working", vm.UpdateText);
+        vm.InstallUpdateCommand.Execute(null);
+        Assert.Equal(0, installed);
+
+        _log.Add(new RunFinished { RunId = "r1", OccurredAt = _now, Outcome = RunOutcome.Completed });
+        await vm.RefreshAsync();
+
+        Assert.Equal("Install Galley 0.2.0 and restart", vm.UpdateText);
+        vm.InstallUpdateCommand.Execute(null);
+        Assert.Equal(1, installed);
+    }
+
+    [Fact]
     public async Task With_the_daily_budget_used_up_no_path_starts_paid_work_or_records_a_send_back()
     {
         Tickets(Api, "T-1", "T-2", "R-001");
@@ -513,6 +538,28 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         Assert.Equal(ProjectPaths.Normalize(twin), ProjectPaths.Normalize(vm.SelectedProject!.Path));
         Assert.Equal("$0.75 today", vm.Projects.Single(p => ProjectPaths.Same(p.Path, Api)).CostToday); // runs and the retro, as in the header
+    }
+
+    [Fact]
+    public async Task The_assistant_panel_can_be_dragged_wider_within_limits_and_the_width_is_remembered()
+    {
+        var vm = await CreateAsync(Api);
+        Assert.Equal(380, vm.AssistantWidth);
+
+        vm.ResizeAssistant(-200); // the left edge dragged 200 px to the left
+        Assert.Equal(580, vm.AssistantWidth);
+        vm.ResizeAssistant(-5000);
+        Assert.Equal(MainWindowViewModel.AssistantWidthMax, vm.AssistantWidth);
+        vm.ResizeAssistant(5000);
+        Assert.Equal(MainWindowViewModel.AssistantWidthMin, vm.AssistantWidth);
+
+        vm.ResizeAssistant(-150);
+        await vm.SaveAssistantWidthAsync();
+        Assert.Equal(450, (await GalleyConfig.LoadAsync(ConfigPath)).AssistantWidth);
+
+        var again = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, isHostAlive: _ => true, loadTickets: _ => Task.FromResult<IReadOnlyList<TicketFile>>([]), now: () => _now, launcher: _launcher, pullRequests: _github);
+        await again.RefreshAsync();
+        Assert.Equal(450, again.AssistantWidth); // the next start opens it as it was left
     }
 
     [Fact]

@@ -132,8 +132,19 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
         {
             info.ArgumentList.Add("--mcp-config");
             info.ArgumentList.Add(request.McpConfigPath);
+            // The Assistant works through Galley's tools. Of the built-in ones it gets at most reading and searching,
+            // and only when there are projects to look at: no editing, no shell, in any case.
+            var reads = request.ReadableDirectories.Count > 0;
             info.ArgumentList.Add("--tools");
-            info.ArgumentList.Add(""); // no built-in tools: the Assistant works through Galley's tools only
+            info.ArgumentList.Add(reads ? string.Join(",", ReadOnlyTools) : "");
+            if (reads)
+            {
+                info.ArgumentList.Add("--add-dir"); // takes several values; the next option ends the list
+                foreach (var directory in request.ReadableDirectories)
+                {
+                    info.ArgumentList.Add(directory);
+                }
+            }
         }
         else if (request.ReadOnly)
         {
@@ -174,6 +185,14 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
             foreach (var server in McpServerNames(request.McpConfigPath))
             {
                 info.ArgumentList.Add("mcp__" + server);
+            }
+
+            if (request.ReadableDirectories.Count > 0)
+            {
+                foreach (var tool in ReadOnlyTools)
+                {
+                    info.ArgumentList.Add(tool);
+                }
             }
         }
         else if (!request.ReadOnly && options.AllowedTools.Count > 0)

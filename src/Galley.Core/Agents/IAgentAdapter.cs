@@ -44,6 +44,12 @@ public sealed record AgentRunRequest
     /// </summary>
     public string? McpConfigPath { get; init; }
 
+    /// <summary>
+    /// With <see cref="McpConfigPath"/>: directories the agent may also read and search (never change), so the
+    /// Assistant can look at the projects' code when it plans work. Empty = no file access at all.
+    /// </summary>
+    public IReadOnlyList<string> ReadableDirectories { get; init; } = [];
+
     /// <summary>Continue this earlier session of the agent (a conversation), instead of starting a new one.</summary>
     public string? ResumeSessionId { get; init; }
 }

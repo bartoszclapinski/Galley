@@ -90,6 +90,8 @@ public static class AskCommand
             MaxBudgetUsd = budget,
             NativeLogPath = Path.Combine(workspace, "native.ndjson"),
             McpConfigPath = mcpConfig,
+            // The Assistant may read the code of the registered projects (to plan work and draft tickets), never change it.
+            ReadableDirectories = [.. (await Galley.Core.Projects.GalleyConfig.LoadAsync(GalleyPaths.Config)).Projects.Select(p => p.Path).Where(Directory.Exists)],
             ResumeSessionId = session,
         };
 
