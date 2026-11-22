@@ -23,6 +23,11 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
     /// <summary>When it happened (for how long a step took).</summary>
     public DateTimeOffset At { get; init; }
 
+    /// <summary>For a tool call: the tool and what it was called with, as data (the text is only for showing).</summary>
+    public string? ToolName { get; init; }
+
+    public string? ToolDetail { get; init; }
+
     /// <summary>The line for an event, or null for events not worth a line (e.g. successful tool results).</summary>
     public static EventLineViewModel? From(RunEvent e)
     {
@@ -47,7 +52,7 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
             ReviewFinished r => new(time, LineKind.Summary, "◇",
                 $"Reviewed by {r.Model ?? r.Agent}: {r.Intent.Count(v => v.Status == IntentStatus.Met)}/{r.Intent.Count} intent lines met, {r.Findings.Count} finding{(r.Findings.Count == 1 ? "" : "s")}"),
             AgentSessionStarted s => new(time, LineKind.Info, "·", $"Session {s.SessionId} · Claude Code {s.AgentVersion} · {s.Model}"),
-            ToolCall c => new(time, LineKind.Tool, "›", $"{c.ToolName}  {ToolInput.Describe(c.InputJson)}"),
+            ToolCall c => new(time, LineKind.Tool, "›", $"{c.ToolName}  {ToolInput.Describe(c.InputJson)}") { ToolName = c.ToolName, ToolDetail = ToolInput.Describe(c.InputJson) },
             ToolResult { IsError: true } r => new(time, LineKind.Error, "!", ToolInput.FirstLine(r.Output)),
             AgentMessage m => new(time, LineKind.Message, "”", m.Text.Trim()),
             UsageReported u => new(time, LineKind.Info, "Σ", Usage(u)),

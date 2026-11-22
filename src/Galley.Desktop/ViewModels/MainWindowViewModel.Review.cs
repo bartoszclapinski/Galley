@@ -248,8 +248,8 @@ public sealed partial class MainWindowViewModel
         }
 
         EnsureBudget(PlannedRunUsd); // before anything is recorded: a round that cannot start was not sent back
-        await _review.RecordSendBackAsync(item, note);
-        _launcher.Start(
+        var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged
+        Launch(() => _launcher.Start(
             new LaunchRequest
             {
                 TicketPath = item.SourcePath!,
@@ -264,7 +264,8 @@ public sealed partial class MainWindowViewModel
                 Note = note,
                 MergeBase = mergeBase,
             },
-            reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+            reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+        await _review.RecordSendBackAsync(item, note, at: decidedAt);
         StatusText = $"Sent {item.TicketId} back; round {run.Round + 1} is starting…";
     }
 
@@ -356,6 +357,22 @@ public sealed partial class MainWindowViewModel
         await RunActionAsync(action);
     }
 
+    /// <summary>
+    /// Starts a background process (a run, a retro, an evaluation). Whatever stops it from starting — galley.exe
+    /// missing, no rights — becomes an ordinary "could not start" for the owner, not a crash of the command.
+    /// </summary>
+    private static void Launch(Action start)
+    {
+        try
+        {
+            start();
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new InvalidOperationException("Could not start it: " + e.Message, e);
+        }
+    }
+
     private async Task RunActionAsync(Func<Task> action)
     {
         IsBusy = true;
@@ -366,9 +383,9 @@ public sealed partial class MainWindowViewModel
             _lastPullRequestSync = DateTimeOffset.MinValue; // re-read pull requests now
             await RefreshAsync();
         }
-        catch (Exception e) when (e is GitException or InvalidOperationException or IOException)
+        catch (Exception e) when (e is GitException or InvalidOperationException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
-            StatusText = e.Message;
+            StatusText = e.Message; // also a background process that could not be started (galley.exe missing, no rights)
         }
         finally
         {

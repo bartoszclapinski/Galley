@@ -54,6 +54,19 @@ public sealed class EvaluationTests
         Assert.Equal((0m, 0L), Evaluation.Estimate(originals, 2));
     }
 
+    [Fact]
+    public void Fewer_refusals_count_only_between_runs_of_the_same_agent_version()
+    {
+        var before = M(refusals: 3) with { AgentVersion = "2.1.326" };
+
+        var same = Evaluation.Judge([Row(before, M(refusals: 0) with { AgentVersion = "2.1.326" })]);
+        var other = Evaluation.Judge([Row(before, M(refusals: 0) with { AgentVersion = "2.2.0" })]); // its messages may be worded differently
+
+        Assert.Equal(EvaluationVerdict.Better, same.Verdict);
+        Assert.Equal(EvaluationVerdict.NoClearChange, other.Verdict);
+        Assert.Contains("refusals not compared on 1 ticket", other.Reason);
+    }
+
     private static EvaluationRow Row(RunMetrics before, params RunMetrics[] after) => new("T", before, after);
 
     private static RunMetrics M(bool? check = true, int met = 2, int total = 3, int findings = 1, int refusals = 1, RunStatus status = RunStatus.Completed) =>

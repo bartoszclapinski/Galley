@@ -67,7 +67,7 @@ public sealed partial class MainWindowViewModel
             + $"the originals cost about {Money(usd)}{(tokens > 0 ? $" and {tokens:N0} tokens" : "")}, plus the reviews.";
 
         var latest = _evaluations.Latest(project.Path, item.TicketId);
-        var running = latest is { Finished: null } && HostProcess.IsAlive(latest.Started.HostProcessId, latest.Started.OccurredAt);
+        var running = latest is { Finished: null } && _isProcessAlive(latest.Started.HostProcessId, latest.Started.OccurredAt);
         EvaluationBlockedReason =
             item.LatestRun is not { Commit: not null } ? "Run this ticket first: the evaluation uses the instructions on its branch."
             : originals.Count == 0 ? "None of the proposal's evidence runs can be repeated."

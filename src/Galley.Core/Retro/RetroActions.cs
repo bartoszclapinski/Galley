@@ -41,14 +41,7 @@ public sealed partial class RetroActions(IEventLog eventLog, string configPath)
     {
         var directory = Path.Combine(retro.ProjectPath, ".galley", "tickets");
         Directory.CreateDirectory(directory);
-        var next = Directory.EnumerateFiles(directory, "R-*.md")
-            .Select(f => RetroTicketNumber().Match(Path.GetFileNameWithoutExtension(f)))
-            .Where(m => m.Success)
-            .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
-            .DefaultIfEmpty(0).Max() + 1;
-        var id = $"R-{next:000}";
-
-        var body = new StringBuilder()
+        return await TicketWriter.CreateAsync(directory, null, "R", id => new StringBuilder()
             .AppendLine("---")
             .AppendLine($"id: {id}")
             .AppendLine($"title: \"Instructions: {proposal.Title.Replace("\"", "'")}\"")
@@ -68,10 +61,8 @@ public sealed partial class RetroActions(IEventLog eventLog, string configPath)
             .AppendLine("## Intent")
             .AppendLine($"- `{ProjectInstructions.RelativePath}` contains the change above, worded as short, concrete rules")
             .AppendLine("- Existing instructions are kept unless the change says to replace them, and nothing is duplicated")
-            .AppendLine($"- No other file changes besides `{ProjectInstructions.RelativePath}`");
-
-        await File.WriteAllTextAsync(Path.Combine(directory, id + ".md"), body.ToString());
-        return id;
+            .AppendLine($"- No other file changes besides `{ProjectInstructions.RelativePath}`")
+            .ToString());
     }
 
     /// <summary>Applies one setting to the project in projects.json and says what changed.</summary>

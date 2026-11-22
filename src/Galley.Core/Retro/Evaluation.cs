@@ -20,7 +20,8 @@ public sealed record RunMetrics(
     int ToolErrors,
     decimal? CostUsd,
     long Tokens,
-    TimeSpan? Duration)
+    TimeSpan? Duration,
+    string? AgentVersion = null)
 {
     public static RunMetrics Of(RunSummary run) => new(
         run.RunId,
@@ -33,7 +34,8 @@ public sealed record RunMetrics(
         run.ToolErrorCount,
         run.CostUsd,
         run.Tokens,
-        run.FinishedAt - run.StartedAt);
+        run.FinishedAt - run.StartedAt,
+        run.AgentVersion);
 
     /// <summary>Finished and not failing its check.</summary>
     public bool Passed => Status == RunStatus.Completed && CheckPassed != false;
@@ -146,9 +148,9 @@ public static partial class Evaluation
     /// </summary>
     public static EvaluationReport Judge(IReadOnlyList<EvaluationRow> rows)
     {
-        (double Before, double After) Compare(Func<RunMetrics, double> measure, Func<RunMetrics, bool> has)
+        (double Before, double After) Compare(Func<RunMetrics, double> measure, Func<RunMetrics, bool> has, Func<EvaluationRow, bool>? fair = null)
         {
-            var comparable = rows.Where(r => has(r.Original) && r.Evaluated.Count > 0).ToList();
+            var comparable = rows.Where(r => has(r.Original) && r.Evaluated.Count > 0 && fair?.Invoke(r) != false).ToList();
             return (comparable.Sum(r => measure(r.Original)), comparable.Sum(r => r.Evaluated.Average(measure)));
         }
 
@@ -156,11 +158,16 @@ public static partial class Evaluation
         var check = Compare(m => m.CheckPassed == true ? 1 : 0, m => m.CheckPassed is not null);
         var met = Compare(m => m.IntentTotal == 0 ? 0 : (double)m.IntentMet / m.IntentTotal, m => m.IntentTotal > 0);
         var findings = Compare(m => m.Findings, m => m.IntentTotal > 0);
-        var refusals = Compare(m => m.Refusals, _ => true);
+        // Refusals are recognised by the agent tool's own wording, which changes between its versions: a count
+        // from another version is not comparable (a reworded message would read as "no refusals").
+        static bool SameAgentVersion(EvaluationRow r) => r.Evaluated.All(m => m.AgentVersion is null || r.Original.AgentVersion is null || m.AgentVersion == r.Original.AgentVersion);
+        var refusals = Compare(m => m.Refusals, _ => true, SameAgentVersion);
+        var otherVersions = rows.Count(r => r.Evaluated.Count > 0 && !SameAgentVersion(r));
 
         static string Show((double Before, double After) x) => string.Create(CultureInfo.InvariantCulture, $"{x.Before:0.#} → {x.After:0.#}");
         var reason = $"completed {Show(finished)}, check passed {Show(check)}, intent met (share, summed) {Show(met)}, "
-            + $"refused tool calls {Show(refusals)}, findings {Show(findings)}";
+            + $"refused tool calls {Show(refusals)}, findings {Show(findings)}"
+            + (otherVersions > 0 ? $" (refusals not compared on {otherVersions} ticket{(otherVersions == 1 ? "" : "s")}: the agent tool's version changed)" : "");
 
         bool Lower((double Before, double After) x) => x.After < x.Before - 0.001;
         bool Higher((double Before, double After) x) => x.After > x.Before + 0.001;

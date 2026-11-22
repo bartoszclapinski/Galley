@@ -238,16 +238,23 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        _launcher.StartRetro(
-            new RetroLaunchRequest
-            {
-                ProjectPath = project.Path,
-                Agent = RetroAgent,
-                Model = string.IsNullOrWhiteSpace(RetroModel) ? DefaultRetroModel(RetroAgent) : RetroModel.Trim(),
-                BudgetUsd = budget,
-            },
-            reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
-        StatusText = $"Retro of {project.Name} is starting…";
+        try
+        {
+            Launch(() => _launcher.StartRetro(
+                new RetroLaunchRequest
+                {
+                    ProjectPath = project.Path,
+                    Agent = RetroAgent,
+                    Model = string.IsNullOrWhiteSpace(RetroModel) ? DefaultRetroModel(RetroAgent) : RetroModel.Trim(),
+                    BudgetUsd = budget,
+                },
+                reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+            StatusText = $"Retro of {project.Name} is starting…";
+        }
+        catch (InvalidOperationException e)
+        {
+            StatusText = e.Message;
+        }
     }
 
     /// <summary>Accepting a settings change edits projects.json, so it asks first; the others only create a ticket or a note.</summary>
@@ -278,7 +285,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var latest = _retros.Latest(project.Path);
-        var running = latest is { IsRunning: true } && HostProcess.IsAlive(latest.Started.HostProcessId, latest.StartedAt);
+        var running = latest is { IsRunning: true } && _isProcessAlive(latest.Started.HostProcessId, latest.StartedAt);
         IsRetroRunning = running;
 
         var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path)).ToList();

@@ -45,6 +45,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _rebuildingRows;
     private string? _selectedRowKey;
 
+    /// <summary>Whether the process that started a retro or an evaluation still lives (runs have <see cref="_isHostAlive"/>).</summary>
+    private readonly Func<int?, DateTimeOffset, bool> _isProcessAlive;
+
     public MainWindowViewModel(
         IEventLog eventLog,
         string eventLogPath,
@@ -55,8 +58,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IRunLauncher? launcher = null,
         IPullRequests? pullRequests = null,
         Action<string>? openUrl = null,
-        Galley.Speech.IVoice? voice = null)
+        Galley.Speech.IVoice? voice = null,
+        Func<int?, DateTimeOffset, bool>? isProcessAlive = null)
     {
+        _isProcessAlive = isProcessAlive ?? HostProcess.IsAlive;
         _voice = voice;
         _launcher = launcher ?? new ProcessRunLauncher();
         _pullRequests = pullRequests ?? new GitHubPullRequests();

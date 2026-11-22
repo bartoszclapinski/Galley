@@ -12,18 +12,44 @@ public static partial class TicketWriter
     {
         var directory = TicketStore.Directory(projectPath);
         Directory.CreateDirectory(directory);
-        id = string.IsNullOrWhiteSpace(id) ? NextId(directory) : id.Trim();
-        if (!SafeId().IsMatch(id))
+        var given = !string.IsNullOrWhiteSpace(id);
+        if (given && !SafeId().IsMatch(id!.Trim()))
         {
             throw new InvalidOperationException($"'{id}' is not a usable ticket id (letters, digits and dashes, e.g. T-012).");
         }
 
-        var path = Path.Combine(directory, id + ".md");
-        if (File.Exists(path))
-        {
-            throw new InvalidOperationException($"Ticket {id} already exists.");
-        }
+        return await CreateAsync(directory, given ? id!.Trim() : null, "T", chosen => Text(chosen, title, intent, body));
+    }
 
+    /// <summary>
+    /// Creates the ticket file under a free id and returns the id. The file is created, never overwritten: when
+    /// two tickets are written at once and pick the same number, the second one takes the next.
+    /// </summary>
+    public static async Task<string> CreateAsync(string directory, string? id, string prefix, Func<string, string> text)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var chosen = id ?? NextId(directory, prefix);
+            try
+            {
+                await using var file = new FileStream(Path.Combine(directory, chosen + ".md"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                await using var writer = new StreamWriter(file, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                await writer.WriteAsync(text(chosen));
+                return chosen;
+            }
+            catch (IOException) when (id is null && attempt < 20 && File.Exists(Path.Combine(directory, chosen + ".md")))
+            {
+                // taken a moment ago: the next number
+            }
+            catch (IOException) when (id is not null && File.Exists(Path.Combine(directory, chosen + ".md")))
+            {
+                throw new InvalidOperationException($"Ticket {chosen} already exists.");
+            }
+        }
+    }
+
+    private static string Text(string id, string title, IReadOnlyList<string> intent, string? body)
+    {
         var text = new StringBuilder()
             .AppendLine("---")
             .AppendLine($"id: {id}")
@@ -44,22 +70,18 @@ public static partial class TicketWriter
             }
         }
 
-        await File.WriteAllTextAsync(path, text.ToString());
-        return id;
+        return text.ToString();
     }
 
-    private static string NextId(string directory)
+    private static string NextId(string directory, string prefix)
     {
-        var next = Directory.EnumerateFiles(directory, "T-*.md")
-            .Select(f => TicketNumber().Match(Path.GetFileNameWithoutExtension(f)))
+        var next = Directory.EnumerateFiles(directory, prefix + "-*.md")
+            .Select(f => Regex.Match(Path.GetFileNameWithoutExtension(f), $@"^{Regex.Escape(prefix)}-(\d+)$"))
             .Where(m => m.Success)
             .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
             .DefaultIfEmpty(0).Max() + 1;
-        return $"T-{next:000}";
+        return $"{prefix}-{next:000}";
     }
-
-    [GeneratedRegex(@"^T-(\d+)$")]
-    private static partial Regex TicketNumber();
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9-]{0,40}$")]
     private static partial Regex SafeId();

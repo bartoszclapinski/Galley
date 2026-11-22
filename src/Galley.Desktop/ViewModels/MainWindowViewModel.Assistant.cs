@@ -25,9 +25,13 @@ public sealed record ChatMessageViewModel(string Role, string Text, string Meta)
 public sealed record AssistantRequestViewModel(AssistantRequestState State)
 {
     public string Summary => State.Request.Summary;
-    public string Details => State.Request.Action == AssistantAction.DraftTicket && State.Request.Intent.Count > 0
-        ? "Intent:\n" + string.Join("\n", State.Request.Intent.Select(l => "• " + l))
-        : "";
+    /// <summary>Everything of the request that will reach an agent: approving means approving this text, not only the summary.</summary>
+    public string Details => string.Join("\n\n", new[]
+    {
+        State.Request.Action == AssistantAction.DraftTicket && !string.IsNullOrWhiteSpace(State.Request.Body) ? "Ticket text:\n" + State.Request.Body.Trim() : null,
+        State.Request.Action == AssistantAction.DraftTicket && State.Request.Intent.Count > 0 ? "Intent:\n" + string.Join("\n", State.Request.Intent.Select(l => "• " + l)) : null,
+        State.Request.Action == AssistantAction.SendBack && !string.IsNullOrWhiteSpace(State.Request.Note) ? "Note for the agent:\n" + State.Request.Note.Trim() : null,
+    }.Where(part => part is not null));
     public bool HasDetails => Details.Length > 0;
     public bool IsPending => State.IsPending;
     public string StatusText => State.Decision switch
@@ -189,13 +193,14 @@ public sealed partial class MainWindowViewModel
                 var reviewed = IntentReview.ReviewerModel(run.RequestedModel, p.Config.ReviewModel, sendBackReviewAgent) is not null;
                 EnsureBudget(DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, run.Agent, reviewed ? sendBackReviewAgent : null));
                 var conflicts = _pullRequestStatus.GetValueOrDefault(Key(p.Path, item.TicketId))?.HasConflicts == true;
-                await _review.RecordSendBackAsync(item, request.Note, decidedBy: "assistant");
-                _launcher.Start(new LaunchRequest
+                var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged
+                Launch(() => _launcher.Start(new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = run.Agent, Model = run.RequestedModel,
                     BudgetUsd = p.Config!.BudgetUsd ?? 1.00m, Allow = p.Config.Allow,
                     ContinueRunId = run.RunId, Note = request.Note, MergeBase = conflicts,
-                }, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                }, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+                await _review.RecordSendBackAsync(item, request.Note, decidedBy: "assistant", at: decidedAt);
                 return $"Sent {item.TicketId} back for round {run.Round + 1}.";
             }
 

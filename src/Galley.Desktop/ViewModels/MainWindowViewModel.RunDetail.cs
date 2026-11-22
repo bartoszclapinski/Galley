@@ -147,7 +147,7 @@ public sealed partial class MainWindowViewModel
                 return StepKind.Galley;
         }
 
-        var tool = line.Text.Split("  ", 2)[0].ToLowerInvariant();
+        var tool = (line.ToolName ?? "").ToLowerInvariant();
         return tool switch
         {
             _ when tool.Contains("todo", StringComparison.Ordinal) || tool.Contains("plan", StringComparison.Ordinal) => StepKind.Plan,
@@ -165,8 +165,7 @@ public sealed partial class MainWindowViewModel
             return line.Kind == LineKind.Message ? $"\"{FirstLine(line.Text)}\"" : FirstLine(line.Text);
         }
 
-        var parts = line.Text.Split("  ", 2);
-        return parts.Length == 2 && parts[1].Length > 0 ? parts[1] : parts[0];
+        return string.IsNullOrEmpty(line.ToolDetail) ? line.ToolName ?? line.Text : line.ToolDetail;
     }
 
     private static string FirstLine(string text)

@@ -69,13 +69,14 @@ public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests
     }
 
     /// <summary>Records that the work was sent back; the next round is started separately (galley run --continue).</summary>
-    public Task RecordSendBackAsync(PlanItem item, string? note, string decidedBy = "desktop")
+    /// <param name="at">When the owner decided, if that was before now: the next round is started first, and recorded as sent back only once it did start.</param>
+    public Task RecordSendBackAsync(PlanItem item, string? note, string decidedBy = "desktop", DateTimeOffset? at = null)
     {
         var run = item.LatestRun ?? throw new InvalidOperationException($"{item.TicketId} has never run.");
         return eventLog.AppendAsync(new TicketDecided
         {
             RunId = run.RunId, TicketId = item.TicketId, Decision = TicketDecision.SentBack, DecidedBy = decidedBy,
-            Note = note, PullRequestNumber = item.PullRequestNumber,
+            Note = note, PullRequestNumber = item.PullRequestNumber, OccurredAt = at ?? DateTimeOffset.UtcNow,
         });
     }
 

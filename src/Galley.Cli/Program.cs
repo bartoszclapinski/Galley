@@ -211,6 +211,7 @@ var settings = new RunSettings
     MaxBudgetUsd = options.BudgetUsd,
     Continue = resume,
     Check = project?.Check,
+    Protected = project?.Protected ?? [],
     ReviewModel = reviewerModel,
     TimeLimit = timeLimitMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null,
 };

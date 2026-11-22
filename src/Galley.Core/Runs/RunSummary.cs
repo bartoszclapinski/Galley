@@ -73,6 +73,9 @@ public sealed record RunSummary
 
     public string? InstructionsVersion { get; init; }
 
+    /// <summary>The agent tool's own version (e.g. Claude Code 2.1.326), as it reported.</summary>
+    public string? AgentVersion { get; init; }
+
     /// <summary>The owner cleaned the worktree up; the run cannot be continued.</summary>
     public bool WorktreeRemoved { get; init; }
 
@@ -176,7 +179,7 @@ public sealed class RunsProjection
 
             // The review is part of the run, so its cost is too (the author's cost comes first, in usage).
             ReviewFinished r => run with { Review = r, CostUsd = (run.CostUsd ?? 0) + (r.CostUsd ?? 0) },
-            AgentSessionStarted s => run with { Model = s.Model ?? run.Model },
+            AgentSessionStarted s => run with { Model = s.Model ?? run.Model, AgentVersion = s.AgentVersion ?? run.AgentVersion },
             ChangesCommitted c => run with
             {
                 Commit = c.Commit,
