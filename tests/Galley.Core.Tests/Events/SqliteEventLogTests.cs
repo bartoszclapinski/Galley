@@ -18,6 +18,45 @@ public sealed class SqliteEventLogTests : IDisposable
     }
 
     [Fact]
+    public async Task An_event_this_version_cannot_read_is_passed_on_as_unknown_and_reading_goes_on()
+    {
+        var log = await SqliteEventLog.OpenAsync(DatabasePath);
+        await log.AppendAsync(new RunStarted { RunId = "r1", TicketId = "T-1", TicketTitle = "x", Agent = "claude-code", WorkingDirectory = "/p" });
+        await using (var connection = new SqliteConnection($"Data Source={DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            foreach (var (id, type, payload) in new[]
+                     {
+                         ("e-new", "from_the_future", """{"type":"from_the_future","run_id":"r1","event_id":"3f0c0d5e-0000-0000-0000-000000000001","occurred_at":"2026-11-22T10:00:00+00:00","anything":1}"""),
+                         ("e-bad", "garbage", "not json at all"),
+                     })
+            {
+                await using var insert = connection.CreateCommand();
+                insert.CommandText = "INSERT INTO events (event_id, run_id, type, occurred_at, payload_json) VALUES ($id, 'r1', $type, '2026-11-22T10:00:00+00:00', $payload)";
+                insert.Parameters.AddWithValue("$id", id);
+                insert.Parameters.AddWithValue("$type", type);
+                insert.Parameters.AddWithValue("$payload", payload);
+                await insert.ExecuteNonQueryAsync();
+            }
+        }
+
+        await log.AppendAsync(new RunFinished { RunId = "r1", Outcome = RunOutcome.Completed });
+
+        var events = (await log.ReadAfterAsync(0).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Equal(["RunStarted", "UnknownEvent", "UnknownEvent", "RunFinished"], events.Select(e => e.GetType().Name));
+        Assert.Equal(("r1", "from_the_future"), (events[1].RunId, ((UnknownEvent)events[1]).Type));
+
+        var projection = new Galley.Core.Runs.RunsProjection();
+        foreach (var stored in await log.ReadAfterAsync(0).ToListAsync())
+        {
+            projection.Apply(stored);
+        }
+
+        Assert.Equal(Galley.Core.Runs.RunStatus.Completed, projection.Find("r1")!.Status); // the run's story is whole without them
+    }
+
+    [Fact]
     public async Task Every_event_type_round_trips_through_the_log()
     {
         var log = await SqliteEventLog.OpenAsync(DatabasePath);

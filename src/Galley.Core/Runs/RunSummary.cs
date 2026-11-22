@@ -100,6 +100,9 @@ public sealed class RunsProjection
 
     public long LastSequence { get; private set; }
 
+    /// <summary>Events in the log this version could not read (see <see cref="UnknownEvent"/>).</summary>
+    public int UnknownEvents { get; private set; }
+
     /// <summary>The latest usage limits reported by each agent.</summary>
     public IReadOnlyDictionary<string, LimitsReported> Limits => _limits;
 
@@ -138,6 +141,12 @@ public sealed class RunsProjection
                 StartedAt = e.OccurredAt,
                 LastEventAt = e.OccurredAt,
             };
+        }
+
+        if (e is UnknownEvent)
+        {
+            UnknownEvents++;
+            return null; // from a newer Galley, or damaged: skipped and counted
         }
 
         if (!_runs.TryGetValue(e.RunId, out var run))

@@ -351,7 +351,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             var running = _projection.Runs.Count(r => r.Status == RunStatus.Running && _isHostAlive(r));
             var registered = Projects.Count(p => p.IsRegistered);
-            StatusText = $"{registered} project{(registered == 1 ? "" : "s")} · {running} running · updated {_now():HH:mm:ss}";
+            StatusText = $"{registered} project{(registered == 1 ? "" : "s")} · {running} running · updated {_now():HH:mm:ss}"
+                + (_projection.UnknownEvents is > 0 and var unknown ? $" · {unknown} event{(unknown == 1 ? "" : "s")} from a newer Galley skipped (update the app)" : "");
 
             if (appended)
             {

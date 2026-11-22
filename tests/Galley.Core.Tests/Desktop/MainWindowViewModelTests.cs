@@ -402,6 +402,18 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Events_from_a_newer_galley_are_skipped_and_counted_and_the_app_keeps_working()
+    {
+        Tickets(Api, "T-1");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        _log.Add(new UnknownEvent { RunId = "r1", OccurredAt = _now, Type = "from_the_future" });
+        var vm = await CreateAsync(Api);
+
+        Assert.Equal(1, vm.Projects[0].NeedsYou);
+        Assert.Contains("1 event from a newer Galley skipped", vm.StatusText);
+    }
+
+    [Fact]
     public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
     {
         Tickets(Api, "T-1");

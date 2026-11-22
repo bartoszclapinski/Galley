@@ -84,9 +84,92 @@ public sealed class RunCoordinator(
     private readonly TimeSpan _stopPollInterval = stopPollInterval ?? TimeSpan.FromSeconds(1);
     private readonly ICheckRunner _checks = checks ?? new ShellCheckRunner();
 
+    /// <summary>What is known about a run while it goes on, for ending it properly if something unforeseen happens.</summary>
+    private sealed class Progress
+    {
+        public string? RunId;
+        public RunWorkspace? Workspace;
+        public bool Finished;
+    }
+
+    /// <summary>
+    /// Runs the ticket. Nothing escapes as an exception once the run has started: a failure nobody foresaw (an
+    /// I/O error, a bug) still commits the agent's work and ends the run in the log as failed, so a run is
+    /// never left "running" for ever with its changes uncommitted.
+    /// </summary>
     public async IAsyncEnumerable<StoredEvent> RunAsync(
         Ticket ticket,
         RunSettings settings,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var progress = new Progress();
+        await using var steps = RunStepsAsync(ticket, settings, progress, cancellationToken).GetAsyncEnumerator(CancellationToken.None);
+        while (true)
+        {
+            StoredEvent? next = null;
+            Exception? failure = null;
+            try
+            {
+                if (!await steps.MoveNextAsync())
+                {
+                    yield break;
+                }
+
+                next = steps.Current;
+            }
+            catch (Exception e) when (progress is { RunId: not null, Finished: false })
+            {
+                failure = e;
+            }
+
+            if (failure is not null)
+            {
+                foreach (var ending in await EndAfterFailureAsync(ticket, settings, progress, failure))
+                {
+                    yield return ending;
+                }
+
+                yield break;
+            }
+
+            progress.Finished |= next!.Event is RunFinished;
+            yield return next;
+        }
+    }
+
+    private async Task<List<StoredEvent>> EndAfterFailureAsync(Ticket ticket, RunSettings settings, Progress progress, Exception failure)
+    {
+        var events = new List<StoredEvent>();
+        var runId = progress.RunId!;
+        var error = $"Galley hit an unexpected error ({failure.GetType().Name}): {failure.Message}";
+        if (progress.Workspace is { } workspace)
+        {
+            try
+            {
+                if (await workspaces.CommitAllAsync(workspace, CommitMessage(ticket, runId, RunOutcome.Failed, settings.Continue), CancellationToken.None) is { } commit)
+                {
+                    events.Add(await RecordAsync(new ChangesCommitted
+                    {
+                        RunId = runId, Branch = workspace.Branch, Commit = commit.Commit,
+                        FilesChanged = commit.FilesChanged, Insertions = commit.Insertions, Deletions = commit.Deletions,
+                    }));
+                    error += " The work so far is committed.";
+                }
+            }
+            catch (Exception e)
+            {
+                error += $" The work could not be committed either ({e.Message}); it is still in the worktree {workspace.Path}.";
+            }
+        }
+
+        events.Add(await RecordAsync(new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = error }));
+        return events;
+    }
+
+    private async IAsyncEnumerable<StoredEvent> RunStepsAsync(
+        Ticket ticket,
+        RunSettings settings,
+        Progress progress,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var runId = NewRunId(ticket.Id);
@@ -106,6 +189,7 @@ public sealed class RunCoordinator(
             EvaluationId = settings.EvaluationId,
             BudgetUsd = DailyBudget.Planned(settings.MaxBudgetUsd, adapter.Name, settings.ReviewModel is null ? null : (reviewer ?? adapter).Name) is > 0 and var planned ? planned : null,
         });
+        progress.RunId = runId;
         yield return started;
 
         var (workspace, workspaceError) = resume is null
@@ -119,6 +203,7 @@ public sealed class RunCoordinator(
             yield break;
         }
 
+        progress.Workspace = workspace;
         var (instructions, instructionsVersion) = settings.InstructionsOverride is { } overridden
             ? (overridden, ProjectInstructions.VersionOf(overridden))
             : ProjectInstructions.Read(workspace.Path);

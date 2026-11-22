@@ -382,6 +382,20 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task An_unexpected_failure_still_commits_the_work_and_ends_the_run_as_failed()
+    {
+        var adapter = new FakeAdapter(id => [new AgentMessage { RunId = id, Text = "working" }], beforeEvents: () => throw new IOException("the disk is full"));
+        var coordinator = new RunCoordinator(_log, adapter, _workspaces, "home");
+
+        var events = (await coordinator.RunAsync(Ticket, Settings).ToListAsync()).Select(s => s.Event).ToList(); // nothing escapes
+
+        Assert.Contains(events, e => e is ChangesCommitted); // what the agent did so far is not lost
+        var finished = Assert.IsType<RunFinished>(events.Last());
+        Assert.Equal(RunOutcome.Failed, finished.Outcome);
+        Assert.Contains("the disk is full", finished.Error);
+    }
+
+    [Fact]
     public async Task The_time_limit_is_for_the_agent_and_does_not_cut_the_check_or_the_review()
     {
         var checks = new SlowChecks(async cancel => await Task.Delay(400, cancel));

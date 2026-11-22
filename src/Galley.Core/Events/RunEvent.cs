@@ -40,6 +40,17 @@ public abstract record RunEvent
     public DateTimeOffset OccurredAt { get; init; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>
+/// An event in the log that this version of Galley cannot read: written by a newer version (the app and the
+/// command line can be of different versions and share one log), or damaged. It is never written; readers get
+/// it in place of the event so that one such row does not stop everything, and views skip it.
+/// </summary>
+public sealed record UnknownEvent : RunEvent
+{
+    /// <summary>The event's "type" as stored, or "unreadable".</summary>
+    public required string Type { get; init; }
+}
+
 /// <summary>Galley started a run of an agent on a ticket.</summary>
 public sealed record RunStarted : RunEvent
 {

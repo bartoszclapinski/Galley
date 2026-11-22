@@ -163,8 +163,9 @@ public static class IntentReview
                 Summary = root.TryGetProperty("summary", out var summary) ? summary.GetString()?.Trim() : null,
             };
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
         {
+            // Not JSON, or JSON with other kinds of values than asked for (an agent without a forced schema).
             return Failed(runId, agent, model, costUsd, "The reviewer's answer was not valid JSON.");
         }
     }

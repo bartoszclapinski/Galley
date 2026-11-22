@@ -57,6 +57,16 @@ public sealed class IntentReviewTests
         Assert.Equal(0.01m, review.CostUsd);
     }
 
+    [Fact]
+    public void An_answer_with_the_wrong_kinds_of_values_is_a_failed_review_not_a_crash()
+    {
+        var review = IntentReview.Parse("r1", "cursor", null, Intent,
+            """{"intent":[{"line":1,"status":7,"reason":{"text":"x"}}],"findings":[1,{"a":2}],"summary":42}""", null);
+
+        Assert.NotNull(review.Error);
+        Assert.Empty(review.Intent);
+    }
+
     [Theory]
     [InlineData("haiku", null, "opus")]
     [InlineData("claude-haiku-4-5", null, "opus")]
