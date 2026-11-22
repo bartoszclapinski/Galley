@@ -69,6 +69,10 @@ public sealed class OverlapDetector
 {
     private readonly Dictionary<string, IReadOnlyList<string>> _files = [];
     private readonly Dictionary<string, IReadOnlyList<string>?> _merges = [];
+    private readonly Dictionary<string, DateTimeOffset> _fetched = [];
+
+    /// <summary>How often the remote base branch is fetched at most (each fetch is a network call).</summary>
+    public TimeSpan FetchInterval { get; init; } = TimeSpan.FromMinutes(1);
 
     /// <summary>States whose branch is still open work.</summary>
     public static bool IsOpen(TicketState state) =>
@@ -86,6 +90,7 @@ public sealed class OverlapDetector
 
             try
             {
+                await FetchBaseAsync(run.RepositoryRoot, run.BaseBranch);
                 var baseRef = await GitChanges.BaseRefAsync(run.RepositoryRoot, run.BaseBranch, run.BaseCommit);
                 var running = run.Status == RunStatus.Running;
                 var files = running ? await LiveFilesAsync(run, baseRef) : await CommittedFilesAsync(run, baseRef);
@@ -118,6 +123,19 @@ public sealed class OverlapDetector
         }
 
         return new OverlapMap(open, overlaps);
+    }
+
+    /// <summary>A base that was merged into on GitHub has moved: without a fetch, "conflicts with the base" would never show.</summary>
+    private async Task FetchBaseAsync(string repositoryRoot, string? baseBranch)
+    {
+        var key = $"{repositoryRoot}|{baseBranch}";
+        if (_fetched.TryGetValue(key, out var at) && DateTimeOffset.UtcNow - at < FetchInterval)
+        {
+            return;
+        }
+
+        _fetched[key] = DateTimeOffset.UtcNow;
+        await GitChanges.FetchBaseAsync(repositoryRoot, baseBranch);
     }
 
     private async Task<IReadOnlyList<string>> CommittedFilesAsync(RunSummary run, string baseRef)

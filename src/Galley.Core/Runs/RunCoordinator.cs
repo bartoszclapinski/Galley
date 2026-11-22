@@ -25,6 +25,9 @@ public sealed record RunSettings
     /// <summary>Set when the owner sent earlier work back: the run continues on the same branch.</summary>
     public ContinueRun? Continue { get; init; }
 
+    /// <summary>The project's protected paths (besides .galley/): changes to them are pointed out to the reviewer.</summary>
+    public IReadOnlyList<string> Protected { get; init; } = [];
+
     /// <summary>The project's check command (e.g. "dotnet test"), run in the worktree after the agent finishes.</summary>
     public string? Check { get; init; }
 
@@ -382,7 +385,7 @@ public sealed class RunCoordinator(
                 if (settings.ReviewModel is { } reviewModel)
                 {
                     var review = stop.IsCancellationRequested ? null
-                        : await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, stop.Token);
+                        : await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, settings.Protected, stop.Token);
                     if (stop.IsCancellationRequested)
                     {
                         notDone = notDone.Length > 0 ? "checked or reviewed" : "reviewed"; // an interrupted review is no review
@@ -499,7 +502,7 @@ public sealed class RunCoordinator(
     /// budget, never more. Returns null when there is nothing to review or the run was stopped.
     /// </summary>
     private async Task<ReviewFinished?> ReviewAsync(
-        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal budget, CheckFinished? check, string? instructions, CancellationToken stop)
+        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal budget, CheckFinished? check, string? instructions, IReadOnlyList<string> protectedPaths, CancellationToken stop)
     {
         if (budget < IntentReview.MinBudgetUsd)
         {
@@ -525,7 +528,7 @@ public sealed class RunCoordinator(
         var request = new AgentRunRequest
         {
             RunId = runId,
-            Prompt = IntentReview.BuildPrompt(ticket, diff, check, instructions),
+            Prompt = IntentReview.BuildPrompt(ticket, diff, check, instructions, ProtectedPaths.Changed(ProtectedPaths.FilesInDiff(diff), protectedPaths)),
             WorkingDirectory = workspace.Path,
             Model = model,
             MaxBudgetUsd = budget,

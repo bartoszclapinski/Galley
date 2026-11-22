@@ -40,6 +40,23 @@ public static class GitChanges
         return baseCommit;
     }
 
+    /// <summary>
+    /// Brings origin/&lt;base&gt; up to date, so comparisons see what was merged on GitHub meanwhile. Only the
+    /// remote-tracking ref moves; no branch or worktree is touched. Without a remote, or offline, nothing happens.
+    /// </summary>
+    public static async Task FetchBaseAsync(string repositoryRoot, string? baseBranch)
+    {
+        if (baseBranch is null || !Directory.Exists(repositoryRoot))
+        {
+            return;
+        }
+
+        if ((await GitCli.TryRunAsync(repositoryRoot, "remote", "get-url", "origin")).ExitCode == 0)
+        {
+            await GitCli.TryRunAsync(repositoryRoot, "fetch", "--quiet", "origin", baseBranch);
+        }
+    }
+
     /// <summary>The unified diff of one file (empty for binary files).</summary>
     public static Task<string> FileDiffAsync(string repositoryRoot, string baseRef, string branch, string path) =>
         GitCli.RunAsync(repositoryRoot, "diff", "--no-color", $"{baseRef}...{branch}", "--", path);

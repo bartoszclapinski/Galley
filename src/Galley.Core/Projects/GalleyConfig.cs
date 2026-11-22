@@ -28,6 +28,12 @@ public sealed record ProjectConfig
     /// </summary>
     public string? Check { get; init; }
 
+    /// <summary>
+    /// Files and directories (ending in "/") agents should not change in passing, e.g. "tests/conftest.py" or
+    /// ".github/"; .galley/ always is. A change to them is pointed out to the reviewer and before a merge.
+    /// </summary>
+    public IReadOnlyList<string> Protected { get; init; } = [];
+
     /// <summary>The reviewer's model; null = automatic (a different model than the author's), "off" = no review.</summary>
     public string? ReviewModel { get; init; }
 

@@ -60,7 +60,7 @@ public static class IntentReview
     /// <summary>The reviewer is critical, so on Cursor it defaults to a strong model, not a fast one.</summary>
     public const string CursorDefaultReviewer = "claude-opus-5-5-high";
 
-    public static string BuildPrompt(Ticket ticket, string diff, CheckFinished? check, string? instructions = null)
+    public static string BuildPrompt(Ticket ticket, string diff, CheckFinished? check, string? instructions = null, IReadOnlyList<string>? protectedChanges = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are reviewing another agent's work on ticket {ticket.Id}: {ticket.Title}")
@@ -79,6 +79,14 @@ public static class IntentReview
             }
 
             prompt.AppendLine();
+        }
+
+        if (protectedChanges is { Count: > 0 })
+        {
+            prompt.AppendLine("The change touches protected files, which decide how work is checked or how agents behave:")
+                .AppendLine(string.Join("\n", protectedChanges.Select(f => "- " + f)))
+                .AppendLine("For each, say in the findings whether the ticket asks for that change. Removed or weakened tests and checks, and edits to the agents' instructions the ticket did not ask for, are findings.")
+                .AppendLine();
         }
 
         if (!string.IsNullOrWhiteSpace(instructions))

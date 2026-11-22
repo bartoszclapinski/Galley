@@ -218,8 +218,9 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>A failed check never stops the owner, but merging over it always takes a confirmation.</summary>
     [RelayCommand]
-    private Task Merge() => RequestAsync(() => CanMerge, _config.Confirm.Merge || CheckFailed,
+    private Task Merge() => RequestAsync(() => CanMerge, _config.Confirm.Merge || CheckFailed || HasProtectedChanges,
         () => (CheckFailed ? $"The check {LatestCheck!.Command} FAILED. " : "")
+            + (HasProtectedChanges ? $"This changes protected files ({ProtectedText}): make sure the ticket asked for that. " : "")
             + $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. {AfterMergeWarning}This cannot be undone.",
         async () =>
         {
@@ -423,14 +424,20 @@ public sealed partial class MainWindowViewModel
         ChangesSummary = "";
         if (key is null)
         {
-            OnPropertyChanged(nameof(HasChanges));
+            NotifyChanges();
             return;
         }
 
         try
         {
-            _changesBaseRef = await GitChanges.BaseRefAsync(run!.RepositoryRoot!, run.BaseBranch, run.BaseCommit!);
-            foreach (var change in await GitChanges.FilesAsync(run.RepositoryRoot!, _changesBaseRef, run.Branch!))
+            var (baseRef, files) = await ReadChanges(run!);
+            if (_changesKey != key)
+            {
+                return; // another ticket was selected meanwhile: these are not its changes
+            }
+
+            _changesBaseRef = baseRef;
+            foreach (var change in files)
             {
                 Changes.Add(new FileChangeViewModel(change.Path, change.Added, change.Deleted));
             }
@@ -438,13 +445,45 @@ public sealed partial class MainWindowViewModel
             ChangesSummary = $"{Changes.Count} file{(Changes.Count == 1 ? "" : "s")}, +{Changes.Sum(c => c.Added ?? 0)} −{Changes.Sum(c => c.Deleted ?? 0)}";
             SelectedChange = Changes.FirstOrDefault();
         }
-        catch (GitException e)
+        catch (GitException e) when (_changesKey == key)
         {
             ChangesSummary = "Cannot read the changes: " + e.Message;
         }
+        catch (GitException)
+        {
+            return;
+        }
 
-        OnPropertyChanged(nameof(HasChanges));
+        NotifyChanges();
     }
+
+    private void NotifyChanges()
+    {
+        foreach (var name in (string[])[nameof(HasChanges), nameof(ProtectedChanges), nameof(HasProtectedChanges), nameof(ProtectedText), nameof(SelectedChecks)])
+        {
+            OnPropertyChanged(name);
+        }
+    }
+
+    private Func<RunSummary, Task<(string BaseRef, IReadOnlyList<FileChange> Files)>>? _readChanges;
+
+    /// <summary>For tests: how a run's changed files are read (default: git).</summary>
+    public Func<RunSummary, Task<(string BaseRef, IReadOnlyList<FileChange> Files)>> ReadChanges
+    {
+        get => _readChanges ??= async run =>
+        {
+            var baseRef = await GitChanges.BaseRefAsync(run.RepositoryRoot!, run.BaseBranch, run.BaseCommit!);
+            return (baseRef, await GitChanges.FilesAsync(run.RepositoryRoot!, baseRef, run.Branch!));
+        };
+        set => _readChanges = value;
+    }
+
+    /// <summary>Changed files that decide how work is checked or how agents behave (.galley/ and the project's "protected").</summary>
+    public IReadOnlyList<string> ProtectedChanges => ProtectedPaths.Changed(Changes.Select(c => c.Path), SelectedProject?.Config?.Protected);
+
+    public bool HasProtectedChanges => ProtectedChanges.Count > 0;
+
+    public string ProtectedText => string.Join(", ", ProtectedChanges);
 
     partial void OnSelectedChangeChanged(FileChangeViewModel? value) => _ = LoadDiffAsync(value);
 

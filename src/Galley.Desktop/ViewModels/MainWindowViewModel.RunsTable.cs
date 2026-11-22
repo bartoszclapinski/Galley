@@ -46,6 +46,11 @@ public sealed partial class MainWindowViewModel
                 rows.Add(new("overlaps", $"conflicts with {overlaps}", true));
             }
 
+            if (HasProtectedChanges)
+            {
+                rows.Add(new("protected files", $"{ProtectedChanges.Count} changed", true));
+            }
+
             rows.Add(new("round", run.Round.ToString(System.Globalization.CultureInfo.InvariantCulture), false));
             rows.Add(new("refused tools", run.ToolRefusals.ToString(System.Globalization.CultureInfo.InvariantCulture), run.ToolRefusals > 0));
             return rows;

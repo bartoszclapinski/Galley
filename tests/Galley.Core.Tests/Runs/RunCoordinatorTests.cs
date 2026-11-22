@@ -398,10 +398,10 @@ public sealed class RunCoordinatorTests
     [Fact]
     public async Task The_time_limit_is_for_the_agent_and_does_not_cut_the_check_or_the_review()
     {
-        var checks = new SlowChecks(async cancel => await Task.Delay(400, cancel));
+        var checks = new SlowChecks(async cancel => await Task.Delay(2500, cancel)); // well past the limit
         var coordinator = new RunCoordinator(_log, AuthorAndReviewer(), _workspaces, "home", TimeSpan.FromMilliseconds(10), checks: checks);
 
-        var events = (await coordinator.RunAsync(Ticket, Settings with { TimeLimit = TimeSpan.FromMilliseconds(100), Check = "dotnet test", ReviewModel = "sonnet" })
+        var events = (await coordinator.RunAsync(Ticket, Settings with { TimeLimit = TimeSpan.FromMilliseconds(1500), Check = "dotnet test", ReviewModel = "sonnet" })
             .ToListAsync()).Select(s => s.Event).ToList();
 
         Assert.True(Assert.Single(events.OfType<CheckFinished>()).Passed);

@@ -579,6 +579,13 @@
                                                 <SelectableTextBlock Classes="codeLine" Text="{Binding CheckOutput}" TextWrapping="Wrap" />
                                             </Border>
                                         </StackPanel>
+                                        <Border IsVisible="{Binding HasProtectedChanges}" Background="#FDECEA" BorderBrush="#F0B8B0" BorderThickness="1" CornerRadius="6" Padding="12,10">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Classes="mono" FontSize="11" FontWeight="Bold" Foreground="#A8372A" Text="PROTECTED FILES CHANGED" />
+                                                <TextBlock Classes="mono" FontSize="12" Text="{Binding ProtectedText}" TextWrapping="Wrap" />
+                                                <TextBlock Text="These decide how work is checked or how agents behave. Make sure the ticket asked for the change." TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
                                         <Border IsVisible="{Binding HasOverlaps}" Background="#FFF6EA" BorderBrush="#ECC69C" BorderThickness="1" CornerRadius="6" Padding="12,10">
                                             <StackPanel Spacing="4">
                                                 <TextBlock Classes="mono" FontSize="11" FontWeight="Bold" Foreground="#863F00" Text="OVERLAP" />

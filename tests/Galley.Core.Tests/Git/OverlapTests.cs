@@ -116,6 +116,28 @@ public sealed class OverlapTests : IAsyncLifetime
         Assert.Empty(map.Work("C")!.BaseConflicts);
     }
 
+    [Fact]
+    public async Task A_base_that_moved_on_the_remote_is_fetched_before_it_is_compared_with()
+    {
+        // The repository gets a remote; then someone merges a change there (as a pull request merged on GitHub does).
+        var origin = Path.Combine(_root, "origin.git");
+        var other = Path.Combine(_root, "other");
+        await Git(_root, "clone", "--quiet", "--bare", Repo, origin);
+        await Git(Repo, "remote", "add", "origin", origin);
+        await Git(Repo, "fetch", "--quiet", "origin");
+        await Git(_root, "clone", "--quiet", origin, other);
+        await Git(other, "config", "user.email", "owner@example.com");
+        await Git(other, "config", "user.name", "Owner");
+        await File.WriteAllTextAsync(Path.Combine(other, "calc.py"), "def add(a, b):\n    return int(a) + int(b)\n\n\n\n\ndef end():\n    pass\n");
+        await Git(other, "commit", "--quiet", "-am", "merged on the remote");
+        await Git(other, "push", "--quiet", "origin", "main");
+
+        var map = await new OverlapDetector().FindAsync([Item("A", "galley/a"), Item("D", "galley/d")]);
+
+        Assert.Equal(["calc.py"], map.Work("A")!.BaseConflicts); // seen only because origin/main was fetched
+        Assert.Empty(map.Work("D")!.BaseConflicts);
+    }
+
     private static OpenWork Work(string id, bool ready, int size, int minutes = 0) => new(id, id, new RunSummary
     {
         RunId = id, TicketId = id, TicketTitle = id, Agent = "a", WorkingDirectory = "/p", StartedAt = DateTimeOffset.UnixEpoch.AddMinutes(minutes),

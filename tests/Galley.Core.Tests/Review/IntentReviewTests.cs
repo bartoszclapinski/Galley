@@ -58,6 +58,24 @@ public sealed class IntentReviewTests
     }
 
     [Fact]
+    public void Protected_files_are_galleys_own_and_the_projects_and_the_reviewer_is_told_about_them()
+    {
+        const string diff = "diff --git a/calc.py b/calc.py\n@@\n+x\ndiff --git a/.galley/instructions.md b/.galley/instructions.md\n@@\n+y\ndiff --git a/tests/conftest.py b/tests/conftest.py\n@@\n-z\n";
+
+        var changed = ProtectedPaths.Changed(ProtectedPaths.FilesInDiff(diff), ["tests/conftest.py", ".github/"]);
+
+        Assert.Equal([".galley/instructions.md", "tests/conftest.py"], changed);
+        Assert.Empty(ProtectedPaths.Changed(["calc.py", "tests/test_calc.py", "galley/notes.md"], ["tests/conftest.py"]));
+        Assert.Equal([".github/workflows/ci.yml"], ProtectedPaths.Changed([@".github\workflows\ci.yml"], [".github/"]));
+
+        var ticket = new Galley.Core.Tickets.Ticket { Id = "T-1", Title = "x", Intent = Intent };
+        var prompt = IntentReview.BuildPrompt(ticket, diff, null, null, changed);
+        Assert.Contains("touches protected files", prompt);
+        Assert.Contains("- .galley/instructions.md", prompt);
+        Assert.DoesNotContain("protected files", IntentReview.BuildPrompt(ticket, diff, null));
+    }
+
+    [Fact]
     public void An_answer_with_the_wrong_kinds_of_values_is_a_failed_review_not_a_crash()
     {
         var review = IntentReview.Parse("r1", "cursor", null, Intent,

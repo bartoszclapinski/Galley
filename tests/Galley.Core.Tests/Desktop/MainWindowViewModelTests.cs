@@ -414,6 +414,34 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_changes_shown_are_always_those_of_the_selected_ticket_and_protected_files_are_pointed_out()
+    {
+        Tickets(Api, "T-1", "T-2");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        Run("r2", Api, "T-2", RunOutcome.Completed);
+        _log.Add(new PullRequestOpened { RunId = "r2", OccurredAt = _now, Number = 7, Url = "u", Branch = "galley/r2", BaseBranch = "main" });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Protected = ["tests/conftest.py"] });
+        var slow = new TaskCompletionSource<(string, IReadOnlyList<FileChange>)>();
+        vm.ReadChanges = run => run.TicketId == "T-1"
+            ? slow.Task // T-1's changes take a while to read
+            : Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [new FileChange("calc.py", 3, 1), new FileChange(".galley/instructions.md", 1, 0), new FileChange("tests/conftest.py", 0, 9)]));
+        vm.SelectedProject = vm.Projects[0];
+
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-2");
+        await vm.RefreshAsync();
+        slow.SetResult(("main", [new FileChange("other.py", 50, 0)])); // T-1's answer arrives late
+        await vm.RefreshAsync();
+
+        Assert.Equal(["calc.py", ".galley/instructions.md", "tests/conftest.py"], vm.Changes.Select(c => c.Path)); // T-2's only
+        Assert.Equal([".galley/instructions.md", "tests/conftest.py"], vm.ProtectedChanges);
+        Assert.Contains(vm.SelectedChecks, c => c.Key == "protected files");
+
+        await vm.MergeCommand.ExecuteAsync(null);
+        Assert.Contains("changes protected files (.galley/instructions.md, tests/conftest.py)", vm.ConfirmText);
+    }
+
+    [Fact]
     public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
     {
         Tickets(Api, "T-1");
