@@ -37,12 +37,12 @@ public static class DailyBudget
             return null;
         }
 
-        const string WayOut = "Raise daily_budget_usd in projects.json, or use an agent billed by its plan (Cursor).";
+        const string WayOut = "raise daily_budget_usd in projects.json, or use an agent billed by its plan (Cursor).";
         return spent >= dailyBudget
-            ? $"Today's budget ({Money(dailyBudget)}) is used up. {WayOut}"
+            ? $"Today's budget ({Money(dailyBudget)}) is used up. To go on, {WayOut}"
             : $"Today's budget ({Money(dailyBudget)}) does not cover this: {Money(spent)} spent"
               + (reserved > 0 ? $", {Money(reserved)} held by work in progress" : "")
-              + $", and this may spend {Money(planned)}. Lower its budget, or: {WayOut}";
+              + $", and this may spend {Money(planned)}. Lower its budget, {WayOut}";
     }
 
     /// <summary>What a run may spend in USD: its budget when its author or its reviewer reports cost, else nothing.</summary>
