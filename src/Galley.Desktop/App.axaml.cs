@@ -24,6 +24,7 @@ public partial class App : Application
                 voice: OperatingSystem.IsWindows() ? new Galley.Speech.WhisperVoice(Galley.Speech.WhisperVoice.DefaultModelPath(GalleyPaths.Home)) : null)
             {
                 AppVersion = Services.AppUpdates.CurrentVersion,
+                AgentSessionRecords = Galley.Cli.AgentFactory.SessionRecords,
                 DownloadNewerVersion = Services.AppUpdates.DownloadNewerAsync,
                 ListCursorModels = async () => await Galley.Agents.Cursor.CursorCli.ListModelsAsync(
                     (await Galley.Core.Projects.GalleyConfig.LoadAsync(GalleyPaths.Config)).CursorCli ?? "agent"),

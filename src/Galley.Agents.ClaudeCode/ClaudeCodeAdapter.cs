@@ -42,6 +42,23 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
 
     private static readonly string[] ReadOnlyTools = ["Read", "Grep", "Glob"];
 
+    /// <summary>
+    /// Where Claude Code keeps its own record of the sessions run in a directory (transcripts for --resume):
+    /// ~/.claude/projects/&lt;the path with every character that is not a letter or digit turned into "-"&gt;,
+    /// e.g. C:\w\T-1 → C--w-T-1. Galley has its own copy of every run's output, so after the worktree is gone
+    /// this is only a leftover on the system drive.
+    /// (Claude Code shortens names over 200 characters and adds a hash; such a path is then simply not found here.)
+    /// </summary>
+    public static string SessionRecords(string workingDirectory, string? configDirectory = null)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workingDirectory));
+        var name = new string(full.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
+        var home = configDirectory
+            ?? (Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } set ? set
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"));
+        return Path.Combine(home, "projects", name);
+    }
+
     public string Name => "claude-code";
 
     public async IAsyncEnumerable<RunEvent> RunAsync(

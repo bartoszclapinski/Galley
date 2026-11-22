@@ -7,6 +7,9 @@ namespace Galley.Desktop.ViewModels;
 /// <summary>Cleaning a project up: worktrees of finished tickets and evaluations, merged and evaluation branches. Always asked first.</summary>
 public sealed partial class MainWindowViewModel
 {
+    /// <summary>Where the agent tools keep their own records of a working directory (set by the app; tests leave it out).</summary>
+    public Func<string, IReadOnlyList<string>>? AgentSessionRecords { get; set; }
+
     [RelayCommand]
     private void CleanUp()
     {
@@ -16,7 +19,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path));
-        var plan = CleanupPlan.Build(project.Items, runs, _isHostAlive);
+        var plan = CleanupPlan.Build(project.Items, runs, _isHostAlive, AgentSessionRecords);
         if (plan.Count == 0)
         {
             StatusText = $"Nothing to clean up in {project.Name}.";
@@ -33,6 +36,8 @@ public sealed partial class MainWindowViewModel
                 : $"Removed all but {problems.Count}: {problems[0]}";
         };
         ConfirmText = $"Remove {CleanupPlan.Describe(plan)} of {project.Name}? Worktrees of merged and dropped tickets and of evaluations go; "
-            + "merged and evaluation branches are deleted, a dropped ticket keeps its branch, GitHub is not touched. This cannot be undone.";
+            + "merged and evaluation branches are deleted, a dropped ticket keeps its branch, GitHub is not touched. "
+            + (plan.Any(p => p.AgentRecords.Count > 0) ? "The agents' own session records of these worktrees (in your user folder) go too; Galley keeps its copy of every run. " : "")
+            + "This cannot be undone.";
     }
 }

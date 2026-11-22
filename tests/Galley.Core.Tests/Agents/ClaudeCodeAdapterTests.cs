@@ -33,6 +33,20 @@ public sealed class ClaudeCodeAdapterTests
     }
 
     [Fact]
+    public void Session_records_of_a_directory_are_found_where_the_tools_keep_them()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // the examples are Windows paths
+        }
+
+        Assert.Equal(@"C:\Users\me\.claude\projects\F--Dev-galley-worktrees-api-T-001-20261122-101500-ab12",
+            ClaudeCodeAdapter.SessionRecords(@"F:\Dev\galley\worktrees\api\T-001-20261122-101500-ab12\", @"C:\Users\me\.claude"));
+        Assert.Equal(@"C:\Users\me\.cursor\projects\F-Dev-galley-worktrees-api-T-001-20261122-101500-ab12",
+            Galley.Agents.Cursor.CursorCli.SessionRecords(@"F:\Dev\galley\worktrees\api\T-001-20261122-101500-ab12", @"C:\Users\me"));
+    }
+
+    [Fact]
     public void The_assistant_gets_galleys_tools_and_may_read_the_projects_but_nothing_else()
     {
         var dir = Directory.CreateTempSubdirectory("galley-mcp").FullName;

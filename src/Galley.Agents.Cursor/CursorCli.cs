@@ -33,6 +33,9 @@ public static partial class CursorCli
         return new CursorCommand(executable, []);
     }
 
+    /// <summary>Where the Cursor CLI keeps its own record of the sessions run in a directory (~/.cursor/projects/&lt;name&gt;).</summary>
+    public static string SessionRecords(string workingDirectory, string? userHome = null) => Workspace.CursorProjectDirectory(workingDirectory, userHome);
+
     /// <summary>The models this Cursor account offers, as the CLI prints them ("id - Name" lines); null when it cannot be asked.</summary>
     public static async Task<string?> ListModelsAsync(string executable, CancellationToken cancellationToken = default)
     {

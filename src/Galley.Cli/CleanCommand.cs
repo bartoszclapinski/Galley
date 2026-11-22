@@ -41,7 +41,7 @@ public static class CleanCommand
 
         var runs = projection.Runs.Where(r => Plan.BelongsTo(r, projectPath)).ToList();
         var items = Plan.Build(await TicketStore.LoadAsync(projectPath), runs, HostProcess.IsAlive);
-        var plan = CleanupPlan.Build(items, runs);
+        var plan = CleanupPlan.Build(items, runs, agentRecords: AgentFactory.SessionRecords);
         if (plan.Count == 0)
         {
             Console.WriteLine("Nothing to clean up.");
@@ -51,6 +51,10 @@ public static class CleanCommand
         foreach (var item in plan)
         {
             Console.WriteLine($"  {CleanupPlan.Size(item.Bytes),8}  {item.WorktreePath}  ({item.Reason}{(item.DeleteBranch ? $"; delete branch {item.Branch}" : $"; keep branch {item.Branch}")})");
+            foreach (var records in item.AgentRecords)
+            {
+                Console.WriteLine($"            + the agent's session record {records}");
+            }
         }
 
         Console.WriteLine($"Total: {CleanupPlan.Describe(plan)}.");

@@ -11,7 +11,14 @@ public sealed record CleanupItem(
     bool DeleteBranch,
     string Reason,
     IReadOnlyList<string> RunIds,
-    long Bytes);
+    long Bytes)
+{
+    /// <summary>
+    /// The agent tools' own session records of this worktree (e.g. ~/.claude/projects/…): removed with it, since
+    /// nothing can be resumed in a worktree that is gone and Galley keeps its own copy of every run's output.
+    /// </summary>
+    public IReadOnlyList<string> AgentRecords { get; init; } = [];
+}
 
 /// <summary>
 /// What <c>galley clean</c> may remove. Deleting is the owner's decision (hard minimum), so this only builds
@@ -22,9 +29,13 @@ public sealed record CleanupItem(
 /// </summary>
 public static class CleanupPlan
 {
-    public static IReadOnlyList<CleanupItem> Build(IEnumerable<PlanItem> items, IEnumerable<RunSummary> projectRuns, Func<RunSummary, bool>? isHostAlive = null)
+    /// <param name="agentRecords">Where the agent tools keep their own records of a working directory; null = they are left alone.</param>
+    public static IReadOnlyList<CleanupItem> Build(
+        IEnumerable<PlanItem> items, IEnumerable<RunSummary> projectRuns, Func<RunSummary, bool>? isHostAlive = null,
+        Func<string, IReadOnlyList<string>>? agentRecords = null)
     {
         isHostAlive ??= HostProcess.IsAlive;
+        agentRecords ??= _ => [];
         var runs = projectRuns.ToList();
         var result = new List<CleanupItem>();
 
@@ -36,19 +47,20 @@ public static class CleanupPlan
             {
                 var deleteBranch = merged && group.First().Branch == mergedBranch;
                 Add(result, group.ToList(), deleteBranch,
-                    merged ? deleteBranch ? "merged" : "an earlier attempt of a merged ticket" : "dropped", isHostAlive);
+                    merged ? deleteBranch ? "merged" : "an earlier attempt of a merged ticket" : "dropped", isHostAlive, agentRecords);
             }
         }
 
         foreach (var group in runs.Where(r => r.EvaluationId is not null && (r.Status != RunStatus.Running || !isHostAlive(r))).GroupBy(r => r.WorktreePath))
         {
-            Add(result, group.ToList(), deleteBranch: true, "evaluation run", isHostAlive);
+            Add(result, group.ToList(), deleteBranch: true, "evaluation run", isHostAlive, agentRecords);
         }
 
         return result;
     }
 
-    private static void Add(List<CleanupItem> result, IReadOnlyList<RunSummary> runs, bool deleteBranch, string reason, Func<RunSummary, bool> isHostAlive)
+    private static void Add(List<CleanupItem> result, IReadOnlyList<RunSummary> runs, bool deleteBranch, string reason, Func<RunSummary, bool> isHostAlive,
+        Func<string, IReadOnlyList<string>> agentRecords)
     {
         if (runs.Any(r => r.Status == RunStatus.Running && isHostAlive(r)) // someone is still working in this worktree
             || runs[0] is not { WorktreePath: { } path, RepositoryRoot: { } root, Branch: { } branch }
@@ -57,7 +69,11 @@ public static class CleanupPlan
             return;
         }
 
-        result.Add(new CleanupItem(root, path, branch, deleteBranch, reason, runs.Select(r => r.RunId).ToList(), SizeOf(path)));
+        var records = agentRecords(path).Where(Directory.Exists).ToList();
+        result.Add(new CleanupItem(root, path, branch, deleteBranch, reason, runs.Select(r => r.RunId).ToList(), SizeOf(path) + records.Sum(SizeOf))
+        {
+            AgentRecords = records,
+        });
     }
 
     private static long SizeOf(string directory)
@@ -76,7 +92,9 @@ public static class CleanupPlan
     {
         var bytes = items.Sum(i => i.Bytes);
         var branches = items.Count(i => i.DeleteBranch);
-        return $"{items.Count} worktree{(items.Count == 1 ? "" : "s")} ({Size(bytes)}) and {branches} branch{(branches == 1 ? "" : "es")}";
+        var records = items.Sum(i => i.AgentRecords.Count);
+        return $"{items.Count} worktree{(items.Count == 1 ? "" : "s")} ({Size(bytes)}) and {branches} branch{(branches == 1 ? "" : "es")}"
+            + (records > 0 ? $", with the agents' {records} session record{(records == 1 ? "" : "s")} of them" : "");
     }
 
     public static string Size(long bytes) => bytes switch
@@ -104,6 +122,21 @@ public sealed class CleanupActions(IEventLog eventLog)
             }
 
             await GitCli.TryRunAsync(item.RepositoryRoot, "worktree", "prune");
+            foreach (var records in item.AgentRecords)
+            {
+                try
+                {
+                    if (Directory.Exists(records))
+                    {
+                        Directory.Delete(records, recursive: true);
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    problems.Add($"{records}: {e.Message}");
+                }
+            }
+
             var branchDeleted = false;
             if (item.DeleteBranch)
             {

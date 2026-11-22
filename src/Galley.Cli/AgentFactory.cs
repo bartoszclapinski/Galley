@@ -14,4 +14,8 @@ public static class AgentFactory
         AgentNames.ClaudeCode => new ClaudeCodeAdapter(new ClaudeCodeOptions { AllowedTools = extraTools }),
         _ => throw new ArgumentException($"unknown agent '{name}' (known: {string.Join(", ", AgentNames.All)})"),
     };
+
+    /// <summary>The agent tools' own session records of a working directory that exist on this computer (for cleaning up with the worktree).</summary>
+    public static IReadOnlyList<string> SessionRecords(string workingDirectory) =>
+        new[] { ClaudeCodeAdapter.SessionRecords(workingDirectory), CursorCli.SessionRecords(workingDirectory) }.Where(Directory.Exists).ToList();
 }

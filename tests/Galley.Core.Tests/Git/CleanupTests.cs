@@ -86,6 +86,33 @@ public sealed class CleanupTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_agents_own_session_records_of_a_worktree_go_with_it_and_no_others()
+    {
+        var merged = await Worktree("m1", "T-1");
+        var waiting = await Worktree("w1", "T-2");
+        string Records(string worktree) => Path.Combine(_root, "agent-home", "projects", Path.GetFileName(worktree));
+        foreach (var worktree in new[] { merged.WorktreePath!, waiting.WorktreePath! })
+        {
+            Directory.CreateDirectory(Records(worktree));
+            await File.WriteAllTextAsync(Path.Combine(Records(worktree), "session.jsonl"), new string('t', 4096));
+        }
+
+        var plan = CleanupPlan.Build(
+            [Item("T-1", TicketState.Done, merged), Item("T-2", TicketState.NeedsYou, waiting)], [merged, waiting],
+            agentRecords: worktree => [Records(worktree), Path.Combine(_root, "agent-home", "projects", "never-existed")]);
+
+        var item = Assert.Single(plan);
+        Assert.Equal([Records(merged.WorktreePath!)], item.AgentRecords); // only what exists, only for the worktree that goes
+        Assert.True(item.Bytes >= 2048 + 4096);
+        Assert.Contains("with the agents' 1 session record", CleanupPlan.Describe(plan));
+
+        Assert.Empty(await new CleanupActions(new ListLog(_log)).RunAsync(plan, "test"));
+
+        Assert.False(Directory.Exists(Records(merged.WorktreePath!)));
+        Assert.True(Directory.Exists(Records(waiting.WorktreePath!))); // a ticket that waits keeps everything
+    }
+
+    [Fact]
     public async Task Cleaning_removes_the_worktrees_deletes_only_the_chosen_branches_and_records_it()
     {
         var merged = await Worktree("m1", "T-1");
