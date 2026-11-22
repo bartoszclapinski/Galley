@@ -28,12 +28,22 @@ public sealed class VoiceTests
         Assert.Equal(expected, VoiceText.Clean(recognised));
 
     [Theory]
-    [InlineData("Tak.", true)]
-    [InlineData("Zatwierdź!", true)]
-    [InlineData("approve", true)]
+    [InlineData("Tak, zatwierdzam.", true)]
+    [InlineData("tak  zatwierdź!", true)]
+    [InlineData("Yes, approve.", true)]
+    [InlineData("Tak.", false)] // one short word is too easy to mishear
+    [InlineData("Zatwierdź!", false)]
+    [InlineData("approve", false)]
     [InlineData("Tak, ale najpierw pokaż plan", false)]
     [InlineData("Nie", false)]
-    public void Only_a_bare_yes_approves(string text, bool approval) => Assert.Equal(approval, VoiceText.IsApproval(text));
+    public void Only_the_two_word_phrase_approves(string text, bool approval) => Assert.Equal(approval, VoiceText.IsApproval(text));
+
+    [Theory]
+    [InlineData("Tak.", true)]
+    [InlineData("yes", true)]
+    [InlineData("Tak, zatwierdzam.", false)]
+    [InlineData("Tak, uruchom T-001", false)]
+    public void A_lone_yes_is_told_apart_from_a_message(string text, bool bare) => Assert.Equal(bare, VoiceText.IsBareYes(text));
 
     [Fact]
     public void Answers_are_read_without_markdown() =>

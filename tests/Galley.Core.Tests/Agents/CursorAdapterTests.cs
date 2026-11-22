@@ -150,6 +150,26 @@ public sealed class CursorAdapterTests
     }
 
     [Fact]
+    public void What_the_project_itself_forbids_stays_forbidden_during_a_run()
+    {
+        var dir = Directory.CreateTempSubdirectory("galley-cursor").FullName;
+        Directory.CreateDirectory(Path.Combine(dir, ".cursor"));
+        const string own = """{"permissions":{"allow":["Shell(ls)"],"deny":["Shell(rm)","Read(.env)"]}}""";
+        File.WriteAllText(Path.Combine(dir, ".cursor", "cli.json"), own);
+
+        using (PermissionsFile.Write(dir, ["Shell(python)"]))
+        {
+            var during = File.ReadAllText(Path.Combine(dir, ".cursor", "cli.json"));
+            Assert.Contains("Shell(python)", during);
+            Assert.DoesNotContain("Shell(ls)", during); // the run's allow list is Galley's
+            Assert.Contains("Shell(rm)", during);
+            Assert.Contains("Read(.env)", during);
+        }
+
+        Assert.Equal(own, File.ReadAllText(Path.Combine(dir, ".cursor", "cli.json")));
+    }
+
+    [Fact]
     public void The_newest_installed_version_is_used()
     {
         var install = Directory.CreateTempSubdirectory("galley-cursor-cli").FullName;

@@ -95,11 +95,11 @@ public sealed partial class MainWindowViewModel
     public int NeedsYouTotal => Projects.Sum(p => p.NeedsYou);
     public string BudgetText => $"of {Money(_config.DailyBudgetUsd)} daily budget";
 
-    public string LimitTile => _projection.Limits.TryGetValue("claude-code", out var limits) && limits.Windows.FirstOrDefault() is { } w
+    public string LimitTile => _projection.Limits.TryGetValue(Galley.Core.Agents.AgentNames.ClaudeCode, out var limits) && limits.Windows.FirstOrDefault() is { } w
         ? Percent(w.Utilization)
         : "–";
 
-    public string LimitTileText => _projection.Limits.TryGetValue("claude-code", out var limits) && limits.Windows.Count > 0
+    public string LimitTileText => _projection.Limits.TryGetValue(Galley.Core.Agents.AgentNames.ClaudeCode, out var limits) && limits.Windows.Count > 0
         ? "claude · " + string.Join(" · ", limits.Windows.Select(w => $"{Window(w.Name)} {Percent(w.Utilization)}"
             + (w.ResetsAt is { } at ? $" resets {at.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)}" : "")))
         : "no usage reported yet";
@@ -126,10 +126,6 @@ public sealed partial class MainWindowViewModel
             OnPropertyChanged(name);
         }
 
-        foreach (var name in Array.Empty<string>())
-        {
-            OnPropertyChanged(name);
-        }
     }
 
     // ── Recent ─────────────────────────────────────────────────────────────────

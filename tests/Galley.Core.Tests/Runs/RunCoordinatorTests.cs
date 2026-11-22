@@ -534,7 +534,7 @@ public sealed class RunCoordinatorTests
         public Task<GitHubRepository?> RepositoryAsync(string repositoryRoot) => throw new NotSupportedException();
         public Task<PullRequestRef> OpenAsync(string repositoryRoot, string branch, string baseBranch, string title, string body) => throw new NotSupportedException();
         public Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number) => throw new NotSupportedException();
-        public Task<string?> MergeAsync(string repositoryRoot, int number, string method) => throw new NotSupportedException();
+        public Task<string?> MergeAsync(string repositoryRoot, int number, string method, string? headCommit = null) => throw new NotSupportedException();
         public Task CloseAsync(string repositoryRoot, int number, string comment) => throw new NotSupportedException();
     }
 

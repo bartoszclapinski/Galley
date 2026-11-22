@@ -22,8 +22,9 @@ public sealed record CleanupItem(
 /// </summary>
 public static class CleanupPlan
 {
-    public static IReadOnlyList<CleanupItem> Build(IEnumerable<PlanItem> items, IEnumerable<RunSummary> projectRuns)
+    public static IReadOnlyList<CleanupItem> Build(IEnumerable<PlanItem> items, IEnumerable<RunSummary> projectRuns, Func<RunSummary, bool>? isHostAlive = null)
     {
+        isHostAlive ??= HostProcess.IsAlive;
         var runs = projectRuns.ToList();
         var result = new List<CleanupItem>();
 
@@ -35,21 +36,21 @@ public static class CleanupPlan
             {
                 var deleteBranch = merged && group.First().Branch == mergedBranch;
                 Add(result, group.ToList(), deleteBranch,
-                    merged ? deleteBranch ? "merged" : "an earlier attempt of a merged ticket" : "dropped");
+                    merged ? deleteBranch ? "merged" : "an earlier attempt of a merged ticket" : "dropped", isHostAlive);
             }
         }
 
-        foreach (var group in runs.Where(r => r.EvaluationId is not null && r.Status != RunStatus.Running).GroupBy(r => r.WorktreePath))
+        foreach (var group in runs.Where(r => r.EvaluationId is not null && (r.Status != RunStatus.Running || !isHostAlive(r))).GroupBy(r => r.WorktreePath))
         {
-            Add(result, group.ToList(), deleteBranch: true, "evaluation run");
+            Add(result, group.ToList(), deleteBranch: true, "evaluation run", isHostAlive);
         }
 
         return result;
     }
 
-    private static void Add(List<CleanupItem> result, IReadOnlyList<RunSummary> runs, bool deleteBranch, string reason)
+    private static void Add(List<CleanupItem> result, IReadOnlyList<RunSummary> runs, bool deleteBranch, string reason, Func<RunSummary, bool> isHostAlive)
     {
-        if (runs.Any(r => r.Status == RunStatus.Running)
+        if (runs.Any(r => r.Status == RunStatus.Running && isHostAlive(r)) // someone is still working in this worktree
             || runs[0] is not { WorktreePath: { } path, RepositoryRoot: { } root, Branch: { } branch }
             || !Directory.Exists(path))
         {

@@ -29,7 +29,8 @@ public interface IPullRequests
     Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number);
 
     /// <summary>Merges the PR with "merge", "squash" or "rebase". Never deletes the branch. Returns the merge commit.</summary>
-    Task<string?> MergeAsync(string repositoryRoot, int number, string method);
+    /// <param name="headCommit">The commit that was checked and reviewed; GitHub refuses when the pull request has moved on since.</param>
+    Task<string?> MergeAsync(string repositoryRoot, int number, string method, string? headCommit = null);
 
     Task CloseAsync(string repositoryRoot, int number, string comment);
 }
@@ -75,7 +76,7 @@ public sealed class GitHubPullRequests : IPullRequests
             doc.RootElement.GetProperty("mergeable").GetString() ?? "UNKNOWN");
     }
 
-    public async Task<string?> MergeAsync(string repositoryRoot, int number, string method)
+    public async Task<string?> MergeAsync(string repositoryRoot, int number, string method, string? headCommit = null)
     {
         var flag = method switch
         {
@@ -83,7 +84,9 @@ public sealed class GitHubPullRequests : IPullRequests
             "rebase" => "--rebase",
             _ => "--merge",
         };
-        await GhOrThrow(repositoryRoot, ["pr", "merge", number.ToString(), flag]);
+        await GhOrThrow(repositoryRoot, headCommit is null
+            ? ["pr", "merge", number.ToString(), flag]
+            : ["pr", "merge", number.ToString(), flag, "--match-head-commit", headCommit]);
 
         var json = await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "mergeCommit"]);
         using var doc = JsonDocument.Parse(json);

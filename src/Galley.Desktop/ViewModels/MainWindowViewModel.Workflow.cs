@@ -205,8 +205,8 @@ public sealed partial class MainWindowViewModel
         AgentRoles.Add(new("Author", $"{author.Item1} · {author.Item2}", "does the tickets", config?.Allow.Count > 0 ? "may run: " + string.Join(", ", config.Allow) : "may only edit files in its worktree", "#418AD1"));
         AgentRoles.Add(new("Reviewer", $"{reviewAgent} · {reviewModel}", "reviews vs intent, read-only", "a different model than the author", "#C8942D"));
         AgentRoles.Add(new("Check", config?.Check ?? "none", "runs after every run", config?.Check is null ? "set \"check\" in projects.json" : "a failing check needs Merge anyway", "#9AA0A8"));
-        AgentRoles.Add(new("Assistant", $"claude-code · {Galley.Cli.AskCommand.DefaultModel}", "talks, asks for actions", "only Galley's tools; every action waits for you", "#D15D4D"));
-        AgentRoles.Add(new("Retro", "claude-code · opus", "proposes changes", "read-only; you approve each change", "#418AD1"));
+        AgentRoles.Add(new("Assistant", $"{AgentNames.ClaudeCode} · {Galley.Core.Assistant.AssistantDefaults.Model}", "talks, asks for actions", "only Galley's tools; every action waits for you", "#D15D4D"));
+        AgentRoles.Add(new("Retro", $"{AgentNames.ClaudeCode} · {DefaultRetroModel(AgentNames.ClaudeCode)}", "proposes changes", "read-only; you approve each change", "#418AD1"));
 
         Rules.Clear();
         Rules.Add(new RuleViewModel("Ask before opening a pull request", "Pushing the branch and opening a PR on GitHub", c.OpenPr, false, on => SaveConfirm(x => x with { OpenPr = on })));

@@ -92,9 +92,11 @@ public sealed class ReviewActionsTests
     [Fact]
     public async Task Merging_uses_the_chosen_method_and_records_the_merge_commit()
     {
-        await Actions.MergeAsync(Item(Finished(), pr: 12, TicketState.InReview), "merge");
+        var item = Item(Finished(), pr: 12, TicketState.InReview);
+        await Actions.MergeAsync(item, "merge");
 
         Assert.Equal((12, "merge"), _github.Merged.Single());
+        Assert.Equal(item.LatestRun!.Commit, _github.MergedHead); // GitHub is asked to merge the commit that was judged
         var decided = Assert.IsType<TicketDecided>(_log.Events.Single());
         Assert.Equal((TicketDecision.Merged, "abc123", 12), (decided.Decision, decided.MergeCommit, decided.PullRequestNumber));
     }
@@ -166,8 +168,11 @@ public sealed class ReviewActionsTests
 
         public Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number) => Task.FromResult(Status);
 
-        public Task<string?> MergeAsync(string repositoryRoot, int number, string method)
+        public string? MergedHead { get; private set; }
+
+        public Task<string?> MergeAsync(string repositoryRoot, int number, string method, string? headCommit = null)
         {
+            MergedHead = headCommit;
             Merged.Add((number, method));
             return Task.FromResult<string?>("abc123");
         }

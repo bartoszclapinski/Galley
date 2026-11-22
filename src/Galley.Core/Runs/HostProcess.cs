@@ -6,7 +6,11 @@ namespace Galley.Core.Runs;
 /// <summary>Checks whether the Galley process that started a run is still alive.</summary>
 public static class HostProcess
 {
-    public static bool IsAlive(RunSummary run) => IsAlive(run.HostProcessId, run.StartedAt);
+    /// <summary>Runs recorded without their host's process id (old logs) count as alive only while events keep coming.</summary>
+    public static readonly TimeSpan SilenceLimit = TimeSpan.FromHours(24);
+
+    public static bool IsAlive(RunSummary run) =>
+        run.HostProcessId is null ? DateTimeOffset.UtcNow - run.LastEventAt < SilenceLimit : IsAlive(run.HostProcessId, run.StartedAt);
 
     /// <summary>Whether process <paramref name="pid"/> is alive and was already running at <paramref name="startedAt"/>.</summary>
     public static bool IsAlive(int? pid, DateTimeOffset startedAt)

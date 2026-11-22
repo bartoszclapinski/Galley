@@ -1,5 +1,11 @@
 namespace Galley.Core.Assistant;
 
+/// <summary>Defaults of the Assistant, shared by the command line and the app.</summary>
+public static class AssistantDefaults
+{
+    public const string Model = "sonnet";
+}
+
 /// <summary>What the Assistant is told at the start of a conversation.</summary>
 public static class AssistantPrompt
 {

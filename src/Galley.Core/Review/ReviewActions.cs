@@ -42,7 +42,7 @@ public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests
     {
         var run = LatestFinishedRun(item);
         var number = item.PullRequestNumber ?? throw new InvalidOperationException($"{item.TicketId} has no pull request to merge.");
-        var mergeCommit = await pullRequests.MergeAsync(run.RepositoryRoot!, number, method);
+        var mergeCommit = await pullRequests.MergeAsync(run.RepositoryRoot!, number, method, run.Commit); // what was judged, not whatever is on the branch now
         await GitChanges.FetchBaseAsync(run.RepositoryRoot!, run.BaseBranch); // the base just moved: the other tickets are compared with the new one
         await eventLog.AppendAsync(new TicketDecided
         {

@@ -182,7 +182,7 @@ if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Con
     return 3;
 }
 
-var timeLimitMinutes = options.TimeLimitMinutes ?? project?.TimeLimitMinutes ?? (AgentNames.ReportsCost(agent) ? null : 20);
+var timeLimitMinutes = options.TimeLimitMinutes ?? project?.TimeLimitMinutes ?? AgentNames.DefaultTimeLimitMinutes(agent);
 
 var coordinator = new RunCoordinator(
     eventLog,

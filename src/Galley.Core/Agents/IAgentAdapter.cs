@@ -12,6 +12,9 @@ public static class AgentNames
 
     /// <summary>Agents billed through a subscription plan that report no cost in USD.</summary>
     public static bool ReportsCost(string agent) => agent != Cursor;
+
+    /// <summary>Longest a run may work when nothing else is set: agents that report no cost are limited by time instead of money.</summary>
+    public static int? DefaultTimeLimitMinutes(string agent) => ReportsCost(agent) ? null : 20;
 }
 
 /// <summary>What Galley asks an agent to do in one run.</summary>

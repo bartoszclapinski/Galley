@@ -67,7 +67,7 @@ public sealed partial class MainWindowViewModel
     [NotifyPropertyChangedFor(nameof(CanSendToAssistant))]
     public partial bool IsAssistantThinking { get; set; }
 
-    public string AssistantModelPlaceholder => "model: " + Galley.Cli.AskCommand.DefaultModel;
+    public string AssistantModelPlaceholder => "model: " + Galley.Core.Assistant.AssistantDefaults.Model;
 
     public ObservableCollection<ChatMessageViewModel> AssistantMessages { get; } = [];
     public ObservableCollection<AssistantRequestViewModel> AssistantRequests { get; } = [];

@@ -57,9 +57,12 @@ public sealed record IntentLineViewModel(string Text, IntentStatus? Status, stri
     public bool HasReason => !string.IsNullOrWhiteSpace(Reason);
 
     /// <summary>Verdicts belong to the lines they were given for; if the ticket's Intent changed since, they are not shown.</summary>
-    public static IReadOnlyList<IntentLineViewModel> Of(PlanItem? item)
+    public static IReadOnlyList<IntentLineViewModel> Of(PlanItem? item) => Of(item, item?.LatestRun);
+
+    /// <summary>The ticket's intent with the verdicts of the review of <paramref name="run"/> (the latest run, or the one being looked at).</summary>
+    public static IReadOnlyList<IntentLineViewModel> Of(PlanItem? item, RunSummary? run)
     {
-        var verdicts = item?.LatestRun?.Review is { Error: null } review ? review.Intent : [];
+        var verdicts = run?.Review is { Error: null } review ? review.Intent : [];
         return (item?.Intent ?? []).Select((line, i) =>
             verdicts.ElementAtOrDefault(i) is { } v && v.Line == line
                 ? new IntentLineViewModel(line, v.Status, v.Reason)
@@ -97,7 +100,7 @@ public sealed partial class MainWindowViewModel
 
     [ObservableProperty] public partial string DecisionNote { get; set; } = "";
 
-    /// <summary>0 = Changes, 1 = Log. The log while the ticket runs, the changes otherwise.</summary>
+    /// <summary>The tab of the expanded row: 0 = Review, 1 = Changes, 2 = Steps (shown while the ticket runs).</summary>
     [ObservableProperty] public partial int DetailTab { get; set; }
 
     [ObservableProperty]
@@ -220,6 +223,8 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private Task Merge() => RequestAsync(() => CanMerge, _config.Confirm.Merge || CheckFailed || HasProtectedChanges,
         () => (CheckFailed ? $"The check {LatestCheck!.Command} FAILED. " : "")
+            + (IsEvaluable && _evaluations.Latest(SelectedProject!.Path, Ticket!.TicketId) is not { Finished: not null }
+                ? "This instructions change was not tried on earlier tickets (Evaluate). " : "")
             + (HasProtectedChanges ? $"This changes protected files ({ProtectedText}): make sure the ticket asked for that. " : "")
             + $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. {AfterMergeWarning}This cannot be undone.",
         async () =>

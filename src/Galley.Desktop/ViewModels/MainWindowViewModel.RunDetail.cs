@@ -176,7 +176,7 @@ public sealed partial class MainWindowViewModel
 
     private void NotifyRunDetail()
     {
-        foreach (var name in (string[])[nameof(IsRunDetail), nameof(RunDetailStats), nameof(RunBase), nameof(RunHead), nameof(RunLive), nameof(RunSteps), nameof(RunActivity), nameof(RunOutput)])
+        foreach (var name in (string[])[nameof(IsRunDetail), nameof(RunDetailStats), nameof(RunBase), nameof(RunHead), nameof(RunLive), nameof(RunSteps), nameof(RunActivity), nameof(RunOutput), nameof(RunDetailChecks), nameof(RunDetailIntent)])
         {
             OnPropertyChanged(name);
         }

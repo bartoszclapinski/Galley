@@ -150,7 +150,7 @@ public static class EvaluateCommand
                 new GitWorktrees(GalleyPaths.Worktrees),
                 GalleyPaths.Home,
                 reviewer: AgentFactory.Create(reviewAgent, config, []));
-            var minutes = project?.TimeLimitMinutes ?? (AgentNames.ReportsCost(agent) ? null : 20);
+            var minutes = project?.TimeLimitMinutes ?? AgentNames.DefaultTimeLimitMinutes(agent);
             var settings = new RunSettings
             {
                 WorkingDirectory = projectPath,

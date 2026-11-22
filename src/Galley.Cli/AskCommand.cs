@@ -25,7 +25,7 @@ public static class AskCommand
           --budget <usd>       spending limit for this answer (default: 0.50)
         """;
 
-    public const string DefaultModel = "sonnet";
+    public const string DefaultModel = Galley.Core.Assistant.AssistantDefaults.Model;
 
     public static async Task<int> RunAsync(string[] args)
     {

@@ -128,11 +128,18 @@ public sealed partial class MainWindowViewModel
         await HandleSpeechAsync(text);
     }
 
-    /// <summary>An approval word approves the single waiting request (if it may be approved by voice); anything else is a message.</summary>
+    /// <summary>The approval phrase approves the single waiting request (if it may be approved by voice); a lone "yes" only gets a hint; anything else is a message.</summary>
     public async Task HandleSpeechAsync(string text)
     {
         var conversation = ConversationId is null ? null : _assistant.Find(ConversationId);
         var pending = conversation?.Requests.Where(r => r.IsPending).ToList() ?? [];
+        if (VoiceText.IsBareYes(text))
+        {
+            // One short word is what speech recognition makes up most easily: it never starts anything.
+            VoiceStatus = pending.Count == 0 ? "Nothing waits for approval." : $"To approve by voice say {VoiceText.ApprovalPhrase}, or click Approve.";
+            return;
+        }
+
         if (VoiceText.IsApproval(text))
         {
             if (pending is [{ Request.Action: not (AssistantAction.SendBack or AssistantAction.OpenPullRequest) } only])

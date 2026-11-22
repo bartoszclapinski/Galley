@@ -1,3 +1,4 @@
+using Galley.Core.Runs;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Galley.Desktop.ViewModels;
@@ -21,13 +22,18 @@ public sealed partial class MainWindowViewModel
     /// <summary>The expanded row's CHECKS: the project's check, the reviewer, overlaps and the run.</summary>
     public IReadOnlyList<CheckRowViewModel> SelectedChecks
     {
-        get
-        {
-            if (SelectedRow?.Item?.LatestRun is not { } run)
-            {
-                return [];
-            }
+        get => SelectedRow?.Item?.LatestRun is { } run ? ChecksOf(run, latest: true) : [];
+    }
 
+    /// <summary>The checks of the run on the run detail screen (its own check and review, not the latest run's).</summary>
+    public IReadOnlyList<CheckRowViewModel> RunDetailChecks => SelectedRun?.Summary is { } run ? ChecksOf(run, run.RunId == SelectedRow?.Item?.LatestRun?.RunId) : [];
+
+    public IReadOnlyList<IntentLineViewModel> RunDetailIntent => IntentLineViewModel.Of(SelectedRow?.Item, SelectedRun?.Summary);
+
+    /// <param name="latest">Overlaps and protected files are known for the ticket's latest state only.</param>
+    private IReadOnlyList<CheckRowViewModel> ChecksOf(RunSummary run, bool latest)
+    {
+        {
             var rows = new List<CheckRowViewModel>();
             if (run.Check is { } check)
             {
@@ -40,13 +46,13 @@ public sealed partial class MainWindowViewModel
                 { Error: { } e } => new("review", "not done", true),
                 null => new("review", "–", false),
             });
-            var overlaps = CurrentOverlaps?.Of(SelectedRow.TicketId).Count(o => o.Conflicts) ?? 0;
+            var overlaps = latest ? CurrentOverlaps?.Of(run.TicketId).Count(o => o.Conflicts) ?? 0 : 0;
             if (overlaps > 0)
             {
                 rows.Add(new("overlaps", $"conflicts with {overlaps}", true));
             }
 
-            if (HasProtectedChanges)
+            if (latest && HasProtectedChanges)
             {
                 rows.Add(new("protected files", $"{ProtectedChanges.Count} changed", true));
             }

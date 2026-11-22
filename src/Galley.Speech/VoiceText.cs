@@ -29,7 +29,15 @@ public static partial class VoiceText
         "pull request, PR, merge, send back, retro, reviewer, intent, worktree, branch, commit, check.";
 
     /// <summary>Words that approve the only waiting request.</summary>
-    private static readonly string[] Approvals = ["tak", "zatwierdź", "zatwierdzam", "potwierdzam", "approve", "yes"];
+    // Two words on purpose: speech recognition can "hear" a short word such as "tak" or "yes" in noise, and an
+    // approval starts work that costs money. A phrase is far less likely to be made up.
+    private static readonly string[] Approvals =
+        ["tak zatwierdzam", "tak zatwierdź", "tak potwierdzam", "zatwierdzam prośbę", "yes approve", "yes approved", "yes i approve", "yes approve it"];
+
+    private static readonly string[] BareYes = ["tak", "zatwierdź", "zatwierdzam", "potwierdzam", "approve", "yes", "ok", "okej"];
+
+    /// <summary>What to say to approve, for hints.</summary>
+    public const string ApprovalPhrase = "\"tak, zatwierdzam\" or \"yes, approve\"";
 
     public static bool IsSpeechLike(float[] samples, int sampleRate)
     {
@@ -61,15 +69,18 @@ public static partial class VoiceText
         return TicketIds().Replace(text, m => $"{char.ToUpperInvariant(m.Groups[1].Value[0])}-{m.Groups[2].Value}");
     }
 
-    /// <summary>"Tak.", "Zatwierdź!" and the like: the owner approves by voice.</summary>
+    /// <summary>"Tak, zatwierdzam." or "Yes, approve": the owner approves by voice. A single word is not enough.</summary>
     public static bool IsApproval(string text) => Approvals.Contains(Normalize(text));
+
+    /// <summary>A lone "tak", "yes", "approve"…: meant as an approval perhaps, but too easy to mishear to act on.</summary>
+    public static bool IsBareYes(string text) => BareYes.Contains(Normalize(text));
 
     /// <summary>Markdown out, so the voice does not read asterisks and backticks.</summary>
     public static string ForSpeaking(string text) =>
         Spaces().Replace(Separators().Replace(Markup().Replace(text, ""), " "), " ").Trim();
 
     private static string Normalize(string text) =>
-        new string(text.ToLowerInvariant().Where(c => char.IsLetter(c) || c == ' ').ToArray()).Trim();
+        Spaces().Replace(new string(text.ToLowerInvariant().Where(c => char.IsLetter(c) || c == ' ').ToArray()), " ").Trim();
 
     /// <summary>"T003", "t 003", "T-3"... → "T-003"-like ids (T for tickets, R for retro tickets).</summary>
     [GeneratedRegex(@"\b([TtRr])[\s-]?(\d{1,4})\b")]

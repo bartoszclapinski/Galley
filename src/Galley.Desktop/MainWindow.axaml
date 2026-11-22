@@ -1386,7 +1386,7 @@
                         <ScrollViewer>
                             <StackPanel Spacing="8">
                                 <TextBlock Classes="caps" Text="{Binding SelectedRun.TicketId, StringFormat='INTENT (FROM {0})'}" />
-                                <ItemsControl ItemsSource="{Binding TicketIntent}">
+                                <ItemsControl ItemsSource="{Binding RunDetailIntent}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:IntentLineViewModel">
                                             <Border Classes="intentLine" Classes.missed="{Binding IsMissed}" ToolTip.Tip="{Binding Reason}">
@@ -1399,7 +1399,7 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                                 <TextBlock Classes="caps" Text="CHECKS" Margin="0,8,0,0" />
-                                <ItemsControl ItemsSource="{Binding SelectedChecks}">
+                                <ItemsControl ItemsSource="{Binding RunDetailChecks}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:CheckRowViewModel">
                                             <DockPanel Margin="0,3">

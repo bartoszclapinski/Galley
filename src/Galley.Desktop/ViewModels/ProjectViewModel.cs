@@ -116,7 +116,7 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
             laned[i].SetLanePosition(fork, head);
         }
 
-        var suggestion = (Config?.Agent ?? "claude-code") + (Config?.Model is { } model ? " · " + model : "");
+        var suggestion = (Config?.Agent ?? Galley.Core.Agents.AgentNames.ClaudeCode) + (Config?.Model is { } model ? " · " + model : "");
         foreach (var row in Rows.Where(r => r.IsTicket))
         {
             row.Suggestion = suggestion;

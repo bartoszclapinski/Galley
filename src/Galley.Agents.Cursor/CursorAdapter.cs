@@ -268,9 +268,32 @@ internal sealed class PermissionsFile : IDisposable
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "cli.json");
         var original = File.Exists(path) ? File.ReadAllText(path) : null;
-        var json = JsonSerializer.Serialize(new { permissions = new { allow, deny = Array.Empty<string>() } });
+        var json = JsonSerializer.Serialize(new { permissions = new { allow, deny = DenyRules(original) } });
         File.WriteAllText(path, json);
         return new PermissionsFile(path, original, createdDirectory);
+    }
+
+    /// <summary>What the project's own file forbids: that stays forbidden while Galley's allow list is in place.</summary>
+    private static IReadOnlyList<string> DenyRules(string? original)
+    {
+        if (original is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(original);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("permissions", out var permissions) && permissions.ValueKind == JsonValueKind.Object
+                && permissions.TryGetProperty("deny", out var deny) && deny.ValueKind == JsonValueKind.Array
+                    ? deny.EnumerateArray().Where(d => d.ValueKind == JsonValueKind.String).Select(d => d.GetString()!).ToList()
+                    : [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 
     public void Dispose()

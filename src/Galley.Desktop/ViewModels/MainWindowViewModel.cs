@@ -254,7 +254,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void Open(PlanRowViewModel? row)
     {
-        if (row is null || row.IsHeader || Projects.FirstOrDefault(p => p.Name == row.ProjectName) is not { } project)
+        if (row is null || row.IsHeader
+            || (Projects.FirstOrDefault(p => row.Item is { } item ? p.Items.Contains(item) : p.Rows.Contains(row))
+                ?? Projects.FirstOrDefault(p => p.Name == row.ProjectName)) is not { } project)
         {
             return;
         }
@@ -446,7 +448,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             foreach (var project in Projects)
             {
                 var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path)).ToList();
-                project.SetPlan(Plan.Build(project.TicketFiles, runs, _isHostAlive), CostSummary.Of(runs, now, zone).TodayUsd, WaitingRows(project));
+                project.SetPlan(Plan.Build(project.TicketFiles, runs, _isHostAlive), CostSummary.Of(runs, now, zone, _retros.Retros
+                        .Where(r => r.Finished?.CostUsd is not null && ProjectPaths.Same(r.ProjectPath, project.Path))
+                        .Select(r => (r.StartedAt, r.Finished!.CostUsd!.Value))).TodayUsd,
+                    WaitingRows(project));
                 project.SetCard(now, _config.DailyBudgetUsd);
             }
         }
@@ -492,7 +497,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         CostWeek = Money(costs.Last7DaysUsd) + " in 7 days";
 
         Limits.Clear();
-        if (_projection.Limits.TryGetValue("claude-code", out var limits))
+        if (_projection.Limits.TryGetValue(AgentNames.ClaudeCode, out var limits))
         {
             foreach (var window in limits.Windows)
             {

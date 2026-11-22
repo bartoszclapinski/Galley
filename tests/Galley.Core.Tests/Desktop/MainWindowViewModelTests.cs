@@ -476,6 +476,46 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_run_detail_shows_the_checks_and_verdicts_of_the_run_it_is_about()
+    {
+        Tickets(Api, "T-1");
+        Run("old", Api, "T-1", RunOutcome.Completed);
+        _log.Add(new CheckFinished { RunId = "old", OccurredAt = _now, Command = "pytest", Passed = false, ExitCode = 1 });
+        _log.Add(new ReviewFinished { RunId = "old", OccurredAt = _now, Agent = "claude-code", Intent = [new IntentVerdict { Line = "works", Status = IntentStatus.Missed, Reason = "no" }] });
+        _now = _now.AddMinutes(5);
+        Run("new", Api, "T-1", RunOutcome.Completed);
+        _log.Add(new CheckFinished { RunId = "new", OccurredAt = _now, Command = "pytest", Passed = true, ExitCode = 0 });
+        _log.Add(new ReviewFinished { RunId = "new", OccurredAt = _now, Agent = "claude-code", Intent = [new IntentVerdict { Line = "works", Status = IntentStatus.Met }] });
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+
+        vm.SelectedRun = vm.TicketRuns.Single(r => r.RunId == "old");
+
+        Assert.Equal(IntentStatus.Missed, vm.RunDetailIntent.Single().Status);
+        Assert.Contains(vm.RunDetailChecks, c => c is { Key: "pytest", Value: "FAILED" });
+        Assert.Equal(IntentStatus.Met, vm.TicketIntent.Single().Status); // the ticket's row still shows its latest run
+    }
+
+    [Fact]
+    public async Task A_row_on_all_projects_opens_its_own_project_even_when_two_share_a_name_and_the_card_counts_the_retro()
+    {
+        var twin = Path.Combine(_dir, "other", "api"); // same folder name as Api
+        Tickets(Api, "T-1");
+        Tickets(twin, "T-9");
+        Run("r1", Api, "T-1", RunOutcome.Completed, cost: 0.50m);
+        Run("r9", twin, "T-9", RunOutcome.Completed);
+        _log.Add(new RetroStarted { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", RunIds = ["r1"] });
+        _log.Add(new RetroFinished { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", CostUsd = 0.25m });
+        var vm = await CreateAsync(Api, twin);
+
+        vm.OpenCommand.Execute(vm.NeedsYouRows.Single(r => r.TicketId == "T-9"));
+
+        Assert.Equal(ProjectPaths.Normalize(twin), ProjectPaths.Normalize(vm.SelectedProject!.Path));
+        Assert.Equal("$0.75 today", vm.Projects.Single(p => ProjectPaths.Same(p.Path, Api)).CostToday); // runs and the retro, as in the header
+    }
+
+    [Fact]
     public async Task Selecting_a_ticket_shows_its_intent_runs_and_log()
     {
         Tickets(Api, "T-1");
@@ -881,14 +921,14 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Saying_yes_approves_the_only_safe_request_but_never_a_decision_about_work()
+    public async Task The_approval_phrase_approves_the_only_safe_request_a_lone_yes_never_and_decisions_about_work_take_a_click()
     {
         var (vm, _) = await WithVoiceAsync();
         vm.ConversationId = "chat-1";
         _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-1", Action = AssistantAction.SendBack, Project = Api, TicketId = "T-1", Note = "fix", Summary = "Send T-1 back" });
         await vm.RefreshAsync();
 
-        await vm.HandleSpeechAsync("Tak.");
+        await vm.HandleSpeechAsync("Tak, zatwierdzam.");
         Assert.True(vm.AssistantRequests[0].IsPending);
         Assert.Contains("need a click", vm.VoiceStatus);
 
@@ -896,7 +936,12 @@ public sealed class MainWindowViewModelTests : IDisposable
         _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-2", Action = AssistantAction.StartRetro, Project = Api, Summary = "Run a retro" });
         await vm.RefreshAsync();
 
-        await vm.HandleSpeechAsync("Zatwierdź!");
+        await vm.HandleSpeechAsync("Tak."); // could be noise heard as a word: nothing starts
+        Assert.Empty(_launcher.Retros);
+        Assert.Contains("tak, zatwierdzam", vm.VoiceStatus);
+        Assert.Empty(_launcher.Asks);
+
+        await vm.HandleSpeechAsync("Tak, zatwierdzam!");
         Assert.Single(_launcher.Retros);
         Assert.Empty(_launcher.Asks); // an approval is not sent to the Assistant as a message
     }
@@ -1289,7 +1334,7 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         public Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number) => Task.FromResult(Status);
 
-        public Task<string?> MergeAsync(string repositoryRoot, int number, string method)
+        public Task<string?> MergeAsync(string repositoryRoot, int number, string method, string? headCommit = null)
         {
             Merged.Add((number, method));
             return Task.FromResult<string?>("m3rge");

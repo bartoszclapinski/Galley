@@ -16,7 +16,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path));
-        var plan = CleanupPlan.Build(project.Items, runs);
+        var plan = CleanupPlan.Build(project.Items, runs, _isHostAlive);
         if (plan.Count == 0)
         {
             StatusText = $"Nothing to clean up in {project.Name}.";

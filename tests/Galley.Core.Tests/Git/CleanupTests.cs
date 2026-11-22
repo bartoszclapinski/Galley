@@ -70,7 +70,12 @@ public sealed class CleanupTests : IAsyncLifetime
             Item("T-3", TicketState.NeedsYou, waiting), Item("T-4", TicketState.Running, running),
         };
 
-        var plan = CleanupPlan.Build(items, [olderAttempt, merged, dropped, waiting, running, evaluation]);
+        var plan = CleanupPlan.Build(items, [olderAttempt, merged, dropped, waiting, running, evaluation], _ => true);
+
+        // An evaluation run whose process died is a leftover too; one that is still going on is not.
+        var stuck = evaluation with { RunId = "e2", Status = RunStatus.Running, WorktreePath = evaluation.WorktreePath, Branch = "galley/e2" };
+        Assert.Equal("evaluation run", Assert.Single(CleanupPlan.Build([], [stuck], _ => false)).Reason);
+        Assert.Empty(CleanupPlan.Build([], [stuck], _ => true));
 
         Assert.Equal(
             [("galley/m0", false, "an earlier attempt of a merged ticket"), ("galley/m1", true, "merged"), ("galley/d1", false, "dropped"), ("galley/e1", true, "evaluation run")],
