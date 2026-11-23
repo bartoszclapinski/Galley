@@ -8,9 +8,9 @@ Galley runs agents in parallel, each in its own git worktree. It shows live what
 
 ## Install (Windows)
 
-Download `Galley-win-Setup.exe` from [Releases](https://github.com/bartoszclapinski/Galley/releases) and run it. It installs for your user only (no administrator rights), adds Galley to the Start menu and the desktop, and puts the command line `galley` on your PATH (open a new terminal afterwards). No .NET install is needed. The installer is not code-signed yet, so Windows SmartScreen asks once whether to run it.
+Download `Galley-Setup-<version>.exe` from [Releases](https://github.com/bartoszclapinski/Galley/releases) and run it. The installer asks where to put Galley (by default `%LocalAppData%\Programs\Galley`, about 280 MB; any folder or drive you can write to works), installs for your user only (no administrator rights), adds Galley to the Start menu, and puts the command line `galley` on your PATH (open a new terminal afterwards). No .NET install is needed. The installer is not code-signed yet, so Windows SmartScreen asks once whether to run it.
 
-It installs without asking where: into `%LocalAppData%\Galley` (about 250 MB, a little more with each downloaded update). To put it elsewhere, e.g. on another drive, run it from a terminal: `Galley-win-Setup.exe --installto D:\Apps\Galley`. Galley's data (event log, worktrees, the speech model) is separate and usually much larger: it lives in `~/.galley`, or wherever the `GALLEY_HOME` environment variable points.
+Galley offers a newer version in the status bar when one is released; it is installed only when you click, into the same folder. Uninstall from Windows Settings or with `Uninstall Galley.exe` in the install folder. Galley's data (event log, worktrees, the speech model) is separate and usually much larger: it lives in `~/.galley`, or wherever the `GALLEY_HOME` environment variable points; uninstalling leaves it alone.
 
 The app looks for a newer release when it starts and now and then while it runs, downloads it in the background and offers it in the status bar. It is installed only when you click, and never while agents are working. Uninstall from Windows' "Installed apps"; your data in `~/.galley` stays.
 

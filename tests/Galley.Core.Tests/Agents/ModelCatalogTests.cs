@@ -81,7 +81,7 @@ public sealed class ModelCatalogTests
     [InlineData(@"%USERPROFILE%\bin;c:\apps\galley\CURRENT;C:\tools", false, @"%USERPROFILE%\bin;C:\tools")]
     [InlineData("", true, @"C:\Apps\Galley\current")]
     public void The_installer_changes_only_its_own_entry_of_the_path(string path, bool present, string expected) =>
-        Assert.Equal(expected, Galley.Desktop.Services.AppUpdates.WithEntry(path, @"C:\Apps\Galley\current\", present));
+        Assert.Equal(expected, Galley.Core.Updates.UserPath.WithEntry(path, @"C:\Apps\Galley\current\", present));
 
     [Fact]
     public void A_pick_edits_the_one_string_and_follows_the_agent()

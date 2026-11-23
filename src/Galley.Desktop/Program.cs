@@ -11,7 +11,6 @@ class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        Services.AppUpdates.Installer().Run(); // install, update and uninstall start the app briefly; this must come first
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

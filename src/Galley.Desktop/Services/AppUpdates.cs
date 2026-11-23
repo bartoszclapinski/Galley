@@ -1,112 +1,83 @@
-using Velopack;
-using Velopack.Sources;
+using System.Diagnostics;
+using Galley.Core.Updates;
 
 namespace Galley.Desktop.Services;
 
 /// <summary>
-/// The installed app (Velopack): what happens on install and uninstall, and updates from GitHub Releases.
-/// Started from a build folder (dotnet run, the plain zip) none of this applies and nothing is checked.
+/// The installed app and its updates. Galley is installed by its own installer (installer/galley.nsi), which
+/// notes the folder in the user's registry; a copy started from anywhere else (a build folder, the plain zip)
+/// is "not installed" and never updates itself. An update is the next release's installer, downloaded from
+/// GitHub, checked, and started on the owner's click into the same folder.
 /// </summary>
 public static class AppUpdates
 {
-    public const string RepositoryUrl = "https://github.com/bartoszclapinski/Galley";
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
 
-    /// <summary>
-    /// What the app does when the installer starts it briefly (install, update, uninstall). Main must call
-    /// Run() on this before anything else.
-    /// </summary>
-    public static VelopackApp Installer()
-    {
-        var app = VelopackApp.Build();
-        if (OperatingSystem.IsWindows())
-        {
-            app.OnAfterInstallFastCallback(_ => SetOnPath(true)).OnBeforeUninstallFastCallback(_ => SetOnPath(false));
-        }
+    private static string BuiltVersion => typeof(AppUpdates).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
-        return app;
-    }
-
-    public static string CurrentVersion
+    /// <summary>The folder the installer put Galley in, when this copy runs from it; otherwise null.</summary>
+    public static string? InstalledFolder
     {
         get
         {
-            var built = (typeof(AppUpdates).Assembly.GetName().Version?.ToString(3) ?? "dev") + " (not installed)";
-            try
-            {
-                var manager = Manager();
-                return manager.IsInstalled && manager.CurrentVersion is { } version ? version.ToString() : built;
-            }
-            catch (Exception)
-            {
-                return built; // the app must start whatever the updater thinks of this copy
-            }
-        }
-    }
-
-    /// <summary>Downloads a newer release if there is one; returns its version, or null. Never throws: no network is not an error.</summary>
-    public static async Task<(string Version, Action InstallAndRestart)?> DownloadNewerAsync()
-    {
-        try
-        {
-            var manager = Manager();
-            if (!manager.IsInstalled || await manager.CheckForUpdatesAsync() is not { } update)
+            if (!OperatingSystem.IsWindows())
             {
                 return null;
             }
 
-            await manager.DownloadUpdatesAsync(update);
-            return (update.TargetFullRelease.Version.ToString(), () => manager.ApplyUpdatesAndRestart(update));
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Galley");
+                var here = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+                return key?.GetValue("InstallDir") is string folder
+                    && string.Equals(Path.TrimEndingDirectorySeparator(folder), here, StringComparison.OrdinalIgnoreCase)
+                        ? here
+                        : null;
+            }
+            catch (Exception e) when (e is System.Security.SecurityException or IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
-        catch (Exception)
+    }
+
+    /// <summary>The running version, for the status bar.</summary>
+    public static string CurrentVersion => InstalledFolder is null ? BuiltVersion + " (not installed)" : BuiltVersion;
+
+    /// <summary>Downloads a newer release's installer if there is one; returns its version and how to install it. Never throws: no network is not an error.</summary>
+    public static async Task<(string Version, Action InstallAndRestart)?> DownloadNewerAsync()
+    {
+        try
+        {
+            if (InstalledFolder is not { } folder
+                || await Core.Updates.AppUpdates.DownloadNewerAsync(Http, BuiltVersion, Path.Combine(Path.GetTempPath(), "Galley-update")) is not var (release, installer))
+            {
+                return null;
+            }
+
+            return (release.Version, () => InstallAndRestart(installer, folder));
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or TaskCanceledException or UnauthorizedAccessException)
         {
             return null; // offline, rate-limited, no releases yet
         }
     }
 
-    /// <summary>A PATH value with <paramref name="folder"/> added once at the end, or taken out; every other entry is kept as written.</summary>
-    public static string WithEntry(string path, string folder, bool present)
-    {
-        folder = folder.TrimEnd('\\', '/');
-        var entries = path.Split(';', StringSplitOptions.RemoveEmptyEntries)
-            .Where(e => !string.Equals(e.Trim().TrimEnd('\\', '/'), folder, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        if (present)
-        {
-            entries.Add(folder);
-        }
-
-        return string.Join(';', entries);
-    }
-
-    private static UpdateManager Manager() => new(new GithubSource(RepositoryUrl, null, prerelease: false));
-
     /// <summary>
-    /// Puts the app's folder (it holds galley.exe, the command line) on the user's PATH, or takes it off.
-    /// Only the user's own PATH is touched, and only this one entry: the value is read and written in the
-    /// registry as it stands, so entries such as %USERPROFILE%\bin stay unexpanded and the value keeps its kind.
+    /// Starts the installer without windows, into the folder Galley is in, and closes the app; the installer
+    /// waits for it to be gone and starts Galley again afterwards.
     /// </summary>
-    private static void SetOnPath(bool present)
+    private static void InstallAndRestart(string installer, string folder)
     {
-        if (!OperatingSystem.IsWindows())
+        // NSIS wants /D last and unquoted, even when the path has spaces.
+        Process.Start(new ProcessStartInfo(installer, $"/S /RELAUNCH /D={folder}") { UseShellExecute = false });
+        if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime app)
         {
-            return;
+            app.Shutdown();
         }
-
-        try
+        else
         {
-            using var environment = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Environment", writable: true);
-            if (environment is null)
-            {
-                return;
-            }
-
-            var current = environment.GetValue("Path", "", Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "";
-            var kind = environment.GetValue("Path") is null ? Microsoft.Win32.RegistryValueKind.ExpandString : environment.GetValueKind("Path");
-            environment.SetValue("Path", WithEntry(current, AppContext.BaseDirectory, present), kind);
-        }
-        catch (Exception)
-        {
-            // the installer must not fail over the PATH; galley.exe can still be started by its full path
+            Environment.Exit(0);
         }
     }
 }

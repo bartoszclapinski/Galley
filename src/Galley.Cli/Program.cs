@@ -27,6 +27,21 @@ if (args.Length >= 1 && args[0] == "ask")
     return await AskCommand.RunAsync(args[1..]);
 }
 
+if (args.Length >= 2 && args[0] == "path" && args[1] is "add" or "remove")
+{
+    // Used by the installer and the uninstaller: the folder of this galley.exe on the user's PATH, or off it.
+    try
+    {
+        Console.WriteLine(Galley.Core.Updates.UserPath.Set(AppContext.BaseDirectory, present: args[1] == "add"));
+        return 0;
+    }
+    catch (Exception e) when (e is InvalidOperationException or UnauthorizedAccessException or System.Security.SecurityException or IOException)
+    {
+        Console.Error.WriteLine($"error: {e.Message}");
+        return 1;
+    }
+}
+
 if (args.Length >= 1 && args[0] == "mcp")
 {
     return await McpCommand.RunAsync();

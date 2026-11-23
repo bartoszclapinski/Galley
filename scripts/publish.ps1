@@ -1,6 +1,7 @@
 # Builds Galley for Windows x64: a self-contained folder (no .NET install needed), a zip of it, and the installer.
 # Output: artifacts/galley-win-x64/ (Galley.Desktop.exe, galley.exe), artifacts/galley-win-x64.zip,
-#         artifacts/releases/Galley-win-Setup.exe plus the update packages (Velopack).
+#         artifacts/releases/Galley-Setup-<version>.exe (a wizard with a folder choice; NSIS, installer/galley.nsi).
+# The version comes from Galley.Desktop.csproj; raise it there for a new release.
 # -Upload also publishes the release on GitHub (needs gh to be logged in); installed copies then update from it.
 param([string]$Configuration = "Release", [switch]$Upload)
 
@@ -25,32 +26,30 @@ $size = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1
 $zipSize = (Get-Item $zip).Length / 1MB
 "Galley for Windows x64: {0:N0} MB in {1}, {2:N0} MB zipped." -f $size, $out, $zipSize
 
-# The installer and update packages. The version comes from Galley.Desktop.csproj; raise it there for a new release.
-$repo = "https://github.com/bartoszclapinski/Galley"
+# The installer. NSIS (makensis) is looked for on the PATH, in its usual folder, and where electron-builder keeps its copy.
 $version = ([xml](Get-Content (Join-Path $root "src/Galley.Desktop/Galley.Desktop.csproj"))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 $releases = Join-Path $root "artifacts/releases"
-Push-Location $root
-try {
-    dotnet tool restore | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "dotnet tool restore failed (vpk is listed in dotnet-tools.json)" }
-    # Start from what is published (so this release also gets a small "delta" package), not from an earlier local build.
-    if (Test-Path $releases) { Remove-Item -Recurse -Force $releases }
-    if ($Upload) {
-        # The repository is public, so no token here. Nothing to download yet is fine for the very first release.
-        dotnet vpk download github --repoUrl $repo --outputDir $releases
-        if ($LASTEXITCODE -ne 0) { Write-Warning "No earlier release could be downloaded; this one is built without a delta package." }
-    }
+$setup = Join-Path $releases "Galley-Setup-$version.exe"
+$makensis = @(
+    (Get-Command makensis -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1),
+    (Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe"),
+    (Get-ChildItem (Join-Path $env:LOCALAPPDATA "electron-builder\Cache\nsis") -Filter makensis.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName -First 1)
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $makensis) { throw "NSIS (makensis.exe) was not found. Install it, e.g. winget install NSIS.NSIS" }
 
-    dotnet vpk pack --packId Galley --packVersion $version --runtime win-x64 --packDir $out --mainExe Galley.Desktop.exe --packTitle Galley --packAuthors "Bartosz Clapinski" --outputDir $releases
-    if ($LASTEXITCODE -ne 0) { throw "vpk pack failed" }
-    "Installer: {0}" -f (Join-Path $releases "Galley-win-Setup.exe")
+if (Test-Path $releases) { Remove-Item -Recurse -Force $releases }
+New-Item -ItemType Directory -Force $releases | Out-Null
+& $makensis /V2 "/DVERSION=$version" "/DSOURCE=$out" "/DOUTPUT=$setup" (Join-Path $root "installer/galley.nsi")
+if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+"Installer: {0} ({1:N0} MB)" -f $setup, ((Get-Item $setup).Length / 1MB)
 
-    if ($Upload) {
-        # vpk takes the token only as an argument: for the seconds the upload runs it is visible in the process list of this computer.
-        $token = gh auth token
-        if ($LASTEXITCODE -ne 0 -or -not $token) { throw "gh is not logged in (gh auth login)" }
-        dotnet vpk upload github --repoUrl $repo --outputDir $releases --publish --releaseName "Galley $version" --tag "v$version" --token $token
-        if ($LASTEXITCODE -ne 0) { throw "vpk upload failed" }
+if ($Upload) {
+    gh auth status 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "gh is not logged in (gh auth login)" }
+    Push-Location $root
+    try {
+        gh release create "v$version" $setup --title "Galley $version" --generate-notes
+        if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
     }
+    finally { Pop-Location }
 }
-finally { Pop-Location }
