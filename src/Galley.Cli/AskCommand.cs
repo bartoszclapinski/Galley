@@ -23,7 +23,7 @@ public static class AskCommand
           --conversation <id>  continue a conversation (default: a new one; its id is printed)
           --agent <name>       claude-code (default) or cursor
           --model <name>       the Assistant's model (default: sonnet on Claude Code, Cursor's own default on Cursor)
-          --budget <usd>       spending limit for this answer (default: 0.50; Claude Code only, Cursor reports no cost)
+          --budget <usd>       spending limit for this answer (default: none; 0 = none; Claude Code only, Cursor reports no cost)
         """;
 
     public const string DefaultModel = Galley.Core.Assistant.AssistantDefaults.Model;
@@ -32,7 +32,7 @@ public static class AskCommand
     {
         string? conversationId = null, model = null;
         var agent = AgentNames.ClaudeCode;
-        var budget = 0.50m;
+        decimal? budget = null; // no limit per answer: an answer cut off halfway is worth nothing
         var words = new List<string>();
         try
         {
@@ -52,8 +52,8 @@ public static class AskCommand
 
                         break;
                     case "--budget":
-                        budget = Galley.Core.Runs.Usd.TryParse(Value(), out var b)
-                            ? b : throw new ArgumentException("--budget must be a positive number");
+                        budget = Galley.Core.Runs.Usd.TryParseLimit(Value(), out var b)
+                            ? b : throw new ArgumentException("--budget must be a number (0 = no limit)");
                         break;
                     case "--help" or "-h": Console.Error.WriteLine(Usage); return 2;
                     case "--": words.AddRange(args[(i + 1)..]); i = args.Length; break;

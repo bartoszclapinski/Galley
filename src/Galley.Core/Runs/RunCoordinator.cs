@@ -39,6 +39,12 @@ public sealed record RunSettings
     /// </summary>
     public bool OpenBudget { get; init; }
 
+    /// <summary>
+    /// Asked every few seconds while the agent works: a sentence saying why the run must pause now (the owner
+    /// lowered the day's budget below what the run was started under), or null to go on.
+    /// </summary>
+    public Func<CancellationToken, Task<string?>>? PauseCheck { get; init; }
+
     /// <summary>Set when the owner sent earlier work back: the run continues on the same branch.</summary>
     public ContinueRun? Continue { get; init; }
 
@@ -277,9 +283,11 @@ public sealed class RunCoordinator(
             timeLimit.CancelAfter(limit);
         }
 
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLimit.Token);
+        using var budgetPause = new CancellationTokenSource();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLimit.Token, budgetPause.Token);
         using var watcherDone = new CancellationTokenSource();
         var watcher = WatchForStopRequestAsync(runId, started.Sequence, stop, watcherDone.Token);
+        var pauseWatcher = WatchForPauseAsync(settings.PauseCheck, budgetPause, watcherDone.Token);
         try
         {
             var request = new AgentRunRequest
@@ -320,6 +328,15 @@ public sealed class RunCoordinator(
                 {
                     Paused = PauseReasons.TimeLimit,
                     Error = $"Paused at the time limit ({settings.TimeLimit!.Value.TotalMinutes:0} min); the work so far is committed.",
+                };
+            }
+
+            if (budgetPause.IsCancellationRequested && finished.Outcome == RunOutcome.Stopped && !cancellationToken.IsCancellationRequested)
+            {
+                finished = finished with
+                {
+                    Paused = PauseReasons.DailyBudget,
+                    Error = $"Paused: {await pauseWatcher} The work so far is committed.",
                 };
             }
 
@@ -448,6 +465,7 @@ public sealed class RunCoordinator(
 
             await watcherDone.CancelAsync();
             await watcher;
+            await pauseWatcher;
 
             yield return await RecordAsync(finished with { OccurredAt = DateTimeOffset.UtcNow });
         }
@@ -653,6 +671,38 @@ public sealed class RunCoordinator(
         {
             // the run ended
         }
+    }
+
+    /// <summary>Asks the pause check now and then while the agent works; a reason stops the agent, and the reason is returned.</summary>
+    private async Task<string?> WatchForPauseAsync(Func<CancellationToken, Task<string?>>? check, CancellationTokenSource pause, CancellationToken done)
+    {
+        if (check is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            while (!done.IsCancellationRequested)
+            {
+                await Task.Delay(_stopPollInterval * 5, done);
+                if (await check(done) is { } reason)
+                {
+                    await pause.CancelAsync();
+                    return reason;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // the run ended
+        }
+        catch (IOException)
+        {
+            // the settings could not be read just now: the limit the run started under still holds
+        }
+
+        return null;
     }
 
     private async Task<(RunWorkspace? Workspace, string? Error)> TryCreateWorkspaceAsync(string runId, RunSettings settings, Ticket ticket)

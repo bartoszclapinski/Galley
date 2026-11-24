@@ -147,20 +147,33 @@ public sealed class WhisperVoice(string modelPath, string language = "pl") : IVo
     {
         _synthesizer ??= CreateSynthesizer();
         _synthesizer.SpeakAsyncCancelAll();
-        _synthesizer.SpeakAsync(VoiceText.ForSpeaking(text));
+        var spoken = VoiceText.ForSpeaking(text);
+        SelectVoice(_synthesizer, VoiceText.LanguageOf(spoken));
+        _synthesizer.SpeakAsync(spoken);
+    }
+
+    /// <summary>The voice follows the text: an English answer is read by an English voice, a Polish one by a Polish voice.</summary>
+    private static void SelectVoice(System.Speech.Synthesis.SpeechSynthesizer synthesizer, string language)
+    {
+        try
+        {
+            var voice = synthesizer.GetInstalledVoices()
+                .FirstOrDefault(v => v.Enabled && v.VoiceInfo?.Culture?.TwoLetterISOLanguageName == language);
+            if (voice?.VoiceInfo?.Name is { } name && synthesizer.Voice?.Name != name)
+            {
+                synthesizer.SelectVoice(name);
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            // no such voice, or the previous sentence is still ending: read with the voice there is
+        }
     }
 
     private System.Speech.Synthesis.SpeechSynthesizer CreateSynthesizer()
     {
         var synthesizer = new System.Speech.Synthesis.SpeechSynthesizer();
         synthesizer.SetOutputToDefaultAudioDevice();
-        var voice = synthesizer.GetInstalledVoices()
-            .FirstOrDefault(v => v.Enabled && v.VoiceInfo?.Culture?.TwoLetterISOLanguageName == language);
-        if (voice?.VoiceInfo?.Name is { } name)
-        {
-            synthesizer.SelectVoice(name);
-        }
-
         return synthesizer;
     }
 

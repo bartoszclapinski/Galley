@@ -48,4 +48,11 @@ public sealed class VoiceTests
     [Fact]
     public void Answers_are_read_without_markdown() =>
         Assert.Equal("Run T-001: completed, check passed", VoiceText.ForSpeaking("**Run** `T-001`: completed,\n check passed"));
+
+    [Fact]
+    public void The_reading_voice_follows_the_language_of_the_text()
+    {
+        Assert.Equal("en", VoiceText.LanguageOf("T-002 is the one to merge first."));
+        Assert.Equal("pl", VoiceText.LanguageOf("Najpierw scal T-002, potem zaktualizuj gałąź."));
+    }
 }

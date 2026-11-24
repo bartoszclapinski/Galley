@@ -50,6 +50,15 @@ public static class DailyBudget
     public static decimal? Left(decimal dailyBudget, decimal spent, decimal reserved) =>
         dailyBudget <= 0 ? null : Math.Floor((dailyBudget - spent - reserved) * 100) / 100;
 
+    /// <summary>
+    /// Whether the day's budget covers a run that is going on. A run with its own budget is among the reserved
+    /// ones already; an open one holds nothing back, so what it was granted is counted here (none granted = it
+    /// started without any limit, which a daily budget never covers).
+    /// </summary>
+    public static bool Covers(decimal dailyBudget, decimal spent, decimal reserved, bool openBudget, decimal? granted) =>
+        dailyBudget <= 0
+        || (openBudget ? granted is { } usd && spent + reserved + usd <= dailyBudget : spent + reserved <= dailyBudget);
+
     /// <summary>The share of the daily budget from which the owner is told how little is left.</summary>
     public const decimal WarnAt = 0.8m;
 

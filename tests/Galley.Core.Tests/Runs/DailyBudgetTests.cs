@@ -94,4 +94,16 @@ public sealed class DailyBudgetTests
     [InlineData("cursor", null, 0)]
     public void Only_agents_that_report_cost_plan_to_spend_usd(string agent, string? reviewAgent, double planned) =>
         Assert.Equal((decimal)planned, DailyBudget.Planned(3m, agent, reviewAgent));
+
+    [Fact]
+    public void A_lowered_daily_budget_no_longer_covers_a_run_started_under_a_bigger_one()
+    {
+        Assert.True(DailyBudget.Covers(0, 50, 0, openBudget: true, granted: null)); // no daily limit
+        Assert.True(DailyBudget.Covers(20, 5, 0, openBudget: true, granted: 15)); // as when it started
+        Assert.False(DailyBudget.Covers(1, 5, 0, openBudget: true, granted: 15)); // lowered under what is spent
+        Assert.False(DailyBudget.Covers(10, 5, 0, openBudget: true, granted: 15)); // room left, but less than the run may spend
+        Assert.False(DailyBudget.Covers(10, 0, 0, openBudget: true, granted: null)); // started without any limit
+        Assert.True(DailyBudget.Covers(10, 5, 3, openBudget: false, granted: 3)); // its own budget is among the reserved
+        Assert.False(DailyBudget.Covers(7, 5, 3, openBudget: false, granted: 3));
+    }
 }

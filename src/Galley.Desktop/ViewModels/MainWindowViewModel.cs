@@ -539,7 +539,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             foreach (var window in limits.Windows)
             {
                 Limits.Add(new LimitBarViewModel(
-                    "claude " + window.Name switch { "five_hour" => "5h", "seven_day" => "7d", var other => other },
+                    "claude " + window.Name switch { "five_hour" => "5h", "seven_day" => "7d", var other => other.Replace("seven_day", "7d").Replace("five_hour", "5h").Replace('_', ' ') },
                     Math.Clamp(window.Utilization, 0, 1),
                     $"{window.Utilization:P0}",
                     window.ResetsAt is { } at ? "resets " + at.ToLocalTime().ToString(at - _now() < TimeSpan.FromDays(1) ? "HH:mm" : "ddd HH:mm", CultureInfo.InvariantCulture) : ""));

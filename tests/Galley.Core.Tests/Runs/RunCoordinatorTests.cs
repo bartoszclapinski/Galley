@@ -380,6 +380,27 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task When_the_pause_check_gives_a_reason_the_agent_is_stopped_its_work_committed_and_the_run_paused()
+    {
+        var coordinator = new RunCoordinator(_log, new UntilCancelledAdapter(), _workspaces, "home", TimeSpan.FromMilliseconds(10));
+        var asked = 0;
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with
+            {
+                ReviewModel = "opus",
+                PauseCheck = _ => Task.FromResult(++asked < 3 ? null : "the daily budget was lowered to $1.00."),
+            })
+            .ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Contains(events, e => e is ChangesCommitted);
+        Assert.DoesNotContain(events, e => e is ReviewFinished);
+        var finished = Assert.IsType<RunFinished>(events.Last());
+        Assert.Equal((RunOutcome.Stopped, PauseReasons.DailyBudget), (finished.Outcome, finished.Paused)); // the owner's limit, not a failure
+        Assert.Equal("Paused: the daily budget was lowered to $1.00. The work so far is committed.", finished.Error);
+        Assert.Equal(3, asked);
+    }
+
+    [Fact]
     public async Task At_the_time_limit_the_agent_is_stopped_its_work_committed_and_the_run_paused()
     {
         var coordinator = new RunCoordinator(_log, new UntilCancelledAdapter(), _workspaces, "home", TimeSpan.FromMilliseconds(10));

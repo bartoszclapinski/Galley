@@ -75,6 +75,9 @@ public static partial class VoiceText
     /// <summary>A lone "tak", "yes", "approve"…: meant as an approval perhaps, but too easy to mishear to act on.</summary>
     public static bool IsBareYes(string text) => BareYes.Contains(Normalize(text));
 
+    /// <summary>The language to read a text in: "pl" when it has Polish letters, else "en".</summary>
+    public static string LanguageOf(string text) => text.Any(c => "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".Contains(c)) ? "pl" : "en";
+
     /// <summary>Markdown out, so the voice does not read asterisks and backticks.</summary>
     public static string ForSpeaking(string text) =>
         Spaces().Replace(Separators().Replace(Markup().Replace(text, ""), " "), " ").Trim();

@@ -101,6 +101,21 @@ public sealed class GalleyState
         return DailyBudget.Left(Config.DailyBudgetUsd, spent, reserved);
     }
 
+    /// <summary>
+    /// Why a run that is going on must pause: the day's budget, as it is set now, no longer covers what the run
+    /// was started under. Null when it does, and without a daily limit. The run's own cost so far is not known
+    /// while it works (the agent reports it at the end), so this goes by what the run may spend.
+    /// </summary>
+    /// <param name="openBudget">The run has no amount of its own and uses what was left of the day.</param>
+    /// <param name="granted">What the run may spend; null = it was started without any limit.</param>
+    public string? NoLongerCovers(bool openBudget, decimal? granted, DateTimeOffset now)
+    {
+        var daily = Config.DailyBudgetUsd;
+        var (spent, reserved) = DailyBudget.Today(Runs.Runs, OtherCosts, now, TimeZoneInfo.Local, IsHostAlive);
+        return DailyBudget.Covers(daily, spent, reserved, openBudget, granted) ? null
+            : Invariant($"the daily budget was lowered to ${daily:0.00} (${spent:0.00} spent today), which no longer covers this run. Raise it and click Resume paused to go on.");
+    }
+
     /// <summary>One line once most of today's budget is spent or held, else null.</summary>
     public string? BudgetWarning(DateTimeOffset now)
     {

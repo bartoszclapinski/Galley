@@ -304,6 +304,27 @@ var settings = new RunSettings
     TimeLimit = timeLimitMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null,
 };
 
+// The owner lowers the day's budget while runs are going on: a run it no longer covers pauses, as it would have
+// waited had it been started now. Only a lower budget is looked at, so a raise or other settings never pause a run.
+Func<CancellationToken, Task<string?>>? LoweredBudgetCheck()
+{
+    if (!AgentNames.ReportsCost(agent))
+    {
+        return null;
+    }
+
+    var seen = config.DailyBudgetUsd; // each run keeps its own, so every run going on notices the change
+    return async cancellationToken =>
+    {
+        var daily = (await GalleyConfig.LoadAsync(GalleyPaths.Config, cancellationToken)).DailyBudgetUsd;
+        var lowered = daily > 0 && (seen <= 0 || daily < seen);
+        seen = daily;
+        return lowered
+            ? (await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).NoLongerCovers(openBudget, runBudget, DateTimeOffset.Now)
+            : null;
+    };
+}
+
 var output = new object();
 var showPrefix = tickets.Count > 1;
 
@@ -311,7 +332,7 @@ async Task<RunOutcome> RunOneAsync(Ticket ticket)
 {
     var outcome = RunOutcome.Failed;
     var prefix = showPrefix ? $"[{ticket.Id}] " : "";
-    await foreach (var stored in coordinator.RunAsync(ticket, settings, stop.Token))
+    await foreach (var stored in coordinator.RunAsync(ticket, settings with { PauseCheck = LoweredBudgetCheck() }, stop.Token))
     {
         var text = EventFormatter.Format(stored.Event);
         if (text.Length > 0)
