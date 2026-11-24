@@ -238,7 +238,36 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
             }
         }
 
+        ApplyGroups();
         OnPropertyChanged(string.Empty);
+    }
+
+    /// <summary>Groups the owner collapsed (by header key): remembered while the app runs.</summary>
+    private readonly HashSet<string> _collapsed = [];
+
+    /// <summary>Collapses a group to its header, or opens it again.</summary>
+    public void ToggleGroup(PlanRowViewModel header)
+    {
+        if (header.IsHeader && !_collapsed.Remove(header.Key))
+        {
+            _collapsed.Add(header.Key);
+        }
+
+        ApplyGroups();
+    }
+
+    private void ApplyGroups()
+    {
+        var collapsed = false;
+        foreach (var row in Rows)
+        {
+            if (row.IsHeader)
+            {
+                collapsed = _collapsed.Contains(row.Key);
+            }
+
+            row.SetGroup(collapsed);
+        }
     }
 }
 

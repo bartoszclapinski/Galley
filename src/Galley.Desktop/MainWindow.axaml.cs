@@ -56,6 +56,36 @@ public partial class MainWindow : Window
             }
         };
 
+        // The left edge of a column's heading is a grip too: dragging it resizes the column in every row.
+        (string Name, double At)? columnGrip = null;
+        RunsHead.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (e.Source is Control { Tag: string name } grip && grip.Classes.Contains("colGrip") && e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed)
+            {
+                columnGrip = (name, e.GetPosition(this).X);
+                e.Pointer.Capture(grip);
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Bubble);
+        RunsHead.AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            if (columnGrip is { } from)
+            {
+                var x = e.GetPosition(this).X;
+                viewModel.ResizeColumn(from.Name, x - from.At);
+                columnGrip = (from.Name, x);
+            }
+        }, RoutingStrategies.Bubble);
+        RunsHead.AddHandler(PointerReleasedEvent, async (_, e) =>
+        {
+            if (columnGrip is not null)
+            {
+                columnGrip = null;
+                e.Pointer.Capture(null);
+                await viewModel.SaveColumnsAsync();
+            }
+        }, RoutingStrategies.Bubble);
+
         // Push to talk: hold the button, or F8 while Galley has the focus.
         TalkButton.AddHandler(PointerPressedEvent, (_, _) => viewModel.StartTalking(), RoutingStrategies.Tunnel);
         TalkButton.AddHandler(PointerReleasedEvent, async (_, _) => await viewModel.StopTalkingAsync(), RoutingStrategies.Tunnel);

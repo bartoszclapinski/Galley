@@ -125,6 +125,28 @@ public sealed class PlanRowViewModel : ObservableObject
     /// <summary>A ticket's expansion is the selected ticket's review; waiting rows have their own panels.</summary>
     public bool IsExpandedTicket => IsExpanded && IsTicket;
 
+    /// <summary>False for the rows of a group the owner collapsed: only the group's header stays on screen.</summary>
+    public bool IsShown { get; private set; } = true;
+
+    /// <summary>A header whose group is collapsed.</summary>
+    public bool IsCollapsed { get; private set; }
+
+    public string Chevron => IsCollapsed ? "▸" : "▾";
+
+    public void SetGroup(bool collapsed)
+    {
+        var shown = IsHeader || !collapsed;
+        collapsed = IsHeader && collapsed;
+        if (shown != IsShown || collapsed != IsCollapsed)
+        {
+            IsShown = shown;
+            IsCollapsed = collapsed;
+            OnPropertyChanged(nameof(IsShown));
+            OnPropertyChanged(nameof(IsCollapsed));
+            OnPropertyChanged(nameof(Chevron));
+        }
+    }
+
     public void SetExpanded(bool expanded)
     {
         if (expanded != IsExpanded)

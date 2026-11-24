@@ -66,6 +66,9 @@ public sealed partial class MainWindowViewModel
     /// <summary>The open retro proposal or Assistant request in NEEDS ME; while one is open, the ticket's panel is closed.</summary>
     private string? _expandedWaitingKey;
 
+    /// <summary>The owner closed the selected ticket's panel: it stays selected, and nothing is open until he clicks a row.</summary>
+    private bool _ticketCollapsed;
+
     [RelayCommand]
     private void ExpandRow(PlanRowViewModel? row)
     {
@@ -73,10 +76,13 @@ public sealed partial class MainWindowViewModel
         if (row is { IsWaitingRow: true })
         {
             _expandedWaitingKey = _expandedWaitingKey == row.Key ? null : row.Key;
+            _ticketCollapsed = _expandedWaitingKey is null; // closing it leaves everything closed
             SyncExpanded();
         }
         else if (row is { IsTicket: true })
         {
+            // A click on the open ticket closes it; on any other row it opens that one.
+            _ticketCollapsed = row.IsExpanded;
             _expandedWaitingKey = null;
             if (SelectedRow == row)
             {
@@ -84,6 +90,15 @@ public sealed partial class MainWindowViewModel
             }
 
             SelectedRow = row;
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleGroup(PlanRowViewModel? row)
+    {
+        if (row is { IsHeader: true })
+        {
+            SelectedProject?.ToggleGroup(row);
         }
     }
 
@@ -149,7 +164,7 @@ public sealed partial class MainWindowViewModel
 
         foreach (var row in SelectedProject?.Rows ?? [])
         {
-            row.SetExpanded(_expandedWaitingKey is null ? row == SelectedRow : row.Key == _expandedWaitingKey);
+            row.SetExpanded(_expandedWaitingKey is null ? row == SelectedRow && !_ticketCollapsed : row.Key == _expandedWaitingKey);
         }
 
         foreach (var name in (string[])[nameof(StepLines), nameof(OutputLines), nameof(IsSelectedPlanned), nameof(IsSelectedRunning), nameof(IsSelectedFinished),

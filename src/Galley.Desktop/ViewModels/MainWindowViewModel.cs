@@ -284,6 +284,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         _expandedWaitingKey = null;
+        _ticketCollapsed = false;
         SelectedRow = project.Rows.FirstOrDefault(r => r.Key == row.Key);
         SyncExpanded();
     }
@@ -416,6 +417,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _lastBacklogLoad = _now();
         _config = await GalleyConfig.LoadAsync(_configPath);
         LoadAssistantWidth();
+        LoadColumns();
         SyncProjects();
         foreach (var project in Projects.Where(p => p.IsRegistered))
         {
@@ -560,6 +562,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         _selectedRowKey = null;
+        _ticketCollapsed = false;
         SelectedRow = value?.Rows.FirstOrDefault(r => r.IsTicket);
     }
 

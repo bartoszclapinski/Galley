@@ -567,6 +567,34 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_runs_table_columns_can_be_resized_and_hidden_and_are_remembered()
+    {
+        var vm = await CreateAsync(Api);
+        Assert.Equal("64,*,140,130,210,58,54,66,48", vm.RunsColumns);
+
+        vm.ResizeColumn("agent", -40); // its left edge dragged 40 px to the left
+        vm.ResizeColumn("time", 5000); // never narrower than its smallest
+        vm.ResizeColumn("lane", -5000);
+        Assert.Equal("64,*,180,130,600,40,54,66,48", vm.RunsColumns);
+
+        await vm.ToggleColumnCommand.ExecuteAsync("tests");
+        Assert.Equal("64,*,180,130,600,40,54,0,48", vm.RunsColumns);
+        Assert.Equal("     Tests", vm.ColumnChoices[5].Text);
+        vm.ResizeColumn("tests", -30); // a hidden column has no edge to drag
+        Assert.Equal("64,*,180,130,600,40,54,0,48", vm.RunsColumns);
+
+        var again = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, isHostAlive: _ => true, loadTickets: _ => Task.FromResult<IReadOnlyList<TicketFile>>([]), now: () => _now, launcher: _launcher, pullRequests: _github);
+        await again.RefreshAsync();
+        Assert.Equal("64,*,180,130,600,40,54,0,48", again.RunsColumns); // the next start opens the table as it was left
+
+        await vm.ToggleColumnCommand.ExecuteAsync("tests");
+        Assert.Equal("64,*,180,130,600,40,54,66,48", vm.RunsColumns); // shown again at its usual width
+        await vm.ResetColumnsCommand.ExecuteAsync(null);
+        Assert.Equal("64,*,140,130,210,58,54,66,48", vm.RunsColumns);
+        Assert.Null((await GalleyConfig.LoadAsync(ConfigPath)).RunsColumns);
+    }
+
+    [Fact]
     public async Task The_assistant_panel_can_be_dragged_wider_within_limits_and_the_width_is_remembered()
     {
         var vm = await CreateAsync(Api);
@@ -601,6 +629,42 @@ public sealed class MainWindowViewModelTests : IDisposable
     };
 
     [Fact]
+    public async Task The_open_ticket_closes_on_a_click_and_a_group_collapses_to_its_header()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-001", "T-002");
+        Run("r1", Api, "T-001", RunOutcome.Completed, cost: 1m);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+        var rows = vm.SelectedProject.Rows;
+        var first = rows.Single(r => r.TicketId == "T-001");
+        var planned = rows.Single(r => r.TicketId == "T-002");
+        Assert.True(first.IsExpanded);
+
+        vm.ExpandRowCommand.Execute(first);
+        await vm.RefreshAsync();
+        Assert.DoesNotContain(rows, r => r.IsExpanded); // nothing open, and a refresh does not open it again
+        Assert.Same(first, vm.SelectedRow);
+
+        vm.ExpandRowCommand.Execute(planned);
+        Assert.Equal([planned], rows.Where(r => r.IsExpanded));
+        vm.ExpandRowCommand.Execute(first);
+        Assert.Equal([first], rows.Where(r => r.IsExpanded));
+
+        var header = rows[0];
+        vm.ToggleGroupCommand.Execute(header);
+        await vm.RefreshAsync();
+        Assert.True(header.IsCollapsed);
+        Assert.True(header.IsShown);
+        Assert.False(first.IsShown);
+        Assert.True(planned.IsShown); // another group
+
+        vm.ToggleGroupCommand.Execute(header);
+        Assert.True(first.IsShown);
+    }
+
+    [Fact]
     public async Task A_refresh_with_nothing_new_leaves_the_open_row_as_it_is()
     {
         Directory.CreateDirectory(Api);
@@ -610,7 +674,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.SelectedProject = vm.Projects[0];
         await vm.RefreshAsync();
         var row = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-001");
-        vm.ExpandRowCommand.Execute(row);
+        Assert.True(row.IsExpanded); // the first ticket opens by itself
         await vm.RefreshAsync();
 
         // Menus and lists in the open row close when anything above them disappears, even for a moment.

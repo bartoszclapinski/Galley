@@ -87,6 +87,9 @@ public sealed record GalleyConfig
     /// <summary>Width of the Assistant panel in the app, as the owner last dragged it; null = the default.</summary>
     public int? AssistantWidth { get; init; }
 
+    /// <summary>Widths of the Runs table's columns in the app, by name, as the owner set them (0 = hidden); null = the defaults.</summary>
+    public IReadOnlyDictionary<string, int>? RunsColumns { get; init; }
+
     /// <summary>
     /// Models to offer besides the ones Galley knows, per agent: e.g. "models": { "claude-code": ["claude-opus-6"] }.
     /// For a model that came out after this version of Galley.
