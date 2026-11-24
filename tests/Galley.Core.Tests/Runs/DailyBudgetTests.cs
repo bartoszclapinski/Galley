@@ -13,6 +13,7 @@ public sealed class DailyBudgetTests
     [InlineData(20, 18, 0, 3, true)]
     [InlineData(20, 10, 8, 3, true)] // work in progress may still spend what is left
     [InlineData(20, 25, 0, 0, false)] // nothing in USD (a plan-billed agent) is never held
+    [InlineData(0, 250, 40, 30, false)] // no daily budget: nothing is held
     public void Work_starts_only_when_the_budget_covers_what_it_may_spend(double daily, double spent, double reserved, double planned, bool refused) =>
         Assert.Equal(refused, DailyBudget.Refusal((decimal)daily, (decimal)spent, (decimal)reserved, (decimal)planned) is not null);
 
@@ -22,6 +23,48 @@ public sealed class DailyBudgetTests
         Assert.StartsWith("Today's budget ($20.00) is used up.", DailyBudget.Refusal(20, 20, 0, 1));
         Assert.Contains("$10.00 spent, $8.00 held by work in progress, and this may spend $3.00", DailyBudget.Refusal(20, 10, 8, 3));
     }
+
+    [Fact]
+    public void What_is_left_counts_spent_and_held_money_and_is_nothing_to_count_without_a_daily_budget()
+    {
+        Assert.Equal(1.99m, DailyBudget.Left(20, 10.004m, 8));
+        Assert.Equal(-5m, DailyBudget.Left(20, 25, 0));
+        Assert.Null(DailyBudget.Left(0, 25, 3));
+    }
+
+    [Fact]
+    public void The_owner_is_warned_once_most_of_the_daily_budget_is_spent_or_held()
+    {
+        Assert.Null(DailyBudget.Warning(20, 15.99m, 0));
+        Assert.Equal("$4.00 left of today's $20.00 budget.", DailyBudget.Warning(20, 16, 0));
+        Assert.Equal("$1.00 left of today's $20.00 budget.", DailyBudget.Warning(20, 10, 9));
+        Assert.Equal("$0.00 left of today's $20.00 budget.", DailyBudget.Warning(20, 25, 0));
+        Assert.Null(DailyBudget.Warning(0, 500, 0)); // no daily budget, nothing to run out of
+    }
+
+    [Fact]
+    public void A_run_without_a_budget_plans_to_hold_nothing()
+    {
+        Assert.Equal(0m, DailyBudget.Planned(null, "claude-code", "claude-code"));
+        Assert.Equal(0m, DailyBudget.Planned(0m, "claude-code", null));
+    }
+
+    [Theory]
+    [InlineData("1,50", 1.5)]
+    [InlineData("0", null)]
+    [InlineData("0,00", null)]
+    public void A_typed_limit_is_an_amount_or_zero_for_none(string text, double? expected)
+    {
+        Assert.True(Usd.TryParseLimit(text, out var limit));
+        Assert.Equal((decimal?)expected, limit);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("-1")]
+    [InlineData("1,000.50")]
+    [InlineData("abc")]
+    public void Anything_else_is_not_a_limit(string text) => Assert.False(Usd.TryParseLimit(text, out _));
 
     [Fact]
     public void Running_work_holds_the_rest_of_its_own_budget()

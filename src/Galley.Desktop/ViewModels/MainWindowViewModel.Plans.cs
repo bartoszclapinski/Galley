@@ -12,50 +12,149 @@ using Galley.Desktop.Services;
 
 namespace Galley.Desktop.ViewModels;
 
-/// <summary>One ticket of a proposed plan, as the owner reads it before approving.</summary>
-public sealed record PlanTicketLineViewModel(string Key, string Title, string Who, string Review, string Budget, string After, string Intent, string Description)
+/// <summary>
+/// One ticket of a proposed plan, as the owner reads it before approving. What it is about is the Assistant's;
+/// the agent, the model with its effort, the review and the budget are the owner's to change here.
+/// </summary>
+public sealed partial class PlanTicketLineViewModel : ObservableObject
 {
+    private readonly Action _changed;
+    private readonly bool _ready;
+    private string _agent;
+    private string _model;
+    private string _review;
+
+    public PlanTicketLineViewModel(PlanTicket ticket, string agent, string model, string reviewAgent, string review, decimal budget,
+        Func<string, IReadOnlyList<ModelChoice>> catalog, Action changed)
+    {
+        (Ticket, _agent, _model, _review, _changed) = (ticket, agent, model, review, changed);
+        BudgetText = budget.ToString("0.00", CultureInfo.InvariantCulture);
+        Model = new ModelPickViewModel(() => _agent, () => _model, v => { _model = v; Changed(); }, catalog) { SetAgent = a => { _agent = a; Changed(); } };
+        Review = new ModelPickViewModel(() => reviewAgent, () => _review, v => { _review = v; Changed(); }, catalog, IntentReview.Off) { DefaultName = "automatic" };
+        _ready = true;
+    }
+
+    public PlanTicket Ticket { get; }
+    public string Key => Ticket.Key;
+    public string Title => Ticket.Title;
+    public string Agent => _agent;
+    public string After => Ticket.DependsOn.Count == 0 ? "starts at once" : "after " + string.Join(", ", Ticket.DependsOn);
+    public string Intent => string.Join("\n", Ticket.Intent.Select(l => "• " + l));
+    public string Description => Ticket.Description ?? "";
     public bool HasDescription => Description.Length > 0;
+
+    /// <summary>The author: the agent, its model and effort.</summary>
+    public ModelPickViewModel Model { get; }
+
+    /// <summary>The reviewer's model and effort, or "off".</summary>
+    public ModelPickViewModel Review { get; }
+
+    /// <summary>What the run may spend, in USD.</summary>
+    [ObservableProperty] public partial string BudgetText { get; set; } = "";
+
+    /// <summary>The name for the ticket's branch; empty = named by the project's pattern when the plan is approved.</summary>
+    [ObservableProperty] public partial string BranchText { get; set; } = "";
+
+    partial void OnBudgetTextChanged(string value) => Changed();
+
+    public decimal? Budget => Amount(BudgetText);
+
+    /// <summary>The settings in one line, for the short card in the Assistant panel.</summary>
+    public string Settings => string.Join(" · ",
+        Agent + (_model.Length == 0 ? "" : " · " + _model),
+        _review == IntentReview.Off ? "no review" : "review: " + (_review.Length == 0 ? "automatic" : _review),
+        "$" + (Budget?.ToString("0.00", CultureInfo.InvariantCulture) ?? "?"));
+
+    /// <summary>The ticket with the settings as they stand now.</summary>
+    public PlanTicket Edited() => Ticket with
+    {
+        Agent = _agent,
+        Branch = Galley.Core.Git.BranchNames.Clean(BranchText) is { Length: > 0 } branch ? branch : null,
+        Model = _model.Length == 0 ? null : _model,
+        Review = _review.Length == 0 ? null : _review,
+        BudgetUsd = Budget ?? throw new InvalidOperationException($"The budget of \"{Title}\" is not a positive amount in USD."),
+    };
+
+    /// <summary>A positive amount typed by the owner ("3", "3.50", "3,50", "$3"), or null.</summary>
+    public static decimal? Amount(string? text) =>
+        decimal.TryParse((text ?? "").Trim().TrimStart('$').Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) && amount > 0 ? amount : null;
+
+    private void Changed()
+    {
+        if (_ready)
+        {
+            OnPropertyChanged(nameof(Settings));
+            _changed();
+        }
+    }
 }
 
-/// <summary>A plan the Assistant proposed, waiting for the owner: everything he approves with one click.</summary>
-public sealed record PlanProposalViewModel(WorkPlanState State, string ProjectName, ProjectViewModel? Project)
+/// <summary>
+/// A plan the Assistant proposed, waiting for the owner: everything he approves with one click, after changing
+/// the models, the review and the budgets if he wants to.
+/// </summary>
+public sealed partial class PlanProposalViewModel : ObservableObject
 {
+    public PlanProposalViewModel(WorkPlanState state, string projectName, ProjectViewModel? project, Func<string, IReadOnlyList<ModelChoice>> catalog)
+    {
+        (State, ProjectName, Project) = (state, projectName, project);
+        BudgetText = state.Proposed.BudgetUsd.ToString("0.00", CultureInfo.InvariantCulture);
+        Tickets = state.Proposed.Tickets.Select(t =>
+        {
+            var agent = t.Agent ?? project?.Config?.Agent ?? AgentNames.ClaudeCode;
+            var model = t.Model ?? project?.Config?.Model;
+            var reviewAgent = project?.Config?.ReviewAgent ?? AgentNames.ClaudeCode;
+            var review = t.Review ?? IntentReview.ReviewerModel(model, project?.Config?.ReviewModel, reviewAgent) ?? IntentReview.Off;
+            return new PlanTicketLineViewModel(t, agent, model ?? "", reviewAgent, review, t.BudgetUsd ?? project?.Config?.BudgetUsd ?? 1.00m, catalog, TotalsChanged);
+        }).ToList();
+    }
+
+    public WorkPlanState State { get; }
+    public string ProjectName { get; }
+    public ProjectViewModel? Project { get; }
+    public IReadOnlyList<PlanTicketLineViewModel> Tickets { get; } = [];
+
     public string PlanId => State.Id;
     public string Goal => State.Proposed.Goal;
     public string Rationale => State.Proposed.Rationale ?? "";
     public bool HasRationale => Rationale.Length > 0;
     public string Summary => $"Plan: {Goal}";
 
+    /// <summary>What all the plan's runs together may spend, in USD.</summary>
+    [ObservableProperty] public partial string BudgetText { get; set; } = "";
+
+    partial void OnBudgetTextChanged(string value) => TotalsChanged();
+
+    private string Count => $"{Tickets.Count} ticket{(Tickets.Count == 1 ? "" : "s")}";
+
+    /// <summary>For the opened plan, where the plan's budget is a field of its own.</summary>
+    public string TicketTotals => string.Create(CultureInfo.InvariantCulture,
+        $"{Count} · their budgets add up to ${Tickets.Sum(t => t.Budget ?? 0):0.00} · up to {State.Proposed.MaxParallel} runs at once");
+
     public string Totals => string.Create(CultureInfo.InvariantCulture,
-        $"{State.Proposed.Tickets.Count} ticket{(State.Proposed.Tickets.Count == 1 ? "" : "s")} · budget ${State.Proposed.BudgetUsd:0.00} for the whole plan · up to {State.Proposed.MaxParallel} runs at once");
+        $"{Count} · budget ${PlanTicketLineViewModel.Amount(BudgetText)?.ToString("0.00", CultureInfo.InvariantCulture) ?? "?"} for the whole plan · up to {State.Proposed.MaxParallel} runs at once");
 
-    public string Approving => "Approving creates these tickets and lets Galley start their runs by itself, within the plan's budget and today's budget. "
-        + "A ticket that depends on others starts when you have merged them. Merging stays your click.";
+    public string Approving => "Approving creates these tickets and starts nothing. Runs begin when you press Start plan: Galley then starts them by itself, "
+        + "within the plan's budget and today's budget. A ticket that depends on others starts when you have merged them. Merging stays your click.";
 
-    public IReadOnlyList<PlanTicketLineViewModel> Tickets => State.Proposed.Tickets.Select(t =>
+    /// <summary>The plan with the settings as they stand now.</summary>
+    public WorkPlanProposed Edited() => State.Proposed with
     {
-        var agent = t.Agent ?? Project?.Config?.Agent ?? AgentNames.ClaudeCode;
-        var model = t.Model ?? Project?.Config?.Model;
-        var reviewAgent = Project?.Config?.ReviewAgent ?? AgentNames.ClaudeCode;
-        var review = t.Review ?? IntentReview.ReviewerModel(model, Project?.Config?.ReviewModel, reviewAgent) ?? IntentReview.Off;
-        var budget = t.BudgetUsd ?? Project?.Config?.BudgetUsd ?? 1.00m;
-        return new PlanTicketLineViewModel(
-            t.Key,
-            t.Title,
-            agent + (model is null ? "" : " · " + model),
-            review == IntentReview.Off ? "no review" : "review: " + review,
-            "$" + budget.ToString("0.00", CultureInfo.InvariantCulture),
-            t.DependsOn.Count == 0 ? "starts at once" : "after " + string.Join(", ", t.DependsOn),
-            string.Join("\n", t.Intent.Select(l => "• " + l)),
-            t.Description ?? "");
-    }).ToList();
+        Tickets = Tickets.Select(t => t.Edited()).ToList(),
+        BudgetUsd = PlanTicketLineViewModel.Amount(BudgetText) ?? throw new InvalidOperationException("The plan's budget is not a positive amount in USD."),
+    };
+
+    private void TotalsChanged()
+    {
+        OnPropertyChanged(nameof(Totals));
+        OnPropertyChanged(nameof(TicketTotals));
+    }
 }
 
 /// <summary>
-/// Plans: the Assistant proposes how to do a piece of work, the owner approves it once, and Galley then creates
-/// the tickets and starts their runs by itself — ready ones first, dependent ones when what they wait for is
-/// merged — within the plan's budget. Nothing is repaired here: a plan that cannot go on stops and says why.
+/// Plans: the Assistant proposes how to do a piece of work and the owner approves it once, which creates the
+/// tickets. When he starts the plan, Galley starts their runs by itself — ready ones first, dependent ones when
+/// what they wait for is merged — within the plan's budget. Nothing is repaired here: a plan that cannot go on stops and says why.
 /// </summary>
 public sealed partial class MainWindowViewModel
 {
@@ -79,6 +178,9 @@ public sealed partial class MainWindowViewModel
     [ObservableProperty] public partial string PlanProgressText { get; set; } = "";
     [ObservableProperty] public partial string PlanNextText { get; set; } = "";
 
+    /// <summary>The selected project's plan is approved but not started: the strip offers Start plan.</summary>
+    [ObservableProperty] public partial bool PlanWaitsForStart { get; set; }
+
     /// <summary>The selected project has a plan in progress.</summary>
     public bool HasPlan => PlanTitle.Length > 0;
 
@@ -93,9 +195,22 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>The proposal that waits in a project, as a NEEDS ME row.</summary>
     private PlanRowViewModel? PlanRow(ProjectViewModel project) =>
-        _plans.Pending(project.Path) is { } plan ? PlanRowViewModel.ForPlan(new PlanProposalViewModel(plan, project.Name, project), project.Name) : null;
+        _plans.Pending(project.Path) is { } plan ? PlanRowViewModel.ForPlan(CardFor(plan, project), project.Name) : null;
 
-    /// <summary>Approving a plan is the one confirmation for all of it: its tickets are created now, its runs start as they become possible.</summary>
+    /// <summary>One card per waiting plan, kept while it waits: the owner's changes to it live there until he approves.</summary>
+    private readonly Dictionary<string, PlanProposalViewModel> _planCards = [];
+
+    private PlanProposalViewModel CardFor(WorkPlanState plan, ProjectViewModel project)
+    {
+        if (!_planCards.TryGetValue(plan.Id, out var card))
+        {
+            _planCards[plan.Id] = card = new PlanProposalViewModel(plan, project.Name, project, ModelsFor);
+        }
+
+        return card;
+    }
+
+    /// <summary>Approving a plan is the one confirmation of its content: its tickets are created now. Nothing runs until <see cref="StartPlan"/>.</summary>
     [RelayCommand]
     private Task ApprovePlan(PlanProposalViewModel? proposal) =>
         proposal is null || IsBusy || _plans.Find(proposal.PlanId) is not { IsPending: true } plan // decided or replaced meanwhile, or a second click
@@ -109,21 +224,33 @@ public sealed partial class MainWindowViewModel
             throw new InvalidOperationException($"{project.Name} already has a plan in progress (\"{active.Plan.Proposed.Goal}\"). Cancel it or let it finish first.");
         }
 
-        if (WorkPlanRules.Problems(plan.Proposed) is { Count: > 0 } problems)
+        var approved = proposal.Edited(); // with the owner's models, review and budgets
+        if (WorkPlanRules.Problems(approved) is { Count: > 0 } problems)
         {
             throw new InvalidOperationException("This plan cannot be carried out: " + string.Join("; ", problems));
         }
 
         var ids = new Dictionary<string, string>();
-        foreach (var ticket in plan.Proposed.Tickets)
+        foreach (var ticket in approved.Tickets)
         {
             ids[ticket.Key] = await TicketWriter.WriteAsync(project.Path, ticket.Title, ticket.Intent, ticket.Description);
         }
 
-        await _eventLog.AppendAsync(new WorkPlanDecided { RunId = plan.Id, Approved = true, DecidedBy = "desktop", TicketIds = ids });
+        await _eventLog.AppendAsync(new WorkPlanDecided { RunId = plan.Id, Approved = true, DecidedBy = "desktop", TicketIds = ids, Tickets = approved.Tickets, BudgetUsd = approved.BudgetUsd });
+        _planCards.Remove(plan.Id);
         _lastBacklogLoad = DateTimeOffset.MinValue; // the new tickets
-        StatusText = $"Plan approved: {ids.Count} ticket{(ids.Count == 1 ? "" : "s")} created ({string.Join(", ", ids.Values)}).";
+        StatusText = $"Plan approved: {ids.Count} ticket{(ids.Count == 1 ? "" : "s")} created ({string.Join(", ", ids.Values)}). Nothing runs until you press Start plan.";
     });
+
+    /// <summary>The owner's go: from now on Galley starts the plan's runs as they become possible.</summary>
+    [RelayCommand]
+    private Task StartPlan() => !IsBusy && SelectedProject is { } project && ProgressOf(project) is { WaitsForStart: true } progress
+        ? RunActionAsync(async () =>
+        {
+            await _eventLog.AppendAsync(new WorkPlanStarted { RunId = progress.Plan.Id, StartedBy = "desktop" });
+            StatusText = "Plan started.";
+        })
+        : Task.CompletedTask;
 
     [RelayCommand]
     private Task RejectPlan(PlanProposalViewModel? proposal) =>
@@ -157,7 +284,19 @@ public sealed partial class MainWindowViewModel
         var now = _now();
         foreach (var project in Projects.Where(p => p.IsRegistered).ToList())
         {
-            if (ProgressOf(project) is not { IsActive: true } progress)
+            var waiting = _held.Waiting(project.Path);
+            var active = ProgressOf(project) is { IsActive: true } going ? going : null;
+
+            // A ticket the plan put in the queue and no longer starts (the plan was cancelled, the ticket ran) leaves the queue.
+            foreach (var hold in waiting.Where(h => h.HeldBy == HeldByPlan))
+            {
+                if (active?.Tickets.FirstOrDefault(t => string.Equals(t.TicketId, hold.TicketId, StringComparison.OrdinalIgnoreCase)) is not { Status: PlanTicketStatus.Ready })
+                {
+                    _planQueue.Add(new WorkReleased { RunId = hold.RunId, Started = false, ReleasedBy = "desktop", Outcome = "The plan does not start it any more." });
+                }
+            }
+
+            if (active is not { } progress)
             {
                 continue;
             }
@@ -177,13 +316,20 @@ public sealed partial class MainWindowViewModel
                 }
             }
 
+            // A ticket of the plan waits for today's budget: the plan goes on when the owner resumes it, not by itself.
+            if (waiting.FirstOrDefault(h => h.Kind == "run" && progress.Tickets.Any(t => t.Status == PlanTicketStatus.Ready && string.Equals(t.TicketId, h.TicketId, StringComparison.OrdinalIgnoreCase))) is { } queued)
+            {
+                _planHeldByDay = queued.Reason + " Resume paused goes on.";
+                continue;
+            }
+
             var starting = progress.Tickets.Where(t => _planStarting.ContainsKey(PlanKey(project.Path, t.TicketId))).Select(t => t.TicketId).ToList();
             var held = progress.Tickets.Where(t => _planProblems.ContainsKey(PlanKey(project.Path, t.TicketId))).Select(t => t.TicketId).ToList();
             foreach (var ticket in progress.Startable(DefaultTicketBudget(project), [.. starting, .. held]))
             {
                 if (!TryStart(project, ticket, now))
                 {
-                    break; // today's budget: later tickets wait too
+                    break; // today's budget: this ticket is in the queue now, and later tickets wait too
                 }
             }
         }
@@ -191,7 +337,10 @@ public sealed partial class MainWindowViewModel
         RefreshPlanViews();
     }
 
-    /// <returns>False when today's budget does not cover it (nothing was started).</returns>
+    /// <summary>What <see cref="AdvancePlans"/> wants recorded about the queue; written right after it, in the same refresh.</summary>
+    private readonly List<RunEvent> _planQueue = [];
+
+    /// <returns>False when today's budget does not cover it: nothing was started, the ticket goes to the queue.</returns>
     private bool TryStart(ProjectViewModel project, PlanTicketProgress ticket, DateTimeOffset now)
     {
         var key = PlanKey(project.Path, ticket.TicketId);
@@ -210,21 +359,25 @@ public sealed partial class MainWindowViewModel
         // Today's budget, counting what the runs launched a moment ago may spend (they are not in the log yet).
         var planned = DailyBudget.Planned(budget, agent, review == IntentReview.Off ? null : reviewAgent);
         var (spent, reserved) = DailyBudget.Today(_projection.Runs, CostSummary.Other(_retros, _assistant), now, TimeZoneInfo.Local, _isHostAlive);
+        var request = new LaunchRequest
+        {
+            TicketPath = path, ProjectPath = project.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = review,
+            BudgetUsd = budget, Allow = config.Allow, BaseRef = MergedBase(project, ticket), Branch = ticket.Ticket.Branch,
+        };
         if (DailyBudget.Refusal(_config.DailyBudgetUsd, spent, reserved + _planStarting.Values.Sum(s => s.BudgetUsd), planned) is { } refusal)
         {
-            _planHeldByDay = refusal;
+            _planHeldByDay = refusal + " Resume paused goes on.";
+            _planQueue.Add(new WorkHeld
+            {
+                RunId = HeldWorkProjection.NewId(), ProjectPath = project.Path, Kind = "run", TicketId = ticket.TicketId, Summary = $"{ticket.TicketId} (plan)",
+                Arguments = ProcessRunLauncher.BuildArguments(request), PlannedUsd = planned, Reason = refusal, HeldBy = HeldByPlan,
+            });
             return false;
         }
 
         try
         {
-            Launch(() => _launcher.Start(
-                new LaunchRequest
-                {
-                    TicketPath = path, ProjectPath = project.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = review,
-                    BudgetUsd = budget, Allow = config.Allow,
-                },
-                reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => _planProblems[key] = reason)));
+            Launch(() => _launcher.Start(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => _planProblems[key] = reason)));
             _planStarting[key] = (now, planned);
         }
         catch (InvalidOperationException e)
@@ -235,12 +388,32 @@ public sealed partial class MainWindowViewModel
         return true;
     }
 
+    /// <summary>
+    /// A ticket that waited for others starts from where they were merged (the branch on GitHub), not from what
+    /// happens to be checked out in the project folder, which does not have their work yet.
+    /// </summary>
+    private string? MergedBase(ProjectViewModel project, PlanTicketProgress ticket)
+    {
+        if (ticket.Ticket.DependsOn.Count == 0 || ProgressOf(project) is not { } progress)
+        {
+            return null;
+        }
+
+        var before = ticket.Ticket.DependsOn.Select(key => progress.Plan.TicketIdOf(key)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var branch = _projection.Runs
+            .Where(r => before.Contains(r.TicketId) && r.Decision is { Decision: TicketDecision.Merged } && Plan.BelongsTo(r, project.Path))
+            .OrderByDescending(r => r.Decision!.OccurredAt)
+            .Select(r => r.BaseBranch)
+            .FirstOrDefault(b => b is not null);
+        return branch is null ? null : "origin/" + branch;
+    }
+
     private string? _planHeldByDay;
 
     private void RefreshPlanViews()
     {
         var pending = Projects.Where(p => p.IsRegistered)
-            .Select(p => _plans.Pending(p.Path) is { } plan ? new PlanProposalViewModel(plan, p.Name, p) : null)
+            .Select(p => _plans.Pending(p.Path) is { } plan ? CardFor(plan, p) : null)
             .Where(p => p is not null).Select(p => p!).ToList();
         if (!pending.SequenceEqual(PendingPlans))
         {
@@ -265,7 +438,7 @@ public sealed partial class MainWindowViewModel
                 {
                     PlanTicketStatus.Waiting => "plan · waits for " + string.Join(", ", ticket.WaitsFor),
                     PlanTicketStatus.Blocked => "plan · blocked: " + string.Join(", ", ticket.WaitsFor) + " will not be merged",
-                    PlanTicketStatus.Ready => "plan · starts next",
+                    PlanTicketStatus.Ready => progress!.WaitsForStart ? "plan · starts when you start the plan" : "plan · starts next",
                     _ => "plan",
                 });
             }
@@ -273,12 +446,13 @@ public sealed partial class MainWindowViewModel
 
         if (SelectedProject is not { IsRegistered: true } selected || ProgressOf(selected) is not { IsActive: true } current)
         {
-            (PlanTitle, PlanProgressText, PlanNextText) = ("", "", "");
+            (PlanTitle, PlanProgressText, PlanNextText, PlanWaitsForStart) = ("", "", "", false);
             _planHeldByDay = null;
             return;
         }
 
         PlanTitle = current.Plan.Proposed.Goal;
+        PlanWaitsForStart = current.WaitsForStart;
         PlanProgressText = string.Create(CultureInfo.InvariantCulture,
             $"{current.Merged} of {current.Tickets.Count} merged · ${current.SpentUsd:0.00} of ${current.Plan.Proposed.BudgetUsd:0.00} spent");
 
@@ -293,7 +467,8 @@ public sealed partial class MainWindowViewModel
             Ids(PlanTicketStatus.Running) is { Length: > 0 } running ? "running: " + running : null,
             Ids(PlanTicketStatus.NeedsYou) is { Length: > 0 } needs ? "waits for you: " + needs : null,
             Ids(PlanTicketStatus.Stuck) is { Length: > 0 } stuck ? "failed or stopped, yours to decide: " + stuck : null,
-            Ids(PlanTicketStatus.Ready) is { Length: > 0 } ready ? "starts next: " + ready : null,
+            Ids(PlanTicketStatus.Ready) is { Length: > 0 } ready ? (current.WaitsForStart ? "not started · Start plan starts: " : "starts next: ") + ready : null,
+            current.WaitsForStart && Ids(PlanTicketStatus.Ready).Length == 0 ? "not started" : null,
             Ids(PlanTicketStatus.Waiting) is { Length: > 0 } waiting ? "waits for a merge: " + waiting : null,
             Ids(PlanTicketStatus.Blocked) is { Length: > 0 } blocked ? "blocked by a dropped ticket: " + blocked : null,
         }.Where(part => part is not null));

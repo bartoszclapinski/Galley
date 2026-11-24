@@ -39,6 +39,8 @@ public sealed class EventFormatterTests
     [Fact]
     public void Failed_run_shows_the_reason()
     {
+        Assert.Equal("done: paused (Paused at the time limit (20 min); the work so far is committed.)",
+            EventFormatter.Format(new RunFinished { RunId = "r1", Outcome = RunOutcome.Stopped, Paused = PauseReasons.TimeLimit, Error = "Paused at the time limit (20 min); the work so far is committed." }));
         Assert.Equal("done: FAILED (error_max_budget_usd)",
             EventFormatter.Format(new RunFinished { RunId = "r1", Outcome = RunOutcome.Failed, Error = "error_max_budget_usd" }));
     }

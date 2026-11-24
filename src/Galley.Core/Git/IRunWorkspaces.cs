@@ -11,6 +11,11 @@ public interface IRunWorkspaces
     /// <summary>Creates a new worktree and branch for the run, starting from <paramref name="baseRef"/> (null = current HEAD).</summary>
     Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, CancellationToken cancellationToken = default);
 
+    /// <summary>The same, on a branch with the given name (null = a name made from the run's id).</summary>
+    /// <exception cref="GitException">The name is not a valid branch name, or it must be exact and is taken.</exception>
+    Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, BranchChoice? branch, CancellationToken cancellationToken = default) =>
+        CreateAsync(runId, repositoryPath, baseRef, cancellationToken);
+
     /// <summary>
     /// Commits every change in the workspace (also completing a merge in progress). Returns null when
     /// there is nothing to commit. Refuses to commit files that still contain conflict markers.

@@ -230,7 +230,7 @@ public sealed partial class MainWindowViewModel
     private void CloseRetro() => Screen = ProjectScreen.Runs;
 
     [RelayCommand]
-    private void StartRetro()
+    private async Task StartRetro()
     {
         RefreshRetro();
         if (!CanStartRetro || SelectedProject is not { } project || !TryParseBudget(RetroBudget, out var budget))
@@ -240,15 +240,21 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            Launch(() => _launcher.StartRetro(
-                new RetroLaunchRequest
-                {
-                    ProjectPath = project.Path,
-                    Agent = RetroAgent,
-                    Model = string.IsNullOrWhiteSpace(RetroModel) ? DefaultRetroModel(RetroAgent) : RetroModel.Trim(),
-                    BudgetUsd = budget,
-                },
-                reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+            var request = new RetroLaunchRequest
+            {
+                ProjectPath = project.Path,
+                Agent = RetroAgent,
+                Model = string.IsNullOrWhiteSpace(RetroModel) ? DefaultRetroModel(RetroAgent) : RetroModel.Trim(),
+                BudgetUsd = budget,
+            };
+            var planned = DailyBudget.Planned(budget, RetroAgent, null);
+            if (BudgetRefusal(planned) is { } hold)
+            {
+                await HoldAsync(project, "retro", null, $"Retro of {project.Name}", request.Arguments, planned, openBudget: false, hold);
+                return;
+            }
+
+            Launch(() => _launcher.StartRetro(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
             StatusText = $"Retro of {project.Name} is starting…";
         }
         catch (InvalidOperationException e)
@@ -295,7 +301,7 @@ public sealed partial class MainWindowViewModel
             : fresh == 0 ? "Nothing new to look at."
             : !project.IsRegistered ? "Add this repository as a project first."
             : !TryParseBudget(RetroBudget, out _) ? "Budget must be a positive amount in USD."
-            : BudgetRefusal(TryParseBudget(RetroBudget, out var retroBudget) ? DailyBudget.Planned(retroBudget, RetroAgent, null) : 0);
+            : null; // today's budget does not block: a retro it does not cover waits
 
         var key = latest is null ? null : $"{project.Path}|{latest.RetroId}|{latest.Finished?.OccurredAt}|{_retros.Retros.Sum(r => r.Decisions.Count)}|{running}";
         if (key == _retroKey)

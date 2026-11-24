@@ -117,8 +117,15 @@ public static class EvaluateCommand
         var plannedUsd = originals.Sum(o => DailyBudget.Planned(perRun, o.Agent, reviewAgent)) * repeat;
         if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).BudgetRefusal(plannedUsd, DateTimeOffset.Now) is { } overBudget)
         {
-            Fail(overBudget);
-            return 3;
+            return await HeldCommand.HoldOrRefuseAsync(eventLog, config, projectPath, overBudget,
+            [
+                new("evaluation", ticketId, $"Evaluation of {ticketId}",
+                [
+                    "evaluate", "--cwd", projectPath, "--ticket", ticketId!, "--tickets", tickets.ToString(CultureInfo.InvariantCulture),
+                    "--repeat", repeat.ToString(CultureInfo.InvariantCulture),
+                    .. budget is { } own ? (string[])["--budget", own.ToString(CultureInfo.InvariantCulture)] : [],
+                ], plannedUsd, false),
+            ]);
         }
 
         var started = new EvaluationStarted

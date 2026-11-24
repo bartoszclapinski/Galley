@@ -20,7 +20,7 @@ public sealed class GalleyConfigTests : IDisposable
     {
         var config = await GalleyConfig.LoadAsync(Path.Combine(_dir, "projects.json"));
 
-        Assert.Equal(20m, config.DailyBudgetUsd);
+        Assert.Equal(0m, config.DailyBudgetUsd); // no daily limit until the owner sets one
         Assert.Empty(config.Projects);
     }
 

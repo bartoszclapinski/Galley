@@ -283,6 +283,19 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task A_run_without_a_budget_limits_neither_the_agent_nor_the_reviewer_and_holds_nothing()
+    {
+        var adapter = AuthorAndReviewer(authorCost: 7m);
+
+        var events = await Coordinator(adapter).RunAsync(Ticket, Settings with { MaxBudgetUsd = null, ReviewModel = "sonnet" }).ToListAsync();
+
+        Assert.Null(adapter.Requests[0].MaxBudgetUsd);
+        Assert.Null(adapter.Requests[1].MaxBudgetUsd);
+        Assert.Null(events.Select(e => e.Event).OfType<RunStarted>().Single().BudgetUsd);
+        Assert.Null(events.Select(e => e.Event).OfType<ReviewFinished>().Single().Error); // not skipped for lack of budget
+    }
+
+    [Fact]
     public async Task The_reviewer_is_read_only_answers_in_json_and_spends_only_what_is_left_of_the_budget()
     {
         var adapter = AuthorAndReviewer(authorCost: 0.20m);
@@ -367,7 +380,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task At_the_time_limit_the_agent_is_stopped_its_work_committed_and_the_run_failed()
+    public async Task At_the_time_limit_the_agent_is_stopped_its_work_committed_and_the_run_paused()
     {
         var coordinator = new RunCoordinator(_log, new UntilCancelledAdapter(), _workspaces, "home", TimeSpan.FromMilliseconds(10));
 
@@ -377,8 +390,60 @@ public sealed class RunCoordinatorTests
         Assert.Contains(events, e => e is ChangesCommitted);
         Assert.DoesNotContain(events, e => e is ReviewFinished);
         var finished = Assert.IsType<RunFinished>(events.Last());
-        Assert.Equal(RunOutcome.Failed, finished.Outcome);
+        Assert.Equal((RunOutcome.Stopped, PauseReasons.TimeLimit), (finished.Outcome, finished.Paused)); // a limit, not a failure
         Assert.Contains("time limit", finished.Error);
+    }
+
+    [Theory]
+    [InlineData(false, PauseReasons.RunBudget, "the run's budget ($0.50)")]
+    [InlineData(true, PauseReasons.DailyBudget, "today's budget ($0.50)")]
+    public async Task A_run_that_used_up_its_budget_is_paused_with_its_work_committed_not_failed(bool openBudget, string reason, string named)
+    {
+        var checks = new FakeChecks(passed: true);
+        var adapter = new FakeAdapter(id =>
+        [
+            new UsageReported { RunId = id, CostUsd = 0.5m },
+            new RunFinished { RunId = id, Outcome = RunOutcome.Failed, Error = "error_max_budget_usd", Paused = PauseReasons.Budget },
+        ]);
+        var coordinator = new RunCoordinator(_log, adapter, _workspaces, "home", checks: checks);
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { OpenBudget = openBudget, Check = "dotnet test", ReviewModel = "sonnet" })
+            .ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.Contains(events, e => e is ChangesCommitted);
+        Assert.DoesNotContain(events, e => e is CheckFinished or ReviewFinished); // unfinished work is not judged
+        var finished = Assert.IsType<RunFinished>(events.Last());
+        Assert.Equal((RunOutcome.Stopped, reason), (finished.Outcome, finished.Paused));
+        Assert.Contains(named, finished.Error);
+    }
+
+    [Fact]
+    public async Task Resuming_a_paused_run_goes_on_in_the_same_round_and_the_agents_own_session()
+    {
+        var existing = Directory.CreateTempSubdirectory("galley-resume").FullName;
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+        var coordinator = new RunCoordinator(_log, adapter, _workspaces, "home");
+        var resume = Round2(existing) with { Round = 1, Note = null, Resume = true, SessionId = "session-7" };
+
+        var events = (await coordinator.RunAsync(Ticket, Settings with { Continue = resume }).ToListAsync()).Select(s => s.Event).ToList();
+
+        var started = Assert.IsType<RunStarted>(events[0]);
+        Assert.Equal((1, "T-001-prev"), (started.Round, started.ContinuesRunId));
+        Assert.Equal("session-7", adapter.LastRequest!.ResumeSessionId);
+        Assert.Equal(existing, adapter.LastRequest.WorkingDirectory);
+        Assert.Contains("paused by a limit", adapter.LastRequest.Prompt);
+        Assert.DoesNotContain("sent it back", adapter.LastRequest.Prompt); // nobody judged it: it is not a new round
+    }
+
+    [Fact]
+    public async Task A_new_round_starts_a_session_of_its_own()
+    {
+        var existing = Directory.CreateTempSubdirectory("galley-round").FullName;
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+
+        await new RunCoordinator(_log, adapter, _workspaces, "home").RunAsync(Ticket, Settings with { Continue = Round2(existing) with { SessionId = "session-7" } }).ToListAsync();
+
+        Assert.Null(adapter.LastRequest!.ResumeSessionId);
     }
 
     [Fact]

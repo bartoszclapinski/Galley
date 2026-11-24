@@ -46,6 +46,18 @@ public sealed record ProjectConfig
     /// <summary>How pull requests are merged: "merge" (default), "squash" or "rebase".</summary>
     public string MergeMethod { get; init; } = "merge";
 
+    /// <summary>
+    /// The branch new runs start from and their pull requests go into, as it is on origin (e.g. "develop");
+    /// null = origin's default branch. A project without an origin starts runs from what is checked out.
+    /// </summary>
+    public string? BaseBranch { get; init; }
+
+    /// <summary>
+    /// How tickets' branches are named, e.g. "feat/{ticket}-{title}"; null = "galley/{ticket}-{title}".
+    /// {ticket} is the ticket's id, {title} its title in a few words.
+    /// </summary>
+    public string? BranchPattern { get; init; }
+
     [JsonIgnore]
     public string DisplayName => Name ?? System.IO.Path.GetFileName(ProjectPaths.Normalize(Path));
 }
@@ -65,7 +77,8 @@ public sealed record ConfirmSettings
 /// <summary>Galley's own settings, kept in <c>~/.galley/projects.json</c>.</summary>
 public sealed record GalleyConfig
 {
-    public decimal DailyBudgetUsd { get; init; } = 20m;
+    /// <summary>The owner's limit for a day, in USD; 0 (the default) = no daily limit.</summary>
+    public decimal DailyBudgetUsd { get; init; }
 
     /// <summary>The Cursor CLI: "agent" on PATH (default), its launcher or its install directory.</summary>
     public string? CursorCli { get; init; }

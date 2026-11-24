@@ -184,5 +184,88 @@ public sealed class GitWorktreesTests : IAsyncLifetime
         await Assert.ThrowsAsync<GitException>(() => new GitWorktrees(Worktrees).CreateAsync("r1", Repo, "no-such-branch"));
     }
 
+    [Fact]
+    public async Task A_new_run_starts_from_the_base_branch_as_it_is_on_origin_not_from_the_folders_checkout()
+    {
+        Assert.Null(await ProjectBase.RemoteRefAsync(Repo, null)); // no origin: runs start from HEAD, as before
+
+        // An origin with main; the project folder then sits on an old working branch, as after a merged pull request.
+        var origin = Path.Combine(_root, "origin.git");
+        await Git(_root, "init", "--quiet", "--bare", "-b", "main", origin);
+        await Git(Repo, "remote", "add", "origin", origin);
+        await Git(Repo, "push", "--quiet", "origin", "main");
+        await Git(Repo, "switch", "--quiet", "-c", "fix/old");
+
+        // Someone merges more work into main on origin; the folder knows nothing of it.
+        var other = Path.Combine(_root, "other");
+        await Git(_root, "clone", "--quiet", origin, other);
+        await Git(other, "config", "user.email", "owner@example.com");
+        await Git(other, "config", "user.name", "Owner");
+        await File.WriteAllTextAsync(Path.Combine(other, "merged.py"), "x = 1\n");
+        await Git(other, "add", "--all");
+        await Git(other, "commit", "--quiet", "-m", "merged work");
+        await Git(other, "push", "--quiet", "origin", "main");
+        var merged = await Git(other, "rev-parse", "HEAD");
+
+        var baseRef = await ProjectBase.RemoteRefAsync(Repo, null);
+        Assert.Equal("origin/main", baseRef);
+        Assert.Equal("fix/old", await Git(Repo, "rev-parse", "--abbrev-ref", "HEAD")); // the folder is not touched
+
+        var workspace = await new GitWorktrees(Worktrees).CreateAsync("r-base", Repo, baseRef);
+        Assert.Equal((merged, "main"), (workspace.BaseCommit, workspace.BaseBranch)); // the merged work is there, and the pull request will go to main
+        Assert.True(File.Exists(Path.Combine(workspace.Path, "merged.py")));
+
+        // The owner's own commits that origin does not have are counted, so he can be told they are left out.
+        await File.WriteAllTextAsync(Path.Combine(Repo, "local.py"), "y = 2\n");
+        await Git(Repo, "add", "--all");
+        await Git(Repo, "commit", "--quiet", "-m", "local only");
+        Assert.Equal(1, await ProjectBase.UnpushedAsync(Repo, "origin/main"));
+
+        // A base branch set for the project: used when origin has it, an error when it does not.
+        await Git(other, "push", "--quiet", "origin", "HEAD:develop");
+        Assert.Equal("origin/develop", await ProjectBase.RemoteRefAsync(Repo, "develop"));
+        var error = await Assert.ThrowsAsync<GitException>(() => ProjectBase.RemoteRefAsync(Repo, "no-such-branch"));
+        Assert.Contains("base_branch", error.Message);
+    }
+
+    [Theory]
+    [InlineData(null, "T-002", "Cache efficiency per session and project (#10)", "galley/T-002-cache-efficiency-per-session-and-project")]
+    [InlineData("feat/{ticket}-{title}", "T-7", "Żółć: fix the login!", "feat/T-7-żółć-fix-the-login")]
+    [InlineData("{title}", "T-7", "Add export", "add-export")]
+    [InlineData("work/{ticket}", "T-7", "Add export", "work/T-7")]
+    [InlineData("  ", "T-7", "???", "galley/T-7")]
+    public void A_tickets_branch_is_named_by_the_projects_pattern(string? pattern, string ticket, string title, string expected) =>
+        Assert.Equal(expected, BranchNames.FromPattern(pattern, ticket, title));
+
+    [Theory]
+    [InlineData("feat/my new branch", "feat/my-new-branch")]
+    [InlineData(" /fix: what?*~ [now]/ ", "fix-what-now")]
+    [InlineData("a..b//c.lock", "a.b/c")]
+    [InlineData("???", "")]
+    public void A_name_the_owner_types_is_made_into_one_git_accepts(string typed, string expected) =>
+        Assert.Equal(expected, BranchNames.Clean(typed));
+
+    [Fact]
+    public async Task A_generated_branch_name_gets_a_number_when_taken_and_a_chosen_one_must_be_free()
+    {
+        var workspaces = new GitWorktrees(Worktrees);
+        var generated = new BranchChoice("galley/T-1-add-export", Exact: false);
+
+        var first = await workspaces.CreateAsync("r1", Repo, null, generated);
+        var second = await workspaces.CreateAsync("r2", Repo, null, generated);
+        Assert.Equal(("galley/T-1-add-export", "galley/T-1-add-export-2"), (first.Branch, second.Branch));
+        Assert.Equal("galley/T-1-add-export", await Git(first.Path, "rev-parse", "--abbrev-ref", "HEAD"));
+
+        var mine = await workspaces.CreateAsync("r3", Repo, null, new BranchChoice("feat/export", Exact: true));
+        Assert.Equal("feat/export", mine.Branch);
+
+        var taken = await Assert.ThrowsAsync<GitException>(() => workspaces.CreateAsync("r4", Repo, null, new BranchChoice("feat/export", Exact: true)));
+        Assert.Contains("already exists", taken.Message);
+        await Assert.ThrowsAsync<GitException>(() => workspaces.CreateAsync("r5", Repo, null, new BranchChoice("bad name", Exact: true)));
+
+        // No name given (an evaluation run): a name from the run's id, as before.
+        Assert.Equal("galley/r6", (await workspaces.CreateAsync("r6", Repo, null)).Branch);
+    }
+
     private static Task<string> Git(string dir, params string[] args) => GitCli.RunAsync(dir, args);
 }

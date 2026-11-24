@@ -93,7 +93,7 @@ public sealed partial class MainWindowViewModel
     public int AgentsWorking => _projection.Runs.Count(r => r.Status == RunStatus.Running && _isHostAlive(r));
     public int ProjectsWorking => Projects.Count(p => p.Running > 0);
     public int NeedsYouTotal => Projects.Sum(p => p.NeedsYou);
-    public string BudgetText => $"of {Money(_config.DailyBudgetUsd)} daily budget";
+    public string BudgetText => _config.DailyBudgetUsd > 0 ? $"of {Money(_config.DailyBudgetUsd)} daily budget" : "no daily budget set";
 
     public string LimitTile => _projection.Limits.TryGetValue(Galley.Core.Agents.AgentNames.ClaudeCode, out var limits) && limits.Windows.FirstOrDefault() is { } w
         ? Percent(w.Utilization)

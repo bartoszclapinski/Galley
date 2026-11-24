@@ -87,14 +87,20 @@ public static class RetroCommand
             .GroupBy(f => f.Ticket!.Id)
             .ToDictionary(g => g.Key, g => g.First().Ticket!.Intent);
 
-        if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config))
-            .BudgetRefusal(DailyBudget.Planned(budget, agent, null), DateTimeOffset.Now) is { } overBudget)
+        var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
+        var planned = DailyBudget.Planned(budget, agent, null);
+        if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).BudgetRefusal(planned, DateTimeOffset.Now) is { } overBudget)
         {
-            Console.Error.WriteLine($"error: {overBudget}");
-            return 3;
+            return await HeldCommand.HoldOrRefuseAsync(eventLog, config, projectPath, overBudget,
+            [
+                new("retro", null, $"Retro of {Path.GetFileName(Path.TrimEndingDirectorySeparator(projectPath))}",
+                [
+                    "retro", "--cwd", projectPath, "--agent", agent, .. model is null ? (string[])[] : ["--model", model],
+                    "--budget", budget.ToString(CultureInfo.InvariantCulture), .. all ? (string[])["--all"] : [],
+                ], planned, false),
+            ]);
         }
 
-        var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
         model ??= agent == AgentNames.Cursor ? IntentReview.CursorDefaultReviewer : "opus";
         var runner = new RetroRunner(eventLog, AgentFactory.Create(agent, config, []), GalleyPaths.Home);
 

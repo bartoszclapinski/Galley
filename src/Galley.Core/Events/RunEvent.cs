@@ -34,7 +34,10 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(AssistantRequestDecided), "assistant_request_decided")]
 [JsonDerivedType(typeof(WorkPlanProposed), "plan_proposed")]
 [JsonDerivedType(typeof(WorkPlanDecided), "plan_decided")]
+[JsonDerivedType(typeof(WorkPlanStarted), "plan_started")]
 [JsonDerivedType(typeof(WorkPlanCancelled), "plan_cancelled")]
+[JsonDerivedType(typeof(WorkHeld), "work_held")]
+[JsonDerivedType(typeof(WorkReleased), "work_released")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
 {
@@ -302,4 +305,21 @@ public sealed record RunFinished : RunEvent
     public required RunOutcome Outcome { get; init; }
     public string? Summary { get; init; }
     public string? Error { get; init; }
+
+    /// <summary>
+    /// Set when the run did not fail but ran into a limit the owner set (see <see cref="PauseReasons"/>): its work
+    /// is committed and it can be resumed where it stopped, on the owner's click. The outcome is then Stopped.
+    /// </summary>
+    public string? Paused { get; init; }
+}
+
+/// <summary>Which limit paused a run.</summary>
+public static class PauseReasons
+{
+    /// <summary>From an adapter: the agent used up the budget it was given. Galley then says whose budget it was.</summary>
+    public const string Budget = "budget";
+
+    public const string DailyBudget = "daily_budget";
+    public const string RunBudget = "run_budget";
+    public const string TimeLimit = "time_limit";
 }

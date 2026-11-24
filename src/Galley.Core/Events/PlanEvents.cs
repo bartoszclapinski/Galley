@@ -31,6 +31,9 @@ public sealed record PlanTicket
 
     /// <summary>What the run may spend in USD; null = the project's budget per run.</summary>
     public decimal? BudgetUsd { get; init; }
+
+    /// <summary>The name the owner gave the ticket's branch; null = named by the project's pattern.</summary>
+    public string? Branch { get; init; }
 }
 
 /// <summary>
@@ -60,7 +63,7 @@ public sealed record WorkPlanProposed : RunEvent
     public string? ConversationId { get; init; }
 }
 
-/// <summary>The owner approved or rejected a plan. Approving creates its tickets and lets Galley start its runs within the plan's budget.</summary>
+/// <summary>The owner approved or rejected a plan. Approving creates its tickets; no run starts until he starts the plan (<see cref="WorkPlanStarted"/>).</summary>
 public sealed record WorkPlanDecided : RunEvent
 {
     public required bool Approved { get; init; }
@@ -68,6 +71,21 @@ public sealed record WorkPlanDecided : RunEvent
 
     /// <summary>For an approved plan: the id each ticket got, by its key in the plan.</summary>
     public IReadOnlyDictionary<string, string> TicketIds { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// For an approved plan: its tickets as the owner approved them. He may change each ticket's model, review
+    /// and budget before approving; the keys and their order are the proposal's. Null = as proposed.
+    /// </summary>
+    public IReadOnlyList<PlanTicket>? Tickets { get; init; }
+
+    /// <summary>For an approved plan: the plan's budget as the owner approved it; null = as proposed.</summary>
+    public decimal? BudgetUsd { get; init; }
+}
+
+/// <summary>The owner started an approved plan: from now on Galley starts its runs by itself, within the plan's budget.</summary>
+public sealed record WorkPlanStarted : RunEvent
+{
+    public required string StartedBy { get; init; }
 }
 
 /// <summary>The owner called an approved plan off: no more of its runs start; running ones finish, its tickets stay in the backlog.</summary>

@@ -20,10 +20,10 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         viewModel.AssistantChanged += (_, _) => Dispatcher.UIThread.Post(() => AssistantScroller.ScrollToEnd(), DispatcherPriority.Background);
 
-        // Ctrl+Enter sends to the Assistant; Enter alone makes a new line.
+        // Enter sends to the Assistant (Ctrl+Enter too); Shift+Enter makes a new line.
         AssistantInputBox.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Avalonia.Input.Key.Enter && e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control))
+            if (e.Key == Avalonia.Input.Key.Enter && !e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift))
             {
                 viewModel.SendToAssistantCommand.Execute(null);
                 e.Handled = true;

@@ -128,7 +128,9 @@ public sealed partial class MainWindowViewModel
 
         // Tiles.
         UsageToday = Money(Usd(day));
-        UsageTodayText = $"of {Money(budget)} daily budget · when it is used up, new runs and retros wait; the Assistant still answers";
+        UsageTodayText = budget > 0
+            ? $"of {Money(budget)} daily budget · when it is used up, new runs and retros wait; the Assistant still answers"
+            : "no daily budget · nothing limits a day's spending; set one below";
         UsageBudgetFraction = budget > 0 ? (double)Math.Min(1m, Usd(day) / budget) : 0;
         UsageWeek = Money(Usd(week));
         UsageWeekText = $"{Money(Usd(week) / 7)} a day on average";

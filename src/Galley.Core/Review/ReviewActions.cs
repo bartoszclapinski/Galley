@@ -13,7 +13,10 @@ namespace Galley.Core.Review;
 /// </summary>
 public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests)
 {
-    /// <summary>Pushes the ticket's branch and opens a pull request against the branch the run started from.</summary>
+    /// <summary>
+    /// Pushes the ticket's branch and opens a pull request against the branch the run started from, or against
+    /// the repository's default branch when that branch is gone from GitHub (it was merged and deleted there).
+    /// </summary>
     public async Task<PullRequestRef> OpenPullRequestAsync(PlanItem item)
     {
         var run = LatestFinishedRun(item);
@@ -25,6 +28,10 @@ public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests
         var repository = await pullRequests.RepositoryAsync(run.RepositoryRoot!)
             ?? throw new GitException("This project has no GitHub repository (no GitHub 'origin' remote), so its work cannot be reviewed in a pull request.");
         var baseBranch = run.BaseBranch ?? repository.DefaultBranch;
+        if (baseBranch != repository.DefaultBranch && !await pullRequests.BranchExistsAsync(run.RepositoryRoot!, baseBranch))
+        {
+            baseBranch = repository.DefaultBranch; // the run started from a branch that no longer exists on GitHub
+        }
 
         var pushed = await pullRequests.PushAsync(run.RepositoryRoot!, run.Branch!);
         await eventLog.AppendAsync(new BranchPushed { RunId = run.RunId, Branch = run.Branch!, Commit = pushed });

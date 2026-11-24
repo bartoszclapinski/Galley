@@ -47,6 +47,28 @@ public sealed class ModelCatalogTests
     }
 
     [Fact]
+    public void A_cursor_model_is_named_by_what_its_variants_names_share()
+    {
+        var models = ModelCatalog.ParseCursor(CursorList + """
+
+            gpt-5.6-luna-high - GPT-5.6 Luna 1M High
+            claude-fable-5-thinking-high - Claude Fable 5 1M Thinking (NO ZDR)
+            claude-fable-5-thinking-xhigh - Claude Fable 5 1M Extra High Thinking (NO ZDR)
+            grok-4.7-low - Grok 4.7  Low
+            grok-4.7-low-fast - Grok 4.7  Low Fast\u200B\u200B
+            """);
+
+        Assert.Equal(
+            ["Auto", "Composer 2.5", "Codex 5.3", "Claude Opus 5.5 1M", "Claude Opus 5 1M", "GPT-5.6 Luna 1M", "Claude Fable 5 1M (NO ZDR)", "Grok 4.7"],
+            models.Select(m => m.Name));
+
+        // In a menu: the agent's own name, with the id under it; an id nobody names stays an id.
+        ModelText.Learn(models);
+        Assert.Equal(("Codex 5.3", "gpt-5.3-codex"), (ModelText.NameOf("gpt-5.3-codex"), ModelText.AboutOf("gpt-5.3-codex")));
+        Assert.Equal(("some-new-model", ""), (ModelText.NameOf("some-new-model"), ModelText.AboutOf("some-new-model")));
+    }
+
+    [Fact]
     public void A_model_and_an_effort_are_kept_as_one_string_per_agent()
     {
         var cursor = ModelCatalog.ParseCursor(CursorList);
@@ -82,6 +104,51 @@ public sealed class ModelCatalogTests
     [InlineData("", true, @"C:\Apps\Galley\current")]
     public void The_installer_changes_only_its_own_entry_of_the_path(string path, bool present, string expected) =>
         Assert.Equal(expected, Galley.Core.Updates.UserPath.WithEntry(path, @"C:\Apps\Galley\current\", present));
+
+    [Theory]
+    [InlineData("claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks · claude-opus-5-5")]
+    [InlineData("claude-sonnet-5", "Sonnet 5", "Efficient for simpler tasks · claude-sonnet-5")]
+    [InlineData("sonnet", "Sonnet", "Efficient for simpler tasks · sonnet")]
+    [InlineData("composer-2.5", "composer-2.5", "")]
+    [InlineData("", "Default", "")]
+    public void A_model_menu_names_models_the_way_people_know_them(string id, string name, string about) =>
+        Assert.Equal((name, about), (ModelText.NameOf(id), ModelText.AboutOf(id)));
+
+    [Fact]
+    public void A_pick_says_its_choice_in_a_few_words()
+    {
+        var spec = "";
+        var pick = new ModelPickViewModel(() => AgentNames.ClaudeCode, () => spec, v => spec = v, _ => ModelCatalog.ClaudeCode) { DefaultName = "Sonnet" };
+        Assert.Equal("Sonnet", pick.Summary);
+
+        pick.Model = "claude-fable-5-2";
+        pick.Effort = "medium";
+        Assert.Equal(("Fable 5.2 · medium", "claude-fable-5-2@medium"), (pick.Summary, spec));
+        Assert.Equal(pick.Summary, pick.ChipText); // the agent is fixed here, so the button does not name it
+    }
+
+    [Fact]
+    public void A_pick_can_change_the_agent_and_then_starts_from_that_agents_default_model()
+    {
+        var (agent, spec) = (AgentNames.ClaudeCode, "claude-opus-5-5@high");
+        var cursor = ModelCatalog.ParseCursor(CursorList);
+        var pick = new ModelPickViewModel(() => agent, () => spec, v => spec = v, a => a == AgentNames.Cursor ? cursor : ModelCatalog.ClaudeCode) { SetAgent = a => agent = a };
+        Assert.Equal("claude-code · Opus 5.5 · high", pick.ChipText);
+
+        pick.Agent = AgentNames.Cursor; // an Opus id with "@high" means nothing to Cursor
+        Assert.Equal((AgentNames.Cursor, "", "cursor · default model"), (agent, spec, pick.ChipText));
+        Assert.Contains("composer-2.5", pick.Models);
+
+        ModelText.Learn(cursor); // Cursor's own names for its models
+        pick.Model = "composer-2.5";
+        Assert.Equal(("composer-2.5", "cursor · Composer 2.5"), (spec, pick.ChipText));
+
+        // "off" is not a model: the reviewer stays off when its agent changes.
+        var review = "off";
+        var reviewer = new ModelPickViewModel(() => agent, () => review, v => review = v, _ => cursor, "off") { SetAgent = a => agent = a };
+        reviewer.Agent = AgentNames.ClaudeCode;
+        Assert.Equal(("off", "claude-code · no review"), (review, reviewer.ChipText));
+    }
 
     [Fact]
     public void A_pick_edits_the_one_string_and_follows_the_agent()

@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 namespace Galley.Core.Agents;
 
 /// <summary>A model an agent can run on, and the effort levels it can be asked for ("" = the model's default).</summary>
-public sealed record ModelChoice(string Id, IReadOnlyList<string> Efforts);
+/// <param name="Name">The name the agent itself gives the model (e.g. "Codex 5.3"), when it gives one.</param>
+public sealed record ModelChoice(string Id, IReadOnlyList<string> Efforts, string? Name = null);
 
 /// <summary>
 /// Which models each agent offers, and how a model and an effort level become the one string Galley keeps
@@ -40,7 +41,7 @@ public static partial class ModelCatalog
     /// <summary>Reads the Cursor CLI's model list ("id - Name" lines) and groups ids that differ only in effort.</summary>
     public static IReadOnlyList<ModelChoice> ParseCursor(string listOutput)
     {
-        var models = new List<(string Base, List<string> Efforts)>();
+        var models = new List<(string Base, List<string> Efforts, List<string> Names)>();
         foreach (var line in listOutput.Split('\n'))
         {
             var separator = line.IndexOf(" - ", StringComparison.Ordinal);
@@ -54,17 +55,59 @@ public static partial class ModelCatalog
             var known = models.FirstOrDefault(m => m.Base == model);
             if (known.Base is null)
             {
-                models.Add(known = (model, []));
+                models.Add(known = (model, [], []));
             }
 
             if (!known.Efforts.Contains(effort))
             {
                 known.Efforts.Add(effort);
+                known.Names.Add(line[(separator + 3)..]);
             }
         }
 
-        return models.Select(m => new ModelChoice(m.Base, m.Efforts)).ToList();
+        return models.Select(m => new ModelChoice(m.Base, m.Efforts, CursorName(m.Names))).ToList();
     }
+
+    /// <summary>
+    /// One name for a model from the names of its variants ("Codex 5.3 Low", "Codex 5.3 High Fast" → "Codex 5.3"):
+    /// the words they all start with, without the words that only say the effort. A note in brackets that every
+    /// variant carries (e.g. "(NO ZDR)") is kept; "(current)" and "(default)" are not.
+    /// </summary>
+    private static string? CursorName(IReadOnlyList<string> variantNames)
+    {
+        var notes = new List<string>();
+        var words = variantNames.Select(name =>
+        {
+            name = new string(name.Where(c => !char.IsControl(c) && c != '\u200B').ToArray()).Trim();
+            var note = TrailingNote().Match(name);
+            notes.Add(note.Success ? note.Groups[1].Value : "");
+            return (note.Success ? name[..note.Index] : name).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        }).ToList();
+
+        var common = words[0].ToList();
+        foreach (var other in words.Skip(1))
+        {
+            common = common.TakeWhile((word, i) => i < other.Length && other[i] == word).ToList();
+        }
+
+        while (common.Count > 1 && EffortWords.Contains(common[^1]))
+        {
+            common.RemoveAt(common.Count - 1);
+        }
+
+        if (common.Count == 0)
+        {
+            return null;
+        }
+
+        var shared = notes.Distinct().Count() == 1 && notes[0] is not ("" or "current" or "default") ? $" ({notes[0]})" : "";
+        return string.Join(' ', common) + shared;
+    }
+
+    private static readonly HashSet<string> EffortWords = new(StringComparer.OrdinalIgnoreCase) { "None", "Minimal", "Low", "Medium", "High", "Extra", "Max", "Fast", "Thinking" };
+
+    [GeneratedRegex(@"\s*\(([^()]*)\)\s*$")]
+    private static partial Regex TrailingNote();
 
     /// <summary>The one string for a model and an effort, as the agent's adapter expects it.</summary>
     public static string Compose(string agent, string model, string effort)

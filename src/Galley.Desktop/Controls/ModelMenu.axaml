@@ -1,0 +1,41 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Galley.Desktop.ViewModels"
+             x:Class="Galley.Desktop.Controls.ModelMenu"
+             x:DataType="vm:ModelPickViewModel">
+    <!-- One button that says the choice ("claude-code · Opus 5.5 · high") and opens a menu, as chat apps have it:
+         the agent (where it can be chosen), that agent's models, the effort, and a field for any other model id. -->
+    <Button x:Name="Chip" Classes="modelChip" ToolTip.Tip="Agent, model and effort">
+        <TextBlock><Run Text="{Binding ChipText, Mode=OneWay}" /><Run Text="  ▾" Foreground="#9AA0A8" /></TextBlock>
+        <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft">
+                <StackPanel Width="300" Spacing="8">
+                    <ListBox Classes="agentTabs" IsVisible="{Binding CanPickAgent}" ItemsSource="{Binding Agents}" SelectedItem="{Binding Agent, Mode=OneWay}"
+                             SelectionChanged="OnAgentPicked" Background="Transparent">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                    <ListBox Classes="modelMenu" ItemsSource="{Binding Models}" SelectedItem="{Binding Model, Mode=OneWay}" SelectionChanged="OnModelPicked" MaxHeight="330" Background="Transparent">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <StackPanel Spacing="1">
+                                    <TextBlock FontWeight="SemiBold" Text="{Binding Converter={x:Static vm:ModelText.Name}}" />
+                                    <TextBlock Classes="muted small" Text="{Binding Converter={x:Static vm:ModelText.About}}" TextTrimming="CharacterEllipsis"
+                                               IsVisible="{Binding Converter={x:Static vm:ModelText.HasAbout}}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <Border Height="1" Background="#E4E6E9" />
+                    <Grid ColumnDefinitions="*,120" Margin="10,0">
+                        <TextBlock Text="Effort" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip.Tip="How hard the model thinks. More effort is slower and costs more." />
+                        <ComboBox Grid.Column="1" Classes="effort small" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" />
+                    </Grid>
+                    <TextBox Classes="modelField" Margin="10,0" Text="{Binding Model}" PlaceholderText="{Binding DefaultText}" ToolTip.Tip="Any other model id or alias can be typed here; empty = the default" />
+                    <TextBlock Classes="muted small" Margin="10,0,10,2" TextWrapping="Wrap" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
+            </Flyout>
+        </Button.Flyout>
+    </Button>
+</UserControl>

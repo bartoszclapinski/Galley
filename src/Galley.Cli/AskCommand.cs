@@ -21,8 +21,9 @@ public static class AskCommand
         a run, send back, open a pull request, run a retro). Every action waits for your approval in the app.
 
           --conversation <id>  continue a conversation (default: a new one; its id is printed)
-          --model <name>       the Assistant's model (default: sonnet)
-          --budget <usd>       spending limit for this answer (default: 0.50)
+          --agent <name>       claude-code (default) or cursor
+          --model <name>       the Assistant's model (default: sonnet on Claude Code, Cursor's own default on Cursor)
+          --budget <usd>       spending limit for this answer (default: 0.50; Claude Code only, Cursor reports no cost)
         """;
 
     public const string DefaultModel = Galley.Core.Assistant.AssistantDefaults.Model;
@@ -30,6 +31,7 @@ public static class AskCommand
     public static async Task<int> RunAsync(string[] args)
     {
         string? conversationId = null, model = null;
+        var agent = AgentNames.ClaudeCode;
         var budget = 0.50m;
         var words = new List<string>();
         try
@@ -41,6 +43,14 @@ public static class AskCommand
                 {
                     case "--conversation": conversationId = Value(); break;
                     case "--model": model = Value(); break;
+                    case "--agent":
+                        agent = Value();
+                        if (!AgentNames.All.Contains(agent))
+                        {
+                            throw new ArgumentException($"unknown agent '{agent}' (known: {string.Join(", ", AgentNames.All)})");
+                        }
+
+                        break;
                     case "--budget":
                         budget = Galley.Core.Runs.Usd.TryParse(Value(), out var b)
                             ? b : throw new ArgumentException("--budget must be a positive number");
@@ -63,7 +73,7 @@ public static class AskCommand
         }
 
         conversationId ??= AssistantProjection.NewConversationId();
-        model ??= DefaultModel;
+        model ??= agent == AgentNames.ClaudeCode ? DefaultModel : null;
         var message = string.Join(' ', words).Trim();
 
         var eventLog = await SqliteEventLog.OpenAsync(GalleyPaths.EventLog);
@@ -73,7 +83,7 @@ public static class AskCommand
             assistant.Apply(stored);
         }
 
-        var session = assistant.Find(conversationId)?.SessionFor(AgentNames.ClaudeCode);
+        var session = assistant.Find(conversationId)?.SessionFor(agent); // another agent starts its own session and does not know the earlier turns
         await eventLog.AppendAsync(new AssistantMessage { RunId = conversationId, Role = "owner", Text = message });
 
         var workspace = Path.Combine(GalleyPaths.Home, "assistant", conversationId);
@@ -81,6 +91,7 @@ public static class AskCommand
         var mcpConfig = Path.Combine(workspace, "mcp.json");
         await File.WriteAllTextAsync(mcpConfig, McpConfig(conversationId));
 
+        var config = await Galley.Core.Projects.GalleyConfig.LoadAsync(GalleyPaths.Config);
         var request = new AgentRunRequest
         {
             RunId = conversationId,
@@ -91,7 +102,7 @@ public static class AskCommand
             NativeLogPath = Path.Combine(workspace, "native.ndjson"),
             McpConfigPath = mcpConfig,
             // The Assistant may read the code of the registered projects (to plan work and draft tickets), never change it.
-            ReadableDirectories = [.. (await Galley.Core.Projects.GalleyConfig.LoadAsync(GalleyPaths.Config)).Projects.Select(p => p.Path).Where(Directory.Exists)],
+            ReadableDirectories = [.. config.Projects.Select(p => p.Path).Where(Directory.Exists)],
             ResumeSessionId = session,
         };
 
@@ -102,7 +113,8 @@ public static class AskCommand
         decimal? cost = null;
         long tokens = 0;
         RunFinished? end = null;
-        await foreach (var e in new ClaudeCodeAdapter(new ClaudeCodeOptions()).RunAsync(request, stop.Token))
+        var adapter = agent == AgentNames.ClaudeCode ? new ClaudeCodeAdapter(new ClaudeCodeOptions()) : AgentFactory.Create(agent, config, []);
+        await foreach (var e in adapter.RunAsync(request, stop.Token))
         {
             switch (e)
             {
@@ -120,7 +132,7 @@ public static class AskCommand
             Text = ok ? end!.Summary!.Trim() : "",
             Error = ok ? null : end?.Error ?? (stop.IsCancellationRequested ? "Stopped." : "The Assistant ended without an answer."),
             SessionId = sessionId,
-            Agent = AgentNames.ClaudeCode,
+            Agent = agent,
             Model = actualModel,
             CostUsd = cost,
             Tokens = tokens,

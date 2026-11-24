@@ -94,11 +94,27 @@ public sealed class GalleyState
         return DailyBudget.Refusal(Config.DailyBudgetUsd, spent, reserved, plannedUsd);
     }
 
+    /// <summary>What is left of today's budget after what was spent and what running work holds, in whole cents; null = no daily limit.</summary>
+    public decimal? LeftToday(DateTimeOffset now)
+    {
+        var (spent, reserved) = DailyBudget.Today(Runs.Runs, OtherCosts, now, TimeZoneInfo.Local, IsHostAlive);
+        return DailyBudget.Left(Config.DailyBudgetUsd, spent, reserved);
+    }
+
+    /// <summary>One line once most of today's budget is spent or held, else null.</summary>
+    public string? BudgetWarning(DateTimeOffset now)
+    {
+        var (spent, reserved) = DailyBudget.Today(Runs.Runs, OtherCosts, now, TimeZoneInfo.Local, IsHostAlive);
+        return DailyBudget.Warning(Config.DailyBudgetUsd, spent, reserved);
+    }
+
     public string Overview(DateTimeOffset now)
     {
         var text = new StringBuilder();
         var cost = CostSummary.Of(Runs.Runs, now, TimeZoneInfo.Local, OtherCosts);
-        text.AppendLine(Invariant($"Today: ${cost.TodayUsd:0.00} of the ${Config.DailyBudgetUsd:0.00} daily budget (runs, reviews, retros and the Assistant; Cursor runs use the Cursor plan and are not counted)."));
+        text.AppendLine(Config.DailyBudgetUsd > 0
+            ? Invariant($"Today: ${cost.TodayUsd:0.00} of the ${Config.DailyBudgetUsd:0.00} daily budget (runs, reviews, retros and the Assistant; Cursor runs use the Cursor plan and are not counted).")
+            : Invariant($"Today: ${cost.TodayUsd:0.00} spent; the owner set no daily budget (runs, reviews, retros and the Assistant; Cursor runs use the Cursor plan and are not counted)."));
         foreach (var project in Projects)
         {
             var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");

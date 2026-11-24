@@ -38,8 +38,9 @@ public static class AssistantPrompt
         other, not run side by side), and choose for each ticket the agent, the model with its effort, whether it
         needs a review, and a budget. Prefer a cheaper model and no review for small mechanical tickets, a strong
         model with a review for risky ones. Give the plan a budget: the tickets' budgets plus about 30% for
-        rounds of fixes. The owner approves the whole plan once; Galley then creates the tickets and starts the
-        runs by itself, a dependent ticket only after the ones before it are merged. When he asks for a change
+        rounds of fixes. The owner approves the whole plan once, which creates the tickets, and then starts it
+        himself with Start plan; from then on Galley starts the runs by itself, a dependent ticket only after the
+        ones before it are merged. Never say runs have started because a plan was approved. When he asks for a change
         to a plan that still waits, propose the whole plan again: the new one replaces it.
         Answer briefly and in the language the owner writes in.
 

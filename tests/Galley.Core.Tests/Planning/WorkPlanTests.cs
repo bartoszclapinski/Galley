@@ -18,7 +18,7 @@ public sealed class WorkPlanTests
     private static PlanTicket Ticket(string key, decimal? budget = 2m, params string[] dependsOn) =>
         new() { Key = key, Title = "Do " + key, Intent = ["works"], DependsOn = dependsOn, BudgetUsd = budget };
 
-    private static WorkPlanState Approved(WorkPlanProposed proposal)
+    private static WorkPlanState Approved(WorkPlanProposed proposal, bool started = true)
     {
         var projection = new WorkPlanProjection();
         projection.Apply(new StoredEvent(1, proposal));
@@ -27,6 +27,11 @@ public sealed class WorkPlanTests
             RunId = proposal.RunId, OccurredAt = T0.AddMinutes(1), Approved = true, DecidedBy = "desktop",
             TicketIds = proposal.Tickets.Select((t, i) => (t.Key, Id: $"T-{i + 1:000}")).ToDictionary(x => x.Key, x => x.Id),
         }));
+        if (started)
+        {
+            projection.Apply(new StoredEvent(3, new WorkPlanStarted { RunId = proposal.RunId, OccurredAt = T0.AddMinutes(2), StartedBy = "desktop" }));
+        }
+
         return projection.Approved(Project)!;
     }
 
@@ -79,6 +84,50 @@ public sealed class WorkPlanTests
         Assert.Equal(["T-003"], bothMerged.Startable(1m).Select(t => t.TicketId));
         Assert.Equal(2, bothMerged.Merged);
         Assert.False(bothMerged.IsFinished);
+    }
+
+    [Fact]
+    public void What_the_owner_approved_is_the_plan_also_when_he_changed_models_and_budgets()
+    {
+        var proposal = Proposal();
+        var projection = new WorkPlanProjection();
+        projection.Apply(new StoredEvent(1, proposal));
+        projection.Apply(new StoredEvent(2, new WorkPlanDecided
+        {
+            RunId = proposal.RunId, OccurredAt = T0, Approved = true, DecidedBy = "desktop", BudgetUsd = 12m,
+            Tickets = [proposal.Tickets[0] with { Model = "claude-opus-5-5@high", BudgetUsd = 4m }, proposal.Tickets[1], proposal.Tickets[2]],
+        }));
+
+        var plan = projection.Approved(Project)!.Proposed;
+        Assert.Equal((12m, "claude-opus-5-5@high", 4m), (plan.BudgetUsd, plan.Tickets[0].Model, plan.Tickets[0].BudgetUsd));
+
+        // Tickets that are not the proposal's are not taken: an approval cannot bring in other work.
+        var other = new WorkPlanProjection();
+        other.Apply(new StoredEvent(1, proposal));
+        other.Apply(new StoredEvent(2, new WorkPlanDecided { RunId = proposal.RunId, OccurredAt = T0, Approved = true, DecidedBy = "desktop", Tickets = [Ticket("else")] }));
+        Assert.Equal(["api", "ui", "docs"], other.Approved(Project)!.Proposed.Tickets.Select(t => t.Key));
+    }
+
+    [Fact]
+    public void An_approved_plan_starts_nothing_until_the_owner_starts_it()
+    {
+        PlanItem[] fresh = [Item("T-001", TicketState.Planned), Item("T-002", TicketState.Planned), Item("T-003", TicketState.Planned)];
+
+        var approved = Progress(Approved(Proposal(), started: false), fresh);
+        Assert.True(approved.IsActive);
+        Assert.True(approved.WaitsForStart);
+        Assert.Empty(approved.Startable(1m));
+        Assert.Null(approved.Held(1m));
+
+        var started = Progress(Approved(Proposal()), fresh);
+        Assert.False(started.WaitsForStart);
+        Assert.Equal(["T-001", "T-002"], started.Startable(1m).Select(t => t.TicketId));
+
+        // Starting a plan that is not approved (or twice) changes nothing.
+        var projection = new WorkPlanProjection();
+        projection.Apply(new StoredEvent(1, Proposal()));
+        projection.Apply(new StoredEvent(2, new WorkPlanStarted { RunId = "plan-1", OccurredAt = T0, StartedBy = "desktop" }));
+        Assert.Null(projection.Find("plan-1")!.Started);
     }
 
     [Fact]

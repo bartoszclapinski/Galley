@@ -26,6 +26,9 @@ public interface IPullRequests
 
     Task<PullRequestRef> OpenAsync(string repositoryRoot, string branch, string baseBranch, string title, string body);
 
+    /// <summary>Whether origin still has the branch. A branch whose pull request was merged is usually deleted there.</summary>
+    Task<bool> BranchExistsAsync(string repositoryRoot, string branch) => Task.FromResult(true);
+
     Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number);
 
     /// <summary>Merges the PR with "merge", "squash" or "rebase". Never deletes the branch. Returns the merge commit.</summary>
@@ -65,6 +68,13 @@ public sealed class GitHubPullRequests : IPullRequests
         return int.TryParse(url[(url.LastIndexOf('/') + 1)..], out var number)
             ? new PullRequestRef(number, url)
             : throw new GitException($"Unexpected output from gh pr create: {url}");
+    }
+
+    public async Task<bool> BranchExistsAsync(string repositoryRoot, string branch)
+    {
+        // Exit code 2 = origin answered and has no such branch; anything else (offline) is not a "no".
+        var (exitCode, _, _) = await GitCli.TryRunAsync(repositoryRoot, "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/" + branch);
+        return exitCode != 2;
     }
 
     public async Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number)

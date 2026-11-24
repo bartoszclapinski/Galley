@@ -73,19 +73,24 @@ public sealed partial class MainWindowViewModel
             : originals.Count == 0 ? "None of the proposal's evidence runs can be repeated."
             : running ? "An evaluation is running."
             : !repeatOk ? "Repeat must be a number from 1 to 10."
-            : !TryParseBudget(StartBudget, out var perRun) ? "Budget must be a positive amount in USD, e.g. 1.00."
-            : BudgetRefusal(originals.Sum(o => DailyBudget.Planned(perRun, o.Agent, project.Config?.ReviewAgent ?? Galley.Core.Agents.AgentNames.ClaudeCode)) * repeat);
+            : !TryParseBudget(StartBudget, out _) ? "Budget must be a positive amount in USD, e.g. 1.00."
+            : null; // today's budget does not block: an evaluation it does not cover waits
 
         if (EvaluationBlockedReason is null)
         {
-            _evaluationAction = () =>
+            _evaluationAction = async () =>
             {
                 TryParseBudget(StartBudget, out var budget);
-                _launcher.StartEvaluation(
-                    new EvaluationLaunchRequest { ProjectPath = project.Path, TicketId = item.TicketId, Repeat = repeat, BudgetUsd = budget },
-                    reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                var request = new EvaluationLaunchRequest { ProjectPath = project.Path, TicketId = item.TicketId, Repeat = repeat, BudgetUsd = budget };
+                var planned = originals.Sum(o => DailyBudget.Planned(budget, o.Agent, project.Config?.ReviewAgent ?? Galley.Core.Agents.AgentNames.ClaudeCode)) * repeat;
+                if (BudgetRefusal(planned) is { } hold)
+                {
+                    await HoldAsync(project, "evaluation", item.TicketId, $"Evaluation of {item.TicketId}", request.Arguments, planned, openBudget: false, hold);
+                    return;
+                }
+
+                _launcher.StartEvaluation(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
                 StatusText = $"Evaluating {item.TicketId}…";
-                return Task.CompletedTask;
             };
         }
 

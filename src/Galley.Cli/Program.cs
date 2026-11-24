@@ -12,6 +12,11 @@ using Galley.Core.Tickets;
 
 Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+if (args.Length >= 1 && args[0] == "review")
+{
+    return await ReviewCommand.RunAsync(args[1..]);
+}
+
 if (args.Length >= 1 && args[0] == "retro")
 {
     return await RetroCommand.RunAsync(args[1..]);
@@ -66,10 +71,15 @@ if (args.Length < 2 || args[0] != "run")
         several tickets run in parallel. Your working directory and branches stay untouched.
 
           --cwd <dir>       the project (a git repository) to work on (default: current directory)
-          --base <ref>      where run branches start (default: the project's current HEAD)
+          --branch <name>   the name of the ticket's branch (one ticket only; default: the project's pattern,
+                            "branch_pattern" in projects.json, else galley/<ticket>-<title>)
+          --budget 0        no amount of its own: the run may use what is left of today's budget, without
+                            holding it back from other runs; without a daily budget, nothing limits it
+          --base <ref>      where run branches start (default: the project's base branch as it is on origin now,
+                            see "base_branch" in projects.json; without an origin, the current HEAD)
           --agent <name>    claude-code or cursor (default: the project's agent, else claude-code)
           --model <name>    model, e.g. haiku, sonnet, opus; composer-2.5 for cursor (default: the agent's default)
-          --budget <usd>    spending limit per run (default: 1.00; Cursor reports no cost, see --time-limit)
+          --budget <usd>    spending limit per run (default: the project's budget_usd, else 0; Cursor reports no cost, see --time-limit)
           --time-limit <min>  longest the agent may work (default: 20 for cursor, none for claude-code)
           --allow <tool>    extra tool the agent may use without asking, e.g. "Bash(dotnet test:*)"; repeatable
           --review-agent <name>  the reviewer's agent (default: the project's review_agent, else claude-code)
@@ -79,6 +89,8 @@ if (args.Length < 2 || args[0] != "run")
         Sending work back (one ticket):
           --continue <run-id>  continue that run's work on the same branch and worktree (next round)
           --note <text>        the owner's note for the agent
+          --resume             the run was paused by a limit (time, budget): go on where it stopped, in the same
+                               round and the agent's own session, instead of starting a new round
           --merge-base         first merge the latest base branch into the run's branch (to resolve PR conflicts)
 
         After a completed run, the project's "check" command and a reviewer on another model run
@@ -161,7 +173,9 @@ if (options.ContinueRunId is { } previousRunId)
     {
         PreviousRunId = previousRunId,
         Workspace = new RunWorkspace(root, path, branch, baseRef, baseCommit, baseBranch),
-        Round = sameBranch.Max(r => r.Round) + 1,
+        Round = sameBranch.Max(r => r.Round) + (options.Resume ? 0 : 1), // resuming a paused run is the same round
+        Resume = options.Resume,
+        SessionId = options.Resume ? previous.SessionId : null,
         Note = options.Note,
         MergeBaseBranch = options.MergeBase,
         PushWhenDone = sameBranch.Any(r => r.PullRequestNumber is not null),
@@ -176,6 +190,11 @@ var project = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, proj
 
 // A later round keeps the agent of the round it continues, unless told otherwise.
 var agent = options.Agent ?? previousAgent ?? project?.Agent ?? AgentNames.ClaudeCode;
+if (resume is { SessionId: not null } && agent != previousAgent)
+{
+    resume = resume with { SessionId = null }; // another agent cannot go on in this one's session
+}
+
 var reviewAgent = options.ReviewAgent ?? project?.ReviewAgent ?? AgentNames.ClaudeCode;
 foreach (var name in (string[])[agent, reviewAgent])
 {
@@ -190,12 +209,43 @@ IAgentAdapter Adapter(string name) => AgentFactory.Create(name, config, options.
 
 // The daily budget: going over it is the owner's decision, so no run starts past it, whoever asked for the run.
 var reviewerModel = IntentReview.ReviewerModel(options.Model, options.ReviewModel ?? project?.ReviewModel, reviewAgent);
-var plannedUsd = DailyBudget.Planned(options.BudgetUsd, agent, reviewerModel is null ? null : reviewAgent) * tickets.Count;
-if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).BudgetRefusal(plannedUsd, DateTimeOffset.Now) is { } overBudget)
+var today = await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config);
+// Limits are the owner's, set once: --budget, else the project's budget_usd, else none ("0").
+(decimal? runBudget, var openBudget) = (options.BudgetUsd ?? project?.BudgetUsd ?? 0, false);
+if (runBudget is not > 0)
 {
-    Console.Error.WriteLine($"error: {overBudget}");
-    return 3;
+    // No amount of its own: the run may use what is left of the day, and does not hold it back from other runs.
+    // Without a daily budget either, nothing limits it.
+    (runBudget, openBudget) = (today.LeftToday(DateTimeOffset.Now), true);
+    if (runBudget is < 0.05m)
+    {
+        return await HoldRunsAsync("Nothing is left of today's budget; raise the daily budget (Usage screen in the app, or daily_budget_usd in projects.json).", 0, open: true);
+    }
+
+    if (runBudget is null && (AgentNames.ReportsCost(agent) || reviewerModel is not null && AgentNames.ReportsCost(reviewAgent)))
+    {
+        Console.Error.WriteLine("note: no budget limit for this run (no budget for the run and no daily budget are set).");
+    }
 }
+
+if (today.BudgetWarning(DateTimeOffset.Now) is { } little)
+{
+    Console.Error.WriteLine($"note: {little}");
+}
+
+var plannedUsd = openBudget ? 0 : DailyBudget.Planned(runBudget, agent, reviewerModel is null ? null : reviewAgent) * tickets.Count;
+if (today.BudgetRefusal(plannedUsd, DateTimeOffset.Now) is { } overBudget)
+{
+    return await HoldRunsAsync(overBudget, plannedUsd / tickets.Count, open: false);
+}
+
+// Today's budget does not cover the runs: they are not lost, they wait in the app for the owner's "Resume paused".
+// A paused run that is being resumed stays paused, so it is only refused.
+Task<int> HoldRunsAsync(string reason, decimal plannedEach, bool open) => HeldCommand.HoldOrRefuseAsync(
+    eventLog, config, projectPath, reason,
+    options.Resume ? [] : tickets.Select((ticket, i) => new HeldCommand.Work(
+        resume is null ? "run" : "round", ticket.Id, resume is null ? ticket.Id : $"{ticket.Id} round {resume.Round}",
+        ["run", Path.GetFullPath(options.TicketPaths[i]), "--cwd", options.WorkingDirectory, .. options.Options], plannedEach, open)).ToList());
 
 var timeLimitMinutes = options.TimeLimitMinutes ?? project?.TimeLimitMinutes ?? AgentNames.DefaultTimeLimitMinutes(agent);
 
@@ -218,12 +268,35 @@ Console.CancelKeyPress += (_, e) =>
     }
 };
 
+// A new run starts from the project's base branch as it is on GitHub now, not from what is checked out in the folder.
+var startFrom = options.BaseRef;
+if (startFrom is null && resume is null)
+{
+    try
+    {
+        startFrom = await Galley.Core.Git.ProjectBase.RemoteRefAsync(options.WorkingDirectory, project?.BaseBranch);
+    }
+    catch (Galley.Core.Git.GitException e)
+    {
+        Console.Error.WriteLine($"error: {e.Message}");
+        return 2;
+    }
+
+    if (startFrom is not null && await Galley.Core.Git.ProjectBase.UnpushedAsync(options.WorkingDirectory, startFrom) is > 0 and var unpushed)
+    {
+        Console.Error.WriteLine($"note: the project folder has {unpushed} commit(s) that {startFrom} does not have; the run starts from {startFrom}, without them.");
+    }
+}
+
 var settings = new RunSettings
 {
     WorkingDirectory = options.WorkingDirectory,
-    BaseRef = options.BaseRef,
+    BaseRef = startFrom,
+    Branch = options.Branch,
+    BranchPattern = project?.BranchPattern,
     Model = options.Model,
-    MaxBudgetUsd = options.BudgetUsd,
+    MaxBudgetUsd = runBudget,
+    OpenBudget = openBudget,
     Continue = resume,
     Check = project?.Check,
     Protected = project?.Protected ?? [],
@@ -270,7 +343,7 @@ internal sealed record RunArguments(
     string WorkingDirectory,
     string? BaseRef,
     string? Model,
-    decimal BudgetUsd,
+    decimal? BudgetUsd,
     IReadOnlyList<string> ExtraTools,
     string? ContinueRunId,
     string? Note,
@@ -278,36 +351,48 @@ internal sealed record RunArguments(
     string? ReviewModel,
     string? Agent,
     string? ReviewAgent,
-    int? TimeLimitMinutes)
+    int? TimeLimitMinutes,
+    string? Branch = null,
+    bool Resume = false)
 {
+    /// <summary>The options as given, without the tickets and --cwd: what a held run is started with later.</summary>
+    public IReadOnlyList<string> Options { get; init; } = [];
+
     public static RunArguments Parse(string[] args)
     {
+        string? branch = null;
         string? model = null, baseRef = null, continueRunId = null, note = null, reviewModel = null, agent = null, reviewAgent = null;
         int? timeLimit = null;
         var mergeBase = false;
+        var resumePaused = false;
         var tickets = new List<string>();
         var workingDirectory = Directory.GetCurrentDirectory();
-        var budget = 1.00m;
+        decimal? budget = null;
         var tools = new List<string>();
+        var given = new List<string>();
 
         for (var i = 0; i < args.Length; i++)
         {
             string Value() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
+            var first = i;
 
             switch (args[i])
             {
                 case "--cwd": workingDirectory = Path.GetFullPath(Value()); break;
                 case "--base": baseRef = Value(); break;
+                case "--branch": branch = Value(); break;
                 case "--model": model = Value(); break;
                 case "--budget":
-                    budget = Galley.Core.Runs.Usd.TryParse(Value(), out var b)
-                        ? b
-                        : throw new ArgumentException("--budget must be a positive number, e.g. 0.50");
+                    var amount = Value();
+                    budget = Galley.Core.Runs.Usd.TryParse(amount, out var b) ? b
+                        : decimal.TryParse(amount.Trim().Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var zero) && zero == 0 ? 0
+                        : throw new ArgumentException("--budget must be a positive number, e.g. 0.50, or 0 for what is left of today's budget");
                     break;
                 case "--allow": tools.Add(Value()); break;
                 case "--continue": continueRunId = Value(); break;
                 case "--note": note = Value(); break;
                 case "--merge-base": mergeBase = true; break;
+                case "--resume": resumePaused = true; break;
                 case "--review-model": reviewModel = Value(); break;
                 case "--agent": agent = Value(); break;
                 case "--review-agent": reviewAgent = Value(); break;
@@ -318,6 +403,11 @@ internal sealed record RunArguments(
                     break;
                 case var arg when arg.StartsWith("--", StringComparison.Ordinal): throw new ArgumentException($"unknown option {arg}");
                 case var arg: tickets.Add(arg); break;
+            }
+
+            if (args[first] != "--cwd" && args[first].StartsWith("--", StringComparison.Ordinal))
+            {
+                given.AddRange(args[first..(i + 1)]);
             }
         }
 
@@ -331,6 +421,12 @@ internal sealed record RunArguments(
             throw new ArgumentException($"working directory does not exist: {workingDirectory}");
         }
 
-        return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools, continueRunId, note, mergeBase, reviewModel, agent, reviewAgent, timeLimit);
+        if (branch is not null && (tickets.Count > 1 || continueRunId is not null))
+        {
+            throw new ArgumentException("--branch names the branch of one new run: give one ticket, and not with --continue");
+        }
+
+        return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools, continueRunId, note, mergeBase, reviewModel, agent, reviewAgent, timeLimit, branch,
+            resumePaused && continueRunId is null ? throw new ArgumentException("--resume needs --continue <run-id>") : resumePaused) { Options = given };
     }
 }

@@ -116,6 +116,7 @@ public sealed class ClaudeStreamTranslatorTests
         var finished = Assert.IsType<RunFinished>(events.Last());
         Assert.Equal(RunOutcome.Failed, finished.Outcome);
         Assert.Equal("error_max_budget_usd", finished.Error);
+        Assert.Equal(PauseReasons.Budget, finished.Paused); // a limit was reached; Galley decides what that means
         Assert.True(translator.SawResult);
     }
 

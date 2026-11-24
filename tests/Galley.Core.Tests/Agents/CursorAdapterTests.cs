@@ -85,6 +85,49 @@ public sealed class CursorAdapterTests
     }
 
     [Fact]
+    public void The_assistant_on_cursor_gets_galleys_tools_and_reading_and_is_forbidden_to_write_or_run()
+    {
+        var adapter = new CursorAdapter(new CursorOptions());
+        var request = Request(@"C:\w") with { McpConfigPath = @"C:\w\mcp.json", ReadableDirectories = [@"C:\ppi", @"C:\p\web"], ResumeSessionId = "s-1" };
+
+        var args = adapter.BuildStartInfo(request, new CursorCommand("agent", [])).ArgumentList.ToList();
+        Assert.Equal(
+            ["-p", "--output-format", "stream-json", "--trust", "--workspace", @"C:\w", "--approve-mcps", "--add-dir", @"C:\ppi", "--add-dir", @"C:\p\web", "--resume", "s-1"],
+            args);
+        Assert.DoesNotContain("--mode", args); // ask mode would refuse Galley's request tools too
+
+        // The rules: every write and shell command refused, the MCP servers of the config allowed.
+        Assert.Equal(["Mcp(galley:*)"], AssistantRules.Allow("""{"mcpServers":{"galley":{"command":"galley","args":["mcp"]}}}"""));
+        Assert.Empty(AssistantRules.Allow("not json"));
+        var dir = Directory.CreateTempSubdirectory("galley-cursor").FullName;
+        using (PermissionsFile.Write(dir, ["Mcp(galley:*)"], AssistantRules.Deny))
+        using (PermissionsFile.Put(dir, "mcp.json", _ => "{}"))
+        {
+            var rules = File.ReadAllText(Path.Combine(dir, ".cursor", "cli.json"));
+            Assert.Contains("\"allow\":[\"Mcp(galley:*)\"]", rules);
+            Assert.Contains("\"deny\":[\"Write(**)\",\"Shell(*)\",\"Shell(**)\"]", rules);
+            Assert.True(File.Exists(Path.Combine(dir, ".cursor", "mcp.json")));
+        }
+
+        Assert.False(Directory.Exists(Path.Combine(dir, ".cursor")));
+
+        // The watch: tools that change things are known, and the projects count as inside for reading.
+        Assert.True(AssistantRules.Changes("Shell"));
+        Assert.True(AssistantRules.Changes("Edit"));
+        Assert.False(AssistantRules.Changes("Read"));
+        Assert.False(AssistantRules.Changes("propose_plan"));
+        var read = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["path"] = @"C:\ppi\main.go" });
+        var elsewhere = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["path"] = @"C:\ppix\main.go" });
+        Assert.Empty(Workspace.PathsOutside(read, @"C:\w", alsoInside: [@"C:\ppi"]));
+        Assert.Single(Workspace.PathsOutside(elsewhere, @"C:\w", alsoInside: [@"C:\ppi"]));
+        Assert.Single(Workspace.PathsOutside(read, @"C:\w"));
+
+        var prompt = CursorAdapter.BuildPrompt(request);
+        Assert.Contains(@"only these directories: C:\ppi, C:\p\web", prompt);
+        Assert.DoesNotContain("Work only inside the current directory", prompt);
+    }
+
+    [Fact]
     public void The_prompt_tells_the_agent_to_stay_in_the_worktree_and_carries_the_answer_schema()
     {
         var prompt = CursorAdapter.BuildPrompt(Request(@"C:\w") with { OutputSchema = """{"type":"object"}""" });

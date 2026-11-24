@@ -73,6 +73,27 @@ public sealed class ReviewActionsTests
     }
 
     [Fact]
+    public async Task A_run_started_from_a_branch_that_is_gone_from_github_goes_into_the_default_branch()
+    {
+        _github.GoneBranches.Add("fix/old"); // merged and deleted on GitHub; the project folder still had it checked out
+
+        await Actions.OpenPullRequestAsync(Item(Finished(baseBranch: "fix/old")));
+
+        Assert.Equal("trunk", _github.Opened.Single().Base);
+        var opened = Assert.Single(_log.Events.OfType<PullRequestOpened>());
+        Assert.Equal("trunk", opened.BaseBranch);
+
+        // From then on that is the run's base: merging the base in, comparing, the merge question.
+        var projection = new RunsProjection();
+        long sequence = 0;
+        projection.Apply(new StoredEvent(++sequence, new RunStarted { RunId = opened.RunId, TicketId = "T-1", TicketTitle = "t", Agent = "claude-code", WorkingDirectory = "/p" }));
+        projection.Apply(new StoredEvent(++sequence, new WorktreeCreated { RunId = opened.RunId, RepositoryRoot = "/p", Path = "/w", Branch = "galley/x", BaseRef = "HEAD", BaseCommit = "abc", BaseBranch = "fix/old" }));
+        Assert.Equal("fix/old", projection.Find(opened.RunId)?.BaseBranch);
+        projection.Apply(new StoredEvent(++sequence, opened));
+        Assert.Equal("trunk", projection.Find(opened.RunId)?.BaseBranch);
+    }
+
+    [Fact]
     public async Task A_project_without_a_github_repository_cannot_open_pull_requests()
     {
         _github.Repository = null;
@@ -153,6 +174,10 @@ public sealed class ReviewActionsTests
         public List<(int, string)> Closed { get; } = [];
 
         public Task<GitHubRepository?> RepositoryAsync(string repositoryRoot) => Task.FromResult(Repository);
+
+        public HashSet<string> GoneBranches { get; } = [];
+
+        public Task<bool> BranchExistsAsync(string repositoryRoot, string branch) => Task.FromResult(!GoneBranches.Contains(branch));
 
         public Task<string> PushAsync(string repositoryRoot, string branch)
         {

@@ -16,7 +16,8 @@ internal static class Workspace
     /// from it). Cursor's own notes about this workspace (its chat transcripts in
     /// <c>~/.cursor/projects/&lt;workspace&gt;</c>) are not the owner's files and count as inside.
     /// </summary>
-    public static IReadOnlyList<string> PathsOutside(string argumentsJson, string workspace, string? userHome = null)
+    /// <param name="alsoInside">Other directories that count as inside (what the Assistant may read).</param>
+    public static IReadOnlyList<string> PathsOutside(string argumentsJson, string workspace, string? userHome = null, IReadOnlyList<string>? alsoInside = null)
     {
         var outside = new List<string>();
         try
@@ -27,7 +28,7 @@ internal static class Workspace
                 return outside;
             }
 
-            var roots = new[] { Normalize(workspace), CursorProjectDirectory(workspace, userHome) };
+            string[] roots = [Normalize(workspace), CursorProjectDirectory(workspace, userHome), .. (alsoInside ?? []).Select(Normalize)];
             foreach (var key in PathKeys)
             {
                 if (doc.RootElement.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String

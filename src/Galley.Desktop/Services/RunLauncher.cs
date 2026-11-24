@@ -28,6 +28,15 @@ public sealed record LaunchRequest
 
     /// <summary>Merge the latest base branch into the run's branch first (PR conflicts).</summary>
     public bool MergeBase { get; init; }
+
+    /// <summary>The run to continue was paused by a limit: go on where it stopped instead of starting a new round.</summary>
+    public bool Resume { get; init; }
+
+    /// <summary>What the run starts from (e.g. "origin/main"); null = what is checked out in the project.</summary>
+    public string? BaseRef { get; init; }
+
+    /// <summary>The name the owner gave the ticket's branch; null = named by the project's pattern.</summary>
+    public string? Branch { get; init; }
 }
 
 /// <summary>Starts runs. The app never runs agents itself: it starts a <c>galley run</c> process.</summary>
@@ -39,6 +48,12 @@ public interface IRunLauncher
     /// </summary>
     void Start(LaunchRequest request, Action<string> onEarlyExit);
 
+    /// <summary>Starts galley with a command line recorded earlier (work that waited for the day's budget).</summary>
+    void StartArguments(string projectPath, IReadOnlyList<string> arguments, Action<string> onEarlyExit);
+
+    /// <summary>Starts <c>galley review</c>: a finished run is reviewed again, with a budget of its own.</summary>
+    void StartReview(ReviewLaunchRequest request, Action<string> onEarlyExit);
+
     /// <summary>Starts <c>galley retro</c> for a project in the background, like a run.</summary>
     void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit);
 
@@ -49,6 +64,23 @@ public interface IRunLauncher
     void StartAsk(AskLaunchRequest request, Action<string> onEarlyExit);
 }
 
+/// <summary>A review of a finished run, done again.</summary>
+public sealed record ReviewLaunchRequest
+{
+    public required string RunId { get; init; }
+    public required string ProjectPath { get; init; }
+    public required string Agent { get; init; }
+    public string? Model { get; init; }
+    public required decimal BudgetUsd { get; init; }
+
+    public IReadOnlyList<string> Arguments =>
+    [
+        "review", RunId, "--agent", Agent,
+        .. Model is null ? (string[])[] : ["--model", Model],
+        "--budget", BudgetUsd.ToString(CultureInfo.InvariantCulture),
+    ];
+}
+
 /// <summary>One message to the Assistant.</summary>
 public sealed record AskLaunchRequest
 {
@@ -56,10 +88,16 @@ public sealed record AskLaunchRequest
     public required string Message { get; init; }
     public string? Model { get; init; }
 
+    /// <summary>The agent the Assistant runs on; null = Claude Code.</summary>
+    public string? Agent { get; init; }
+
     public IReadOnlyList<string> Arguments =>
-        Model is null
-            ? ["ask", "--conversation", ConversationId, "--", Message]
-            : ["ask", "--conversation", ConversationId, "--model", Model, "--", Message];
+    [
+        "ask", "--conversation", ConversationId,
+        .. Agent is null ? (string[])[] : ["--agent", Agent],
+        .. Model is null ? (string[])[] : ["--model", Model],
+        "--", Message,
+    ];
 }
 
 /// <summary>Trying an instructions change (an R ticket) on earlier tickets.</summary>
@@ -102,6 +140,10 @@ public sealed class ProcessRunLauncher : IRunLauncher
         StartCli(request.ProjectPath, BuildArguments(request),
             () => onEarlyExit($"galley run could not start {Path.GetFileName(request.TicketPath)} (exit code 2). Try the same command in a terminal to see why."));
 
+    public void StartReview(ReviewLaunchRequest request, Action<string> onEarlyExit) =>
+        StartCli(request.ProjectPath, request.Arguments,
+            () => onEarlyExit($"galley review could not start for {request.RunId} (exit code 2). Try the same command in a terminal to see why."));
+
     public void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, request.Arguments,
             () => onEarlyExit("galley retro could not start (exit code 2). Try the same command in a terminal to see why."));
@@ -113,6 +155,10 @@ public sealed class ProcessRunLauncher : IRunLauncher
     public void StartEvaluation(EvaluationLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, request.Arguments,
             () => onEarlyExit($"galley evaluate could not start {request.TicketId} (exit code 2). Try the same command in a terminal to see why."));
+
+    public void StartArguments(string projectPath, IReadOnlyList<string> arguments, Action<string> onEarlyExit) =>
+        StartCli(projectPath, arguments,
+            () => onEarlyExit($"galley {arguments.FirstOrDefault()} could not start (exit code 2). Try the same command in a terminal to see why."));
 
     private static void StartCli(string workingDirectory, IEnumerable<string> arguments, Action onBadStart)
     {
@@ -153,6 +199,16 @@ public sealed class ProcessRunLauncher : IRunLauncher
             "--budget", request.BudgetUsd.ToString(CultureInfo.InvariantCulture),
         };
 
+        if (!string.IsNullOrWhiteSpace(request.BaseRef))
+        {
+            args.AddRange(["--base", request.BaseRef]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Branch) && request.ContinueRunId is null)
+        {
+            args.AddRange(["--branch", request.Branch]);
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Agent))
         {
             args.AddRange(["--agent", request.Agent]);
@@ -184,6 +240,11 @@ public sealed class ProcessRunLauncher : IRunLauncher
             if (!string.IsNullOrWhiteSpace(request.Note))
             {
                 args.AddRange(["--note", request.Note.Trim()]);
+            }
+
+            if (request.Resume)
+            {
+                args.Add("--resume");
             }
 
             if (request.MergeBase)

@@ -9,7 +9,10 @@ namespace Galley.Core.Git;
 /// </summary>
 public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
 {
-    public async Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, CancellationToken cancellationToken = default)
+    public Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, CancellationToken cancellationToken = default) =>
+        CreateAsync(runId, repositoryPath, baseRef, choice: null, cancellationToken);
+
+    public async Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, BranchChoice? choice, CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(repositoryPath))
         {
@@ -23,11 +26,17 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
         }
 
         root = Path.GetFullPath(root);
+        if (baseRef is not null && baseRef.StartsWith(RemotePrefix, StringComparison.Ordinal))
+        {
+            // Based on what is on GitHub now (e.g. a ticket that waited for others to be merged there): bring it in first.
+            await GitCli.TryRunAsync(root, "fetch", "--quiet", "origin", baseRef[RemotePrefix.Length..]);
+        }
+
         var baseName = baseRef ?? "HEAD";
         var baseCommit = await GitCli.RunAsync(root, "rev-parse", "--verify", baseName + "^{commit}");
 
         var safeRunId = Safe(runId);
-        var branch = "galley/" + safeRunId;
+        var branch = choice is null ? "galley/" + safeRunId : await FreeBranchAsync(root, choice);
         var path = Path.Combine(worktreesRoot, Safe(Path.GetFileName(root)), safeRunId);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
@@ -87,8 +96,46 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
             line.StartsWith("<<<<<<< ", StringComparison.Ordinal) || line.StartsWith(">>>>>>> ", StringComparison.Ordinal));
 
     /// <summary>The branch name behind a ref ("HEAD" → the checked-out branch); null for a detached commit.</summary>
+    private const string RemotePrefix = "origin/";
+
+    /// <summary>The chosen name when it is free; a generated name gets a number until it is. Taken = a local branch or one known on origin.</summary>
+    private static async Task<string> FreeBranchAsync(string root, BranchChoice choice)
+    {
+        if (choice.Name.Length == 0 || (await GitCli.TryRunAsync(root, "check-ref-format", "--branch", choice.Name)).ExitCode != 0)
+        {
+            throw new GitException($"'{choice.Name}' is not a valid branch name.");
+        }
+
+        async Task<bool> TakenAsync(string name) =>
+            (await GitCli.TryRunAsync(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + name)).ExitCode == 0
+            || (await GitCli.TryRunAsync(root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + name)).ExitCode == 0;
+
+        if (!await TakenAsync(choice.Name))
+        {
+            return choice.Name;
+        }
+
+        if (choice.Exact)
+        {
+            throw new GitException($"The branch '{choice.Name}' already exists. Choose another name for this ticket's branch.");
+        }
+
+        for (var n = 2; ; n++)
+        {
+            if (!await TakenAsync($"{choice.Name}-{n}"))
+            {
+                return $"{choice.Name}-{n}";
+            }
+        }
+    }
+
     private static async Task<string?> BranchNameAsync(string root, string? baseRef)
     {
+        if (baseRef is not null && baseRef.StartsWith(RemotePrefix, StringComparison.Ordinal))
+        {
+            return baseRef[RemotePrefix.Length..]; // the branch itself, as pull requests name it
+        }
+
         var (exitCode, name, _) = await GitCli.TryRunAsync(root, "rev-parse", "--abbrev-ref", baseRef ?? "HEAD");
         return exitCode == 0 && name.Length > 0 && name != "HEAD" ? name : null;
     }

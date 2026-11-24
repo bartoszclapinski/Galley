@@ -300,7 +300,7 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task With_the_daily_budget_used_up_no_path_starts_paid_work_or_records_a_send_back()
+    public async Task With_the_daily_budget_used_up_no_path_starts_paid_work_and_a_held_round_is_sent_back_only_when_it_starts()
     {
         Tickets(Api, "T-1", "T-2", "R-001");
         Run("o1", Api, "T-1", RunOutcome.Completed, cost: 0.02m);
@@ -325,7 +325,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.RefreshAsync();
         int SentBack() => _log.Events.Count(e => e.Event is TicketDecided { Decision: TicketDecision.SentBack });
 
-        // The Assistant's requests, approved by the owner: refused, and nothing is recorded as sent back.
+        // The Assistant's requests, approved by the owner: they wait like anything he asks for himself, and nothing is recorded as sent back.
         var waiting = vm.SelectedProject.Rows.Where(r => r.IsRequestRow).Select(r => r.Request!).ToList();
         Assert.Equal(2, waiting.Count);
         foreach (var request in waiting)
@@ -334,26 +334,48 @@ public sealed class MainWindowViewModelTests : IDisposable
         }
 
         Assert.Contains("budget", vm.StatusText);
+        var decided = _log.Events.Select(e => e.Event).OfType<AssistantRequestDecided>().ToList();
+        Assert.Equal(2, decided.Count); // approved: the requests do not ask again
+        Assert.All(decided, d => Assert.Contains("waits", d.Outcome));
 
-        // Update with base is a new round like any other.
+        // Update with base is a new round like any other; a round of T-2 waits already, so it is not queued twice.
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.IsTicket && r.TicketId == "T-2");
         await vm.RefreshAsync();
-        Assert.False(vm.CanUpdateWithBase);
+        Assert.True(vm.CanUpdateWithBase);
         await vm.UpdateWithBaseCommand.ExecuteAsync(null);
         await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.Contains("already waits", vm.StatusText);
 
-        // An evaluation repeats runs, with reviews.
+        // An evaluation repeats runs, with reviews: it waits too.
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "R-001");
         await vm.RefreshAsync();
-        Assert.False(vm.CanEvaluate);
-        Assert.Contains("budget", vm.EvaluationBlockedReason);
+        Assert.True(vm.CanEvaluate);
         await vm.EvaluateCommand.ExecuteAsync(null);
         await vm.ConfirmCommand.ExecuteAsync(null);
 
         Assert.Empty(_launcher.Started);
         Assert.Empty(_launcher.Retros);
         Assert.Empty(_launcher.Evaluations);
-        Assert.Equal(0, SentBack());
+        Assert.Empty(_launcher.Raw);
+        Assert.Equal(0, SentBack()); // a round that has not started was not sent back
+        var held = _log.Events.Select(e => e.Event).OfType<WorkHeld>().ToList();
+        Assert.Equal([("round", "assistant"), ("retro", "assistant"), ("evaluation", "desktop")], held.Select(h => (h.Kind, h.HeldBy)));
+        Assert.Equal((true, "again"), (held[0].SendBack, held[0].Note));
+        Assert.Equal("Resume paused · 3", vm.ResumePausedText);
+        Assert.False(vm.CanResumePaused);
+
+        // The owner raises the day's budget and resumes: all start, and only now is the round recorded as sent back.
+        vm.DailyBudgetText = "100";
+        await vm.SetDailyBudgetCommand.ExecuteAsync(null);
+        Assert.Empty(_launcher.Raw);
+        await vm.ResumePausedCommand.ExecuteAsync(null);
+
+        Assert.Equal(["run", "retro", "evaluate"], _launcher.Raw.Select(a => a[0]));
+        Assert.Contains("--continue", _launcher.Raw[0]);
+        Assert.Contains("again", _launcher.Raw[0]);
+        Assert.Equal(1, SentBack());
+        Assert.Equal("assistant", _log.Events.Select(e => e.Event).OfType<TicketDecided>().Single(d => d.Decision == TicketDecision.SentBack).DecidedBy);
+        Assert.False(vm.HasPaused);
     }
 
     [Fact]
@@ -365,10 +387,10 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.SelectedProject = vm.Projects[0];
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-2");
 
-        Assert.False(vm.CanStart);
-        Assert.Contains("$9.00 held by work in progress", vm.StartBlockedReason);
+        Assert.Contains("$9.00 held by work in progress", vm.StartHoldNote); // it would wait, not start
 
         vm.StartBudget = "1,00"; // one dollar, typed with a comma: now it fits
+        Assert.Null(vm.StartHoldNote);
         Assert.True(vm.CanStart);
         vm.StartRunCommand.Execute(null);
         Assert.Equal(1.00m, Assert.Single(_launcher.Started).BudgetUsd);
@@ -480,10 +502,13 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.SendBackCommand.ExecuteAsync(null);
 
         Assert.Contains("Could not start it", vm.StatusText);
+        Assert.Contains("Could not start it", vm.ActionError); // said next to the buttons too, not only in the status bar
+        Assert.True(vm.HasActionError);
         Assert.DoesNotContain(_log.Events, e => e.Event is TicketDecided);
 
         _launcher.StartFails = null;
         await vm.SendBackCommand.ExecuteAsync(null);
+        Assert.Null(vm.ActionError); // the next thing he does clears it
         Assert.Single(_launcher.Started);
         Assert.Single(_log.Events, e => e.Event is TicketDecided { Decision: TicketDecision.SentBack });
     }
@@ -575,6 +600,113 @@ public sealed class MainWindowViewModelTests : IDisposable
         ],
     };
 
+    [Fact]
+    public async Task A_refresh_with_nothing_new_leaves_the_open_row_as_it_is()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-001");
+        Run("r1", Api, "T-001", RunOutcome.Completed, cost: 1m);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+        var row = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-001");
+        vm.ExpandRowCommand.Execute(row);
+        await vm.RefreshAsync();
+
+        // Menus and lists in the open row close when anything above them disappears, even for a moment.
+        var flips = new List<string>();
+        string State() => $"{vm.IsSelectedFinished} {vm.IsSelectedPlanned} {vm.IsSelectedRunning} {vm.HasDecisions} {vm.SelectedRun?.RunId} {vm.TicketRuns.Count} {vm.SelectedRow?.IsExpandedTicket} {ReferenceEquals(vm.SelectedRow, row)} {vm.AuthorModel.Models.Count}";
+        var before = State();
+        Assert.StartsWith("True False False True r1 1 True True", before);
+        vm.PropertyChanged += (_, e) => { if (State() != before) { flips.Add(e.PropertyName + ": " + State()); } };
+        row.PropertyChanged += (_, e) => { if (State() != before) { flips.Add("row " + e.PropertyName + ": " + State()); } };
+        vm.TicketRuns.CollectionChanged += (_, e) => flips.Add("TicketRuns " + e.Action);
+        vm.AuthorModel.Models.CollectionChanged += (_, e) => flips.Add("AuthorModel.Models " + e.Action);
+        vm.AuthorModel.Efforts.CollectionChanged += (_, e) => flips.Add("AuthorModel.Efforts " + e.Action);
+        vm.SelectedProject.Rows.CollectionChanged += (_, e) => flips.Add("Rows " + e.Action);
+
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+
+        Assert.Empty(flips);
+    }
+
+    [Fact]
+    public async Task A_run_whose_review_ran_out_of_budget_can_be_reviewed_again_with_a_budget_of_its_own()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-001");
+        // Round 1 had the plan's budget; round 2 was sent back with the project's usual one, and its reviewer got what was left.
+        _log.Add(new RunStarted { RunId = "r1", OccurredAt = _now, TicketId = "T-001", TicketTitle = "t", Agent = "claude-code", WorkingDirectory = Api, BudgetUsd = 4m });
+        _log.Add(new RunFinished { RunId = "r1", OccurredAt = _now, Outcome = RunOutcome.Completed });
+        _now = _now.AddMinutes(5);
+        Run("r2", Api, "T-001", RunOutcome.Completed, cost: 0.72m);
+        _log.Add(new ReviewFinished { RunId = "r2", OccurredAt = _now, Agent = "claude-code", Model = "claude-fable-5-2", CostUsd = 0.29m, Error = "error_max_budget_usd" });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-001");
+        await vm.RefreshAsync();
+
+        Assert.Contains("ran out of budget after $0.29", vm.ReviewText);
+        Assert.Equal("4.00", vm.StartBudget); // the ticket's own budget, not the project's $1.00
+        Assert.True(vm.CanReviewAgain);
+
+        // 0 is "whatever is left of today's budget" (10 here, 1.01 spent): a limit all the same, never "no limit".
+        vm.StartBudget = "0";
+        Assert.Null(vm.SendBackBlockedReason);
+        vm.StartBudget = "nonsense";
+        Assert.Contains("or 0 for what is left of today's budget", vm.SendBackBlockedReason);
+        vm.StartBudget = "25";
+        Assert.Null(vm.SendBackBlockedReason); // more than the day has left does not block: the round would wait
+        Assert.Contains("does not cover", vm.StartHoldNote);
+
+        vm.StartBudget = "1.50";
+        vm.ReviewAgainCommand.Execute(null);
+
+        var asked = Assert.Single(_launcher.Reviews);
+        Assert.Equal(("r2", "claude-code", 1.5m), (asked.RunId, asked.Agent, asked.BudgetUsd));
+        Assert.Equal(["review", "r2", "--agent", "claude-code", "--budget", "1.50"], asked.Arguments);
+        Assert.False(vm.CanReviewAgain); // on its way: not asked for twice
+        Assert.NotNull(vm.ReviewAgainText);
+
+        // The new review arrives: it is the run's review now, and nothing is left to do again.
+        _now = _now.AddMinutes(1);
+        _log.Add(new ReviewFinished { RunId = "r2", OccurredAt = _now, Agent = "claude-code", Model = "claude-fable-5-2", CostUsd = 0.9m, Summary = "Fine." });
+        await vm.RefreshAsync();
+        Assert.StartsWith("Review by claude-fable-5-2", vm.ReviewText);
+        Assert.False(vm.CanReviewAgain);
+        Assert.Null(vm.ReviewAgainText);
+    }
+
+    [Fact]
+    public async Task A_run_started_with_budget_zero_takes_what_is_left_of_the_day_without_holding_it_back()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+
+        vm.StartBudget = "0";
+        Assert.Null(vm.StartBlockedReason);
+        vm.StartRunCommand.Execute(null);
+
+        // The command line works out the amount when the run starts and records no sum held for it.
+        var started = Assert.Single(_launcher.Started);
+        Assert.Equal(0m, started.BudgetUsd);
+        var args = Galley.Desktop.Services.ProcessRunLauncher.BuildArguments(started);
+        Assert.Equal("0", args[args.ToList().IndexOf("--budget") + 1]);
+
+        // In the log such a run has no budget of its own, so nothing of the day is held back for it.
+        _log.Add(new RunStarted { RunId = "open", OccurredAt = _now, TicketId = "T-1", TicketTitle = "t", Agent = "claude-code", WorkingDirectory = Api, BudgetUsd = null });
+        var (_, reserved) = DailyBudget.Today(
+            [new RunSummary { RunId = "open", TicketId = "T-1", TicketTitle = "t", Agent = "claude-code", WorkingDirectory = Api, StartedAt = _now, Status = RunStatus.Running }],
+            [], _now, TimeZoneInfo.Utc, _ => true);
+        Assert.Equal(0m, reserved);
+    }
+
     private void Merge(string runId, string project, string ticket, decimal cost = 0)
     {
         Run(runId, project, ticket, RunOutcome.Completed, cost);
@@ -582,7 +714,7 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task A_plan_waits_for_one_approval_then_its_tickets_are_created_and_started_in_order()
+    public async Task A_plan_waits_for_approval_and_for_its_start_then_its_tickets_are_started_in_order()
     {
         Directory.CreateDirectory(Api);
         _now = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -595,13 +727,30 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal(("plan", "Plan: Export invoices", "plan to approve"), (row.TicketId, row.Title, row.StateText));
         var card = Assert.Single(vm.PendingPlans);
         Assert.Equal(["starts at once", "starts at once", "after api, ui"], card.Tickets.Select(t => t.After));
-        Assert.Equal(("claude-code · claude-opus-5-5@high", "review: claude-fable-5-2", "$3.00"), (card.Tickets[0].Who, card.Tickets[0].Review, card.Tickets[0].Budget));
-        Assert.Equal(("cursor · composer-2.5", "no review"), (card.Tickets[1].Who, card.Tickets[1].Review));
+        Assert.Equal("claude-code · claude-opus-5-5@high · review: claude-fable-5-2 · $3.00", card.Tickets[0].Settings);
+        Assert.Equal("cursor · composer-2.5 · no review · $2.00", card.Tickets[1].Settings);
+        Assert.Equal("claude-code · claude-sonnet-5-5 · review: opus · $1.00", card.Tickets[2].Settings); // the project's model and budget
+        Assert.Same(card, row.PlanProposal); // one card: what he changes in the opened plan is what he approves
+
+        // The models, the review and the budgets are his to change before approving.
+        card.Tickets[1].Model.Agent = "claude-code"; // the agent too: Cursor's model goes with it
+        Assert.Equal("claude-code · no review · $2.00", card.Tickets[1].Settings);
+        card.Tickets[1].Model.Agent = "cursor";
+        card.Tickets[1].Model.Model = "composer-2.5";
+        card.Tickets[2].Model.Model = "claude-opus-5-5";
+        card.Tickets[2].Model.Effort = "high";
+        card.Tickets[2].Review.Model = "off";
+        card.Tickets[2].BudgetText = "1,50";
+        card.BudgetText = "10";
+        Assert.Equal("claude-code · claude-opus-5-5@high · no review · $1.50", card.Tickets[2].Settings);
+        Assert.Equal("3 tickets · their budgets add up to $6.50 · up to 3 runs at once", card.TicketTotals);
+        await vm.RefreshAsync();
+        Assert.Same(card, vm.PendingPlans.Single()); // a refresh keeps his changes
         Assert.Equal("Assistant · 1", vm.AssistantButtonText);
         Assert.Empty(_launcher.Started);
         Assert.False(vm.HasPlan);
 
-        // Approved once: the tickets are written, and the two that wait for nothing start with the plan's settings.
+        // Approved: the tickets are written and nothing runs. Started: the two that wait for nothing start with the plan's settings.
         Tickets(Api, "T-001", "T-002", "T-003"); // what the backlog will read back
         await vm.ApprovePlanCommand.ExecuteAsync(card);
 
@@ -610,6 +759,15 @@ public sealed class MainWindowViewModelTests : IDisposable
         var decided = Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkPlanDecided>());
         Assert.Equal(("T-001", "T-002", "T-003"), (decided.TicketIds["api"], decided.TicketIds["ui"], decided.TicketIds["docs"]));
         Assert.Empty(vm.PendingPlans);
+        await vm.RefreshAsync();
+        Assert.Empty(_launcher.Started);
+        Assert.True(vm.PlanWaitsForStart);
+        Assert.Contains("not started · Start plan starts: T-001, T-002", vm.PlanNextText);
+        Assert.Equal("plan · starts when you start the plan", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-001").PlanNote);
+
+        await vm.StartPlanCommand.ExecuteAsync(null);
+        Assert.False(vm.PlanWaitsForStart);
+        Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkPlanStarted>());
         Assert.Equal(
             [("T-001", "claude-code", "claude-opus-5-5@high", "claude-fable-5-2", 3m), ("T-002", "cursor", "composer-2.5", "off", 2m)],
             _launcher.Started.Select(r => (Path.GetFileNameWithoutExtension(r.TicketPath), r.Agent!, r.Model!, r.ReviewModel!, r.BudgetUsd)));
@@ -621,7 +779,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         // The plan's strip tells where it stands; the dependent ticket's row says what it waits for.
         Assert.True(vm.HasPlan);
         Assert.Equal("Export invoices", vm.PlanTitle);
-        Assert.StartsWith("0 of 3 merged · $0.00 of $9.00 spent", vm.PlanProgressText);
+        Assert.StartsWith("0 of 3 merged · $0.00 of $10.00 spent", vm.PlanProgressText);
         Assert.Equal("plan · waits for T-001, T-002", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-003").PlanNote);
 
         // One merged, one only finished: the dependent ticket still waits. Both merged: it starts.
@@ -631,17 +789,112 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.RefreshAsync();
         Assert.Equal(2, _launcher.Started.Count);
         Assert.Contains("waits for you: T-002", vm.PlanNextText);
-        Assert.StartsWith("1 of 3 merged · $1.50 of $9.00 spent", vm.PlanProgressText);
+        Assert.StartsWith("1 of 3 merged · $1.50 of $10.00 spent", vm.PlanProgressText);
 
         _log.Add(new TicketDecided { RunId = "r2", OccurredAt = _now, TicketId = "T-002", Decision = TicketDecision.Merged, DecidedBy = "desktop" });
         await vm.RefreshAsync();
-        Assert.Equal(("T-003", 1m), (Path.GetFileNameWithoutExtension(_launcher.Started[^1].TicketPath), _launcher.Started[^1].BudgetUsd));
+        Assert.Equal(("T-003", "claude-opus-5-5@high", "off", 1.5m),
+            (Path.GetFileNameWithoutExtension(_launcher.Started[^1].TicketPath), _launcher.Started[^1].Model, _launcher.Started[^1].ReviewModel, _launcher.Started[^1].BudgetUsd));
         Assert.Equal(3, _launcher.Started.Count);
 
         // Everything merged: the plan is over and its strip goes away.
         Merge("r3", Api, "T-003");
         await vm.RefreshAsync();
         Assert.False(vm.HasPlan);
+    }
+
+    [Fact]
+    public async Task A_plan_ticket_the_days_budget_does_not_cover_waits_for_resume_paused_and_never_starts_by_itself()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        _log.Add(PlanFor(Api, parallel: 1));
+        Tickets(Api, "T-001", "T-002", "T-003");
+        Run("spent", Web, "T-9", RunOutcome.Completed, cost: 9.50m); // today's budget is 10
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, BudgetUsd = 1m });
+        vm.SelectedProject = vm.Projects[0];
+        IEnumerable<WorkHeld> Held() => _log.Events.Select(e => e.Event).OfType<WorkHeld>();
+
+        await vm.ApprovePlanCommand.ExecuteAsync(vm.PendingPlans.Single());
+        await vm.StartPlanCommand.ExecuteAsync(null);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+
+        Assert.Empty(_launcher.Started);
+        var held = Assert.Single(Held()); // queued once, however often the app refreshes
+        Assert.Equal(("run", "T-001", "plan"), (held.Kind, held.TicketId, held.HeldBy));
+        Assert.Contains("stopped: ", vm.PlanNextText);
+        Assert.Contains("Resume paused goes on", vm.PlanNextText);
+        Assert.Equal("Resume paused · 1", vm.ResumePausedText);
+        Assert.False(vm.HasHeld); // a plan's ticket is not discarded from the queue: the plan is cancelled instead
+
+        // A bigger budget alone starts nothing, not even the plan: the owner's click does.
+        vm.DailyBudgetText = "40";
+        await vm.SetDailyBudgetCommand.ExecuteAsync(null);
+        await vm.RefreshAsync();
+        Assert.Empty(_launcher.Started);
+        Assert.Empty(_launcher.Raw);
+
+        await vm.ResumePausedCommand.ExecuteAsync(null);
+        Assert.Equal(held.Arguments, Assert.Single(_launcher.Raw));
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Empty(_launcher.Started); // its run is on the way: the plan does not start it again
+        Assert.Single(Held());
+        Assert.False(vm.HasPaused);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_plan_takes_its_waiting_ticket_out_of_the_queue()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        _log.Add(PlanFor(Api, parallel: 1));
+        Tickets(Api, "T-001", "T-002", "T-003");
+        Run("spent", Web, "T-9", RunOutcome.Completed, cost: 9.50m);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, BudgetUsd = 1m });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.ApprovePlanCommand.ExecuteAsync(vm.PendingPlans.Single());
+        await vm.StartPlanCommand.ExecuteAsync(null);
+        await vm.RefreshAsync();
+        Assert.True(vm.HasPaused);
+
+        await vm.CancelPlanCommand.ExecuteAsync(null);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        await vm.RefreshAsync();
+
+        Assert.False(vm.HasPaused);
+        Assert.False(Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkReleased>()).Started);
+        Assert.Empty(_launcher.Raw);
+        Assert.Empty(_launcher.Started);
+    }
+
+    [Fact]
+    public async Task A_review_again_the_days_budget_does_not_cover_waits()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-001");
+        Run("r2", Api, "T-001", RunOutcome.Completed, cost: 0.72m);
+        _log.Add(new ReviewFinished { RunId = "r2", OccurredAt = _now, Agent = "claude-code", Model = "claude-fable-5-2", CostUsd = 0.29m, Error = "error_max_budget_usd" });
+        Run("spent", Web, "T-9", RunOutcome.Completed, cost: 8.50m); // 0.49 is left of today's 10
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-001");
+        await vm.RefreshAsync();
+
+        vm.StartBudget = "1.50";
+        await vm.ReviewAgainCommand.ExecuteAsync(null);
+
+        Assert.Empty(_launcher.Reviews);
+        var held = Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkHeld>());
+        Assert.Equal(("review", "T-001", 1.50m), (held.Kind, held.TicketId, held.PlannedUsd));
+
+        vm.DailyBudgetText = "20";
+        await vm.SetDailyBudgetCommand.ExecuteAsync(null);
+        await vm.ResumePausedCommand.ExecuteAsync(null);
+
+        Assert.Equal(["review", "r2"], Assert.Single(_launcher.Raw).Take(2));
     }
 
     [Fact]
@@ -655,6 +908,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.SelectedProject = vm.Projects[0];
 
         await vm.ApprovePlanCommand.ExecuteAsync(vm.PendingPlans.Single());
+        await vm.StartPlanCommand.ExecuteAsync(null);
         Assert.Equal(["T-001"], _launcher.Started.Select(r => Path.GetFileNameWithoutExtension(r.TicketPath))); // one run at a time
 
         // T-001 cost more than planned: what is left of the plan's budget (6 - 4.50) does not cover T-002 (2).
@@ -823,7 +1077,83 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Run_is_refused_when_the_daily_budget_is_used_up()
+    public async Task Without_a_daily_budget_nothing_is_held_and_a_run_with_budget_zero_has_no_limit()
+    {
+        Tickets(Api, "T-1", "T-2");
+        Run("r", Api, "T-2", RunOutcome.Completed, cost: 250m);
+        await new GalleyConfig().WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
+        var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, isHostAlive: _ => true,
+            loadTickets: path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []),
+            now: () => _now, launcher: _launcher, pullRequests: _github, openUrl: _opened.Add);
+        await vm.RefreshAsync();
+        vm.SelectedProject = vm.Projects[0];
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+
+        Assert.Equal("today · no daily limit", vm.Budget);
+        Assert.False(vm.IsOverBudget);
+        Assert.True(vm.CanStart); // $250 spent today holds nothing back
+
+        vm.StartBudget = "0";
+        Assert.True(vm.CanStart);
+        vm.StartRunCommand.Execute(null);
+        Assert.Equal(0m, Assert.Single(_launcher.Started).BudgetUsd); // galley run --budget 0: no limit
+    }
+
+    private void Paused(string runId, string ticket, string reason, decimal cost, decimal? budget = null)
+    {
+        _log.Add(new RunStarted { RunId = runId, OccurredAt = _now, TicketId = ticket, TicketTitle = "Run " + ticket, Agent = "claude-code", Model = "sonnet", WorkingDirectory = Api, BudgetUsd = budget });
+        _log.Add(new WorktreeCreated { RunId = runId, OccurredAt = _now, RepositoryRoot = Api, Path = $"/wt/{runId}", Branch = "galley/" + runId, BaseRef = "HEAD", BaseCommit = "b" });
+        _log.Add(new AgentSessionStarted { RunId = runId, OccurredAt = _now, SessionId = "s-" + runId });
+        _log.Add(new UsageReported { RunId = runId, OccurredAt = _now, CostUsd = cost });
+        _log.Add(new RunFinished { RunId = runId, OccurredAt = _now, Outcome = RunOutcome.Stopped, Paused = reason, Error = "Paused: a limit is reached; the work so far is committed." });
+    }
+
+    [Fact]
+    public async Task Paused_runs_wait_for_the_owner_and_resume_where_they_stopped_on_his_click()
+    {
+        Tickets(Api, "T-1", "T-2", "T-3");
+        Paused("p1", "T-1", PauseReasons.RunBudget, cost: 1m, budget: 1m);
+        Paused("p2", "T-2", PauseReasons.TimeLimit, cost: 0.5m);
+        Run("s", Api, "T-3", RunOutcome.Stopped); // stopped by the owner: not paused, not resumed
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Allow = ["Bash(npm test:*)"] });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+
+        Assert.Equal("paused", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1").StateText);
+        Assert.Equal("stopped", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-3").StateText);
+        Assert.True(vm.HasPaused);
+        Assert.Equal("Resume paused · 2", vm.ResumePausedText);
+        Assert.Empty(_launcher.Started); // nothing resumes by itself
+
+        vm.ResumePausedCommand.Execute(null);
+
+        Assert.Equal(["p1", "p2"], _launcher.Started.Select(s => s.ContinueRunId).Order());
+        Assert.All(_launcher.Started, s => Assert.True(s.Resume));
+        var first = _launcher.Started.Single(s => s.ContinueRunId == "p1");
+        Assert.Equal(("claude-code", "sonnet", 1m), (first.Agent, first.Model, first.BudgetUsd));
+        Assert.Equal(0m, _launcher.Started.Single(s => s.ContinueRunId == "p2").BudgetUsd); // none of its own
+        Assert.Contains("--resume", ProcessRunLauncher.BuildArguments(first));
+    }
+
+    [Fact]
+    public async Task Paused_runs_do_not_resume_while_the_days_budget_does_not_cover_them()
+    {
+        Tickets(Api, "T-1", "T-2");
+        Paused("p1", "T-1", PauseReasons.DailyBudget, cost: 4m);
+        Run("r", Api, "T-2", RunOutcome.Completed, cost: 6m); // the day's $10 is spent
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+
+        Assert.True(vm.HasPaused);
+        Assert.False(vm.CanResumePaused);
+        Assert.Contains("Nothing is left of today's budget", vm.ResumeBlockedReason);
+        vm.ResumePausedCommand.Execute(null);
+        Assert.Empty(_launcher.Started);
+    }
+
+    [Fact]
+    public async Task A_run_the_daily_budget_does_not_cover_waits_and_starts_when_the_owner_resumes_it()
     {
         Tickets(Api, "T-1", "T-2");
         Run("r", Api, "T-2", RunOutcome.Completed, cost: 10m);
@@ -831,9 +1161,55 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.SelectedProject = vm.Projects[0];
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
 
-        Assert.False(vm.CanStart);
-        Assert.Contains("budget", vm.StartBlockedReason);
-        vm.StartRunCommand.Execute(null);
+        Assert.True(vm.CanStart); // not refused
+        Assert.Contains("budget", vm.StartHoldNote);
+        await vm.StartRunCommand.ExecuteAsync(null);
+
+        Assert.Empty(_launcher.Started); // and not started: it waits
+        var held = Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkHeld>());
+        Assert.Equal(("run", "T-1", 1.00m), (held.Kind, held.TicketId, held.PlannedUsd));
+        Assert.Equal("waits · budget", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1").StateText);
+        Assert.Equal("Resume paused · 1", vm.ResumePausedText);
+        Assert.False(vm.CanResumePaused); // the day's budget still does not cover it
+        Assert.Contains("budget", vm.ResumeBlockedReason);
+
+        await vm.StartRunCommand.ExecuteAsync(null); // asked twice: queued once
+        Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkHeld>());
+        await vm.ResumePausedCommand.ExecuteAsync(null);
+        Assert.Empty(_launcher.Raw);
+
+        vm.DailyBudgetText = "30";
+        await vm.SetDailyBudgetCommand.ExecuteAsync(null);
+        Assert.True(vm.CanResumePaused);
+        Assert.Empty(_launcher.Raw); // a bigger budget alone starts nothing: only the owner's click does
+
+        await vm.ResumePausedCommand.ExecuteAsync(null);
+
+        var started = Assert.Single(_launcher.Raw);
+        Assert.Equal(held.Arguments, started);
+        Assert.Equal("run", started[0]);
+        Assert.Contains($"{Api}/.galley/tickets/T-1.md", started);
+        Assert.True(Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkReleased>()).Started);
+        Assert.False(vm.HasPaused);
+        Assert.Equal("planned", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1").StateText);
+    }
+
+    [Fact]
+    public async Task Waiting_work_can_be_discarded_without_starting_it()
+    {
+        Tickets(Api, "T-1", "T-2");
+        Run("r", Api, "T-2", RunOutcome.Completed, cost: 10m);
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+        await vm.StartRunCommand.ExecuteAsync(null);
+        Assert.True(vm.HasHeld);
+
+        await vm.DiscardHeldCommand.ExecuteAsync(null);
+
+        Assert.False(vm.HasHeld);
+        Assert.False(Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkReleased>()).Started);
+        Assert.Empty(_launcher.Raw);
         Assert.Empty(_launcher.Started);
     }
 
@@ -850,7 +1226,7 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
         vm.StartBudget = "lots";
-        Assert.Contains("positive amount", vm.StartBlockedReason);
+Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     }
 
     [Fact]
@@ -1247,9 +1623,9 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal("cursor", args[args.IndexOf("--agent") + 1]);
         Assert.Equal("cursor", args[args.IndexOf("--review-agent") + 1]);
 
-        vm.StartReviewAgent = "claude-code"; // a Claude reviewer spends USD again
-        Assert.False(vm.CanStart);
-        Assert.Contains("budget", vm.StartBlockedReason);
+        Assert.Null(vm.StartHoldNote);
+        vm.StartReviewAgent = "claude-code"; // a Claude reviewer spends USD again: this run would wait for the budget
+        Assert.Contains("budget", vm.StartHoldNote);
     }
 
     [Fact]
@@ -1531,6 +1907,9 @@ public sealed class MainWindowViewModelTests : IDisposable
     private sealed class FakeLauncher : IRunLauncher
     {
         public List<LaunchRequest> Started { get; } = [];
+        public List<ReviewLaunchRequest> Reviews { get; } = [];
+
+        public void StartReview(ReviewLaunchRequest request, Action<string> onEarlyExit) => Reviews.Add(request);
 
         /// <summary>Set to make starting a run fail, as when galley.exe is missing.</summary>
         public Exception? StartFails { get; set; }
@@ -1546,6 +1925,11 @@ public sealed class MainWindowViewModelTests : IDisposable
         }
 
         public List<RetroLaunchRequest> Retros { get; } = [];
+
+        /// <summary>Command lines started as recorded (work that waited for the budget).</summary>
+        public List<IReadOnlyList<string>> Raw { get; } = [];
+
+        public void StartArguments(string projectPath, IReadOnlyList<string> arguments, Action<string> onEarlyExit) => Raw.Add(arguments);
 
         public void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit) => Retros.Add(request);
 

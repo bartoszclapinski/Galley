@@ -29,6 +29,7 @@ public static class EventFormatter
         AgentMessage m => Indent(m.Text),
         UsageReported u => $"  {Seconds(u.DurationMs)} | {u.Turns} turns | tokens in {Compact(u.InputTokens)} out {Compact(u.OutputTokens)} cache {Compact(u.CacheReadTokens + u.CacheWriteTokens)} | {Cost(u.CostUsd)}",
         RunFinished { Outcome: RunOutcome.Completed } => "done: completed",
+        RunFinished { Outcome: RunOutcome.Stopped, Paused: not null } f => $"done: paused ({f.Error})",
         RunFinished { Outcome: RunOutcome.Stopped } => "done: stopped",
         RunFinished f => $"done: FAILED{(f.Error is null ? "" : $" ({f.Error})")}",
         _ => "",

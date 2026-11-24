@@ -145,7 +145,7 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
         TicketState.Done => "was merged",
         TicketState.Dropped => "was dropped",
         TicketState.Failed => "failed",
-        TicketState.Stopped => "was stopped",
+        TicketState.Stopped => item.LatestRun?.PausedBy is null ? "was stopped" : "is paused by a limit",
         _ => item.State.ToString().ToLowerInvariant(),
     };
 
@@ -189,6 +189,8 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
             wanted.AddRange(ordered.Select(i => ("ticket:" + i.TicketId, (string?)null, (PlanItem?)i)));
         }
 
+        // The same rows in the same order: they are updated in place. Rebuilding the list would recreate every row
+        // on screen each refresh, and an open menu or list in a row would close under the owner's hand.
         var fresh = waiting.ToDictionary(w => w.Key);
         if (wanted.Select(w => w.Key).SequenceEqual(Rows.Select(r => r.Key)))
         {
@@ -228,7 +230,7 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
                 }
                 else
                 {
-                    row = item is null ? PlanRowViewModel.ForHeader(header!, 0) : PlanRowViewModel.ForTicket(item, Name);
+                    row = item is null ? PlanRowViewModel.ForHeader(key, header!) : PlanRowViewModel.ForTicket(item, Name);
                     row.Update(header, item);
                 }
 

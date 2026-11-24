@@ -42,10 +42,25 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
         AgentRunRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (request.McpConfigPath is not null)
+        // The Assistant: Galley's MCP tools and reading the projects, nothing else (see AssistantRules).
+        var assistant = request.McpConfigPath is not null;
+        string? mcpConfig = null;
+        if (assistant)
         {
-            yield return Failed(request.RunId, "The Assistant runs on Claude Code for now; Cursor cannot be limited to Galley's tools yet.");
-            yield break;
+            try
+            {
+                mcpConfig = await File.ReadAllTextAsync(request.McpConfigPath!, cancellationToken);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                mcpConfig = null;
+            }
+
+            if (mcpConfig is null)
+            {
+                yield return Failed(request.RunId, $"The MCP config {request.McpConfigPath} could not be read.");
+                yield break;
+            }
         }
 
         var translator = new CursorStreamTranslator(request.RunId);
@@ -64,7 +79,10 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
             }
         };
 
-        using var permissions = request.ReadOnly ? null : PermissionsFile.Write(request.WorkingDirectory, CursorPermissions(options.AllowedTools));
+        using var permissions = assistant ? PermissionsFile.Write(request.WorkingDirectory, AssistantRules.Allow(mcpConfig!), AssistantRules.Deny)
+            : request.ReadOnly ? null
+            : PermissionsFile.Write(request.WorkingDirectory, CursorPermissions(options.AllowedTools));
+        using var mcp = assistant ? PermissionsFile.Put(request.WorkingDirectory, "mcp.json", _ => mcpConfig!) : null;
 
         if (!TryStart(process, out var startError))
         {
@@ -80,6 +98,8 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
         await using var stop = cancellationToken.Register(() => KillTree(process));
 
         var outside = new List<string>();
+        var changing = new Dictionary<string, string>(); // the Assistant's calls of tools that change things, by call id
+        string? changed = null;
         while (await process.StandardOutput.ReadLineAsync(CancellationToken.None) is { } line)
         {
             if (nativeLog is not null)
@@ -90,15 +110,25 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
 
             foreach (var @event in translator.Translate(line))
             {
-                if (outside.Count > 0)
+                if (outside.Count > 0 || changed is not null)
                 {
                     continue; // the run is being stopped; nothing more is taken from the agent
                 }
 
                 yield return @event;
-                if (@event is ToolCall call && Workspace.PathsOutside(call.InputJson, request.WorkingDirectory) is { Count: > 0 } paths)
+                if (@event is ToolCall call
+                    && Workspace.PathsOutside(call.InputJson, request.WorkingDirectory, alsoInside: assistant ? request.ReadableDirectories : null) is { Count: > 0 } paths)
                 {
                     outside.AddRange(paths);
+                    KillTree(process);
+                }
+                else if (assistant && @event is ToolCall attempt && AssistantRules.Changes(attempt.ToolName))
+                {
+                    changing[attempt.ToolCallId] = attempt.ToolName; // Cursor's rules refuse it; if it goes through, they did not hold
+                }
+                else if (@event is ToolResult { IsError: false } done && changing.TryGetValue(done.ToolCallId, out var tool))
+                {
+                    changed = tool;
                     KillTree(process);
                 }
             }
@@ -106,10 +136,17 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
 
         await process.WaitForExitAsync(CancellationToken.None);
 
-        if (outside.Count > 0)
+        if (changed is not null)
         {
             yield return Failed(request.RunId,
-                $"Stopped: the agent reached outside its worktree ({string.Join(", ", outside.Distinct())}). Check those paths.");
+                $"Stopped: Cursor let the Assistant use {changed}, which Galley forbids it (this Cursor version did not keep to the rules). "
+                + $"Check {request.WorkingDirectory} and your projects for changes, and use the Assistant on Claude Code.");
+        }
+        else if (outside.Count > 0)
+        {
+            yield return Failed(request.RunId, assistant
+                ? $"Stopped: the Assistant reached outside your projects ({string.Join(", ", outside.Distinct())}). On Cursor it can only be stopped at the first such read, not kept from it."
+                : $"Stopped: the agent reached outside its worktree ({string.Join(", ", outside.Distinct())}). Check those paths.");
         }
         else if (cancellationToken.IsCancellationRequested)
         {
@@ -160,10 +197,26 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
             info.ArgumentList.Add(request.Model);
         }
 
-        if (request.ReadOnly)
+        if (request.McpConfigPath is not null)
+        {
+            // Ask mode would also refuse Galley's own tools that only record a request; the rules in cli.json are what holds.
+            info.ArgumentList.Add("--approve-mcps");
+            foreach (var directory in request.ReadableDirectories)
+            {
+                info.ArgumentList.Add("--add-dir");
+                info.ArgumentList.Add(directory);
+            }
+        }
+        else if (request.ReadOnly)
         {
             info.ArgumentList.Add("--mode");
             info.ArgumentList.Add("ask");
+        }
+
+        if (request.ResumeSessionId is not null)
+        {
+            info.ArgumentList.Add("--resume");
+            info.ArgumentList.Add(request.ResumeSessionId);
         }
 
         return info;
@@ -178,8 +231,12 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
         var prompt = request.Prompt
             + "\n\nGalley's instructions here take precedence over any personal or editor rules you may have:"
             + " do not add language feedback, greetings or other personal-style additions to your answers."
-            + $"\n\nWork only inside the current directory ({request.WorkingDirectory}). Do not read, search, write or delete"
-            + " anything outside it: Galley stops the run at the first file operation outside this directory.";
+            + (request.McpConfigPath is not null
+                ? "\n\nYou cannot change files or run commands here: things get done only through Galley's tools. You may read and search"
+                  + (request.ReadableDirectories.Count == 0 ? " nothing on disk" : " only these directories: " + string.Join(", ", request.ReadableDirectories))
+                  + ". Galley stops you at the first file operation anywhere else."
+                : $"\n\nWork only inside the current directory ({request.WorkingDirectory}). Do not read, search, write or delete"
+                  + " anything outside it: Galley stops the run at the first file operation outside this directory.");
         return request.OutputSchema is null
             ? prompt
             : prompt + "\n\nAnswer with a single JSON object and nothing else (no prose, no code fence). It must follow this JSON Schema:\n"
@@ -244,6 +301,42 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
 }
 
 /// <summary>
+/// What the Assistant may do on Cursor. Cursor has no way to give a session only some tools, so Galley writes
+/// rules (<c>.cursor/cli.json</c>) that forbid every write and every shell command and allow Galley's MCP
+/// tools, and watches the stream: a forbidden tool that goes through anyway, or a read outside the projects,
+/// stops the Assistant at once. Checked against Cursor CLI on Windows, 2026-11-23: the rules held.
+/// </summary>
+internal static class AssistantRules
+{
+    public static readonly IReadOnlyList<string> Deny = ["Write(**)", "Shell(*)", "Shell(**)"];
+
+    private static readonly HashSet<string> ChangingTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Shell", "Write", "Edit", "Delete", "StrReplace", "MultiEdit", "ApplyPatch", "EditNotebook", "Move", "Rename",
+    };
+
+    /// <summary>The MCP servers of the config ("mcpServers" keys): all of their tools, without asking.</summary>
+    public static IReadOnlyList<string> Allow(string mcpConfigJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(mcpConfigJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("mcpServers", out var servers) && servers.ValueKind == JsonValueKind.Object
+                    ? servers.EnumerateObject().Select(s => $"Mcp({s.Name}:*)").ToList()
+                    : [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>A built-in tool of Cursor that changes files or runs commands.</summary>
+    public static bool Changes(string toolName) => ChangingTools.Contains(toolName);
+}
+
+/// <summary>
 /// The run's shell permissions, written to <c>.cursor/cli.json</c> in the worktree for the time of the run
 /// and removed afterwards (before Galley commits), so they never end up in the pull request. A file the
 /// project already had is restored as it was.
@@ -261,15 +354,19 @@ internal sealed class PermissionsFile : IDisposable
         _createdDirectory = createdDirectory;
     }
 
-    public static PermissionsFile Write(string workingDirectory, IReadOnlyList<string> allow)
+    public static PermissionsFile Write(string workingDirectory, IReadOnlyList<string> allow, IReadOnlyList<string>? deny = null) =>
+        Put(workingDirectory, "cli.json", original =>
+            JsonSerializer.Serialize(new { permissions = new { allow, deny = (IReadOnlyList<string>)[.. deny ?? [], .. DenyRules(original)] } }));
+
+    /// <summary>Puts a file into the directory's <c>.cursor</c> folder for the time of the run; what was there comes back afterwards.</summary>
+    public static PermissionsFile Put(string workingDirectory, string name, Func<string?, string> content)
     {
         var directory = Path.Combine(workingDirectory, ".cursor");
         var createdDirectory = !Directory.Exists(directory);
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "cli.json");
+        var path = Path.Combine(directory, name);
         var original = File.Exists(path) ? File.ReadAllText(path) : null;
-        var json = JsonSerializer.Serialize(new { permissions = new { allow, deny = DenyRules(original) } });
-        File.WriteAllText(path, json);
+        File.WriteAllText(path, content(original));
         return new PermissionsFile(path, original, createdDirectory);
     }
 

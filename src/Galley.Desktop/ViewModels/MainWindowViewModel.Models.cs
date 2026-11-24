@@ -32,9 +32,66 @@ public sealed partial class ModelPickViewModel : ObservableObject
     public ObservableCollection<string> Efforts { get; } = [];
 
     /// <summary>The model's id; empty = the agent's (or Galley's) default.</summary>
-    [ObservableProperty] public partial string? Model { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Summary), nameof(ChipText))]
+    public partial string? Model { get; set; } = "";
 
-    [ObservableProperty] public partial string? Effort { get; set; } = DefaultEffort;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Summary), nameof(ChipText))]
+    public partial string? Effort { get; set; } = DefaultEffort;
+
+    /// <summary>What an empty model stands for, by name (e.g. "Sonnet"), for <see cref="Summary"/>.</summary>
+    public string DefaultName { get; set; } = "default model";
+
+    /// <summary>The same, when it depends on other choices (the automatic reviewer follows the author's model).</summary>
+    public Func<string>? DefaultNameSource { get; set; }
+
+    public string DefaultText => DefaultNameSource?.Invoke() ?? DefaultName;
+
+    /// <summary>A line under the menu, e.g. whose subscription these models run on.</summary>
+    public string Note { get; set; } = "";
+
+    /// <summary>How the agent is changed; null = the agent is fixed and the menu does not offer it.</summary>
+    public Action<string>? SetAgent { get; set; }
+
+    public bool CanPickAgent => SetAgent is not null;
+    public IReadOnlyList<string> Agents => AgentNames.All;
+
+    /// <summary>The agent whose models these are. Another agent's model means nothing to it, so changing the agent goes back to the default model.</summary>
+    public string Agent
+    {
+        get => _agent();
+        set
+        {
+            if (SetAgent is null || string.IsNullOrEmpty(value) || value == _agent())
+            {
+                return;
+            }
+
+            SetAgent(value);
+            if (!_extras.Contains(_spec().Trim()))
+            {
+                _setSpec("");
+            }
+
+            Refresh();
+        }
+    }
+
+    /// <summary>The model and effort in a few words, as chat apps show it on the model button: "Opus 5.5 · high".</summary>
+    public string Summary => Model?.Trim() == Galley.Core.Review.IntentReview.Off && _extras.Contains(Galley.Core.Review.IntentReview.Off) ? "no review"
+        : (string.IsNullOrWhiteSpace(Model) ? DefaultText : ModelText.NameOf(Model)) + (Effort is null or DefaultEffort ? "" : " · " + Effort);
+
+    /// <summary>What the button says: the agent too, where it can be chosen.</summary>
+    public string ChipText => CanPickAgent ? $"{Agent} · {Summary}" : Summary;
+
+    /// <summary>Something the default depends on changed.</summary>
+    public void SummaryChanged()
+    {
+        OnPropertyChanged(nameof(DefaultText));
+        OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(ChipText));
+    }
 
     /// <summary>The lists and the fields, again from the agent, the stored string and what is known about models.</summary>
     public void Refresh()
@@ -59,6 +116,9 @@ public sealed partial class ModelPickViewModel : ObservableObject
         {
             _syncing = false;
         }
+
+        OnPropertyChanged(nameof(Agent));
+        SummaryChanged();
     }
 
     partial void OnModelChanged(string? value)
@@ -123,13 +183,33 @@ public sealed partial class MainWindowViewModel
     /// <summary>How the Cursor CLI's model list is read (set by the app; tests leave it out).</summary>
     public Func<Task<string?>>? ListCursorModels { get; set; }
 
-    public ModelPickViewModel AuthorModel => field ??= Pick(() => StartAgent, () => StartModel, v => StartModel = v, nameof(StartAgent), nameof(StartModel));
+    public ModelPickViewModel AuthorModel => field ??= With(
+        Pick(() => StartAgent, () => StartModel, v => StartModel = v, nameof(StartAgent), nameof(StartModel)),
+        agent => StartAgent = agent);
 
-    public ModelPickViewModel ReviewerModel => field ??= Pick(() => StartReviewAgent, () => StartReviewModel, v => StartReviewModel = v, nameof(StartReviewAgent), nameof(StartReviewModel), Galley.Core.Review.IntentReview.Off);
+    public ModelPickViewModel ReviewerModel => field ??= With(
+        Pick(() => StartReviewAgent, () => StartReviewModel, v => StartReviewModel = v, nameof(StartReviewAgent), nameof(StartReviewModel), Galley.Core.Review.IntentReview.Off),
+        agent => StartReviewAgent = agent,
+        () => "auto: " + ModelText.NameOf(Galley.Core.Review.IntentReview.ReviewerModel(Trimmed(StartModel), null, StartReviewAgent)));
 
-    public ModelPickViewModel RetroModelPick => field ??= Pick(() => RetroAgent, () => RetroModel, v => RetroModel = v, nameof(RetroAgent), nameof(RetroModel));
+    public ModelPickViewModel RetroModelPick => field ??= With(
+        Pick(() => RetroAgent, () => RetroModel, v => RetroModel = v, nameof(RetroAgent), nameof(RetroModel)),
+        agent => RetroAgent = agent,
+        () => ModelText.NameOf(DefaultRetroModel(RetroAgent)));
 
-    public ModelPickViewModel AssistantModelPick => field ??= Pick(() => AgentNames.ClaudeCode, () => AssistantModel, v => AssistantModel = v, "", nameof(AssistantModel));
+    public ModelPickViewModel AssistantModelPick => field ??= With(
+        Pick(() => AssistantAgent, () => AssistantModel, v => AssistantModel = v, nameof(AssistantAgent), nameof(AssistantModel)),
+        agent => AssistantAgent = agent,
+        () => AssistantAgent == AgentNames.ClaudeCode ? ModelText.NameOf(Galley.Core.Assistant.AssistantDefaults.Model) : "default model",
+        "The Assistant runs on your own subscription of the agent you choose. It reads your projects' code and uses Galley's tools; it cannot change files or run commands. "
+        + "On Claude Code it has no other tools at all; on Cursor it is held by rules and stopped if it reads outside your projects.");
+
+    private static ModelPickViewModel With(ModelPickViewModel pick, Action<string>? setAgent, Func<string>? defaultName = null, string note = "")
+    {
+        (pick.SetAgent, pick.DefaultNameSource, pick.Note) = (setAgent, defaultName, note);
+        pick.SummaryChanged();
+        return pick;
+    }
 
     private readonly List<ModelPickViewModel> _picks = [];
 
@@ -142,6 +222,10 @@ public sealed partial class MainWindowViewModel
             if (e.PropertyName == agentProperty || e.PropertyName == specProperty)
             {
                 pick.Refresh();
+            }
+            else if (e.PropertyName == nameof(StartModel))
+            {
+                pick.SummaryChanged(); // the automatic reviewer follows the author's model
             }
         };
         return pick;
@@ -206,12 +290,14 @@ public sealed partial class MainWindowViewModel
             if (File.Exists(cache))
             {
                 _cursorModels = ModelCatalog.ParseCursor(await File.ReadAllTextAsync(cache));
+                ModelText.Learn(_cursorModels);
                 RefreshModelPicks();
             }
 
             if (await ListCursorModels() is { } listed && ModelCatalog.ParseCursor(listed) is { Count: > 0 } models)
             {
                 _cursorModels = models;
+                ModelText.Learn(_cursorModels);
                 await File.WriteAllTextAsync(cache, listed);
                 RefreshModelPicks();
             }

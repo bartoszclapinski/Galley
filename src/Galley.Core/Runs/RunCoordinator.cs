@@ -17,10 +17,27 @@ public sealed record RunSettings
     /// <summary>Where the run's branch starts; null = the project's current HEAD.</summary>
     public string? BaseRef { get; init; }
 
+    /// <summary>The name the owner gave the run's branch; null = a name from <see cref="BranchPattern"/>.</summary>
+    public string? Branch { get; init; }
+
+    /// <summary>The project's pattern for branch names (see <see cref="BranchNames"/>); null = the default.</summary>
+    public string? BranchPattern { get; init; }
+
     public string? Model { get; init; }
 
-    /// <summary>Every run has a budget: exceeding it is never delegated to the agent.</summary>
-    public required decimal MaxBudgetUsd { get; init; }
+    /// <summary>
+    /// What the run may spend, in USD; null = no limit (the owner set neither a budget for the run nor a daily
+    /// one). A budget that is set is never exceeded and never changed by the agent.
+    /// </summary>
+    public decimal? MaxBudgetUsd { get; init; }
+
+    /// <summary>
+    /// The owner gave no amount of its own ("0"): the run may use what was left of the day when it started
+    /// (<see cref="MaxBudgetUsd"/>, or nothing to hold it when there is no daily budget either), but it does not
+    /// hold that sum back from other work, as a run with its own budget does. Several such runs at once could
+    /// together go past the day's budget; that is the owner's call.
+    /// </summary>
+    public bool OpenBudget { get; init; }
 
     /// <summary>Set when the owner sent earlier work back: the run continues on the same branch.</summary>
     public ContinueRun? Continue { get; init; }
@@ -65,6 +82,14 @@ public sealed record ContinueRun
     public CheckFinished? PreviousCheck { get; init; }
 
     public ReviewFinished? PreviousReview { get; init; }
+
+    /// <summary>
+    /// The previous run was paused by a limit and the owner resumed it: the same piece of work goes on (the same
+    /// round, not a send back), in the agent's own session when <see cref="SessionId"/> is known.
+    /// </summary>
+    public bool Resume { get; init; }
+
+    public string? SessionId { get; init; }
 }
 
 /// <summary>
@@ -190,13 +215,13 @@ public sealed class RunCoordinator(
             Round = resume?.Round ?? 1,
             ContinuesRunId = resume?.PreviousRunId,
             EvaluationId = settings.EvaluationId,
-            BudgetUsd = DailyBudget.Planned(settings.MaxBudgetUsd, adapter.Name, settings.ReviewModel is null ? null : (reviewer ?? adapter).Name) is > 0 and var planned ? planned : null,
+            BudgetUsd = !settings.OpenBudget && DailyBudget.Planned(settings.MaxBudgetUsd, adapter.Name, settings.ReviewModel is null ? null : (reviewer ?? adapter).Name) is > 0 and var planned ? planned : null,
         });
         progress.RunId = runId;
         yield return started;
 
         var (workspace, workspaceError) = resume is null
-            ? await TryCreateWorkspaceAsync(runId, settings)
+            ? await TryCreateWorkspaceAsync(runId, settings, ticket)
             : Directory.Exists(resume.Workspace.Path)
                 ? (resume.Workspace, null)
                 : (null, $"The worktree of run {resume.PreviousRunId} is gone: {resume.Workspace.Path}");
@@ -264,6 +289,7 @@ public sealed class RunCoordinator(
                 WorkingDirectory = workspace.Path,
                 Model = settings.Model,
                 MaxBudgetUsd = settings.MaxBudgetUsd,
+                ResumeSessionId = resume is { Resume: true } ? resume.SessionId : null,
                 NativeLogPath = Path.Combine(galleyHome, "runs", runId, "native.ndjson"),
             };
 
@@ -289,10 +315,24 @@ public sealed class RunCoordinator(
             finished ??= new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = "The agent ended without reporting a result." };
             if (timeLimit.IsCancellationRequested && finished.Outcome == RunOutcome.Stopped && !cancellationToken.IsCancellationRequested)
             {
+                // A limit of the owner's, not a failure: the work is kept and can go on when he resumes it.
                 finished = finished with
                 {
-                    Outcome = RunOutcome.Failed,
-                    Error = $"Stopped at the time limit ({settings.TimeLimit!.Value.TotalMinutes:0} min); the work so far is committed.",
+                    Paused = PauseReasons.TimeLimit,
+                    Error = $"Paused at the time limit ({settings.TimeLimit!.Value.TotalMinutes:0} min); the work so far is committed.",
+                };
+            }
+
+            if (finished.Paused == PauseReasons.Budget)
+            {
+                var amount = settings.MaxBudgetUsd is { } usd ? " ($" + usd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ")" : "";
+                finished = finished with
+                {
+                    Outcome = RunOutcome.Stopped,
+                    Paused = settings.OpenBudget ? PauseReasons.DailyBudget : PauseReasons.RunBudget,
+                    Error = settings.OpenBudget
+                        ? $"Paused: what was left of today's budget{amount} is used up; the work so far is committed."
+                        : $"Paused: the run's budget{amount} is used up; the work so far is committed.",
                 };
             }
 
@@ -433,7 +473,14 @@ public sealed class RunCoordinator(
                 .AppendLine(instructions.Trim());
         }
 
-        if (resume is not null)
+        if (resume is { Resume: true })
+        {
+            prompt.AppendLine()
+                .AppendLine("You were working on this ticket and were paused by a limit (time or budget), not because of anything you did.")
+                .AppendLine("Everything you had changed until then is committed on this branch (see git log and the files). Go on from")
+                .AppendLine("where you stopped and finish the ticket; do not start over.");
+        }
+        else if (resume is not null)
         {
             prompt.AppendLine()
                 .AppendLine($"This is round {resume.Round}. Your earlier work on this ticket is already committed on this branch (see git log).")
@@ -499,15 +546,39 @@ public sealed class RunCoordinator(
     /// <summary>
     /// Runs the reviewer: the same kind of agent, on another model, read-only, answering in a fixed JSON
     /// shape. Its own messages are not recorded; only its verdict is. It spends what is left of the run's
-    /// budget, never more. Returns null when there is nothing to review or the run was stopped.
+    /// budget, never more (a run without a budget gives it none either). Returns null when there is nothing to review or the run was stopped.
     /// </summary>
-    private async Task<ReviewFinished?> ReviewAsync(
-        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal budget, CheckFinished? check, string? instructions, IReadOnlyList<string> protectedPaths, CancellationToken stop)
+    /// <summary>
+    /// Reviews a finished run again, with a budget of its own, and records the result as that run's review.
+    /// For a run whose review did not happen (cut off by the budget, failed, or off). Returns null when the
+    /// run changed nothing or the review was stopped.
+    /// </summary>
+    public async Task<ReviewFinished?> ReviewAgainAsync(
+        RunSummary run, Ticket ticket, string model, decimal? budget, IReadOnlyList<string> protectedPaths, CancellationToken stop = default)
     {
-        if (budget < IntentReview.MinBudgetUsd)
+        if (run is not { RepositoryRoot: { } root, WorktreePath: { } path, Branch: { } branch, BaseRef: { } baseRef, BaseCommit: { } baseCommit } || !Directory.Exists(path))
+        {
+            throw new InvalidOperationException($"The worktree of run {run.RunId} is gone, so its work cannot be reviewed again.");
+        }
+
+        var workspace = new RunWorkspace(root, path, branch, baseRef, baseCommit, run.BaseBranch);
+        var (instructions, _) = ProjectInstructions.Read(workspace.Path);
+        var review = await ReviewAsync(run.RunId, ticket, workspace, model, budget, run.Check, instructions, protectedPaths, stop);
+        if (review is not null)
+        {
+            await RecordAsync(review);
+        }
+
+        return review;
+    }
+
+    private async Task<ReviewFinished?> ReviewAsync(
+        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal? budget, CheckFinished? check, string? instructions, IReadOnlyList<string> protectedPaths, CancellationToken stop)
+    {
+        if (budget is < IntentReview.MinBudgetUsd and var left)
         {
             return IntentReview.Failed(runId, _reviewer.Name, model, null,
-                $"Skipped: only ${Math.Max(budget, 0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} of the run's budget was left for the review.");
+                $"Skipped: only ${Math.Max(left, 0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} of the run's budget was left for the review.");
         }
 
         string diff;
@@ -584,11 +655,15 @@ public sealed class RunCoordinator(
         }
     }
 
-    private async Task<(RunWorkspace? Workspace, string? Error)> TryCreateWorkspaceAsync(string runId, RunSettings settings)
+    private async Task<(RunWorkspace? Workspace, string? Error)> TryCreateWorkspaceAsync(string runId, RunSettings settings, Ticket ticket)
     {
         try
         {
-            return (await workspaces.CreateAsync(runId, settings.WorkingDirectory, settings.BaseRef, CancellationToken.None), null);
+            // A ticket's branch says what it is; an evaluation run is a throwaway repeat and keeps a name of its own.
+            var branch = settings.EvaluationId is not null ? null
+                : BranchNames.Clean(settings.Branch) is { Length: > 0 } chosen ? new BranchChoice(chosen, Exact: true)
+                : new BranchChoice(BranchNames.FromPattern(settings.BranchPattern, ticket.Id, ticket.Title), Exact: false);
+            return (await workspaces.CreateAsync(runId, settings.WorkingDirectory, settings.BaseRef, branch, CancellationToken.None), null);
         }
         catch (GitException e)
         {

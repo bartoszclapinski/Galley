@@ -133,6 +133,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>The USD budget field matters only for agents that report cost; Cursor runs are limited by time.</summary>
     public bool BudgetApplies => AgentNames.ReportsCost(StartAgent);
 
+    /// <summary>The name for the next run's branch; empty = named by the project's pattern (shown as the placeholder).</summary>
+    [ObservableProperty] public partial string StartBranch { get; set; } = "";
+
+    /// <summary>The branch name the selected ticket gets when the owner names none.</summary>
+    public string StartBranchPlaceholder => SelectedRow?.Item is { } item
+        ? Galley.Core.Git.BranchNames.FromPattern(SelectedProject?.Config?.BranchPattern, item.TicketId, item.Title)
+        : "";
+
     /// <summary>Model for the next run; empty = the agent's default. Prefilled from the project.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason), nameof(ReviewModelPlaceholder))]
@@ -171,9 +179,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         { SourcePath: null } => "The ticket file is gone; only its past runs remain.",
         { State: TicketState.Running } => "This ticket is already running.",
         _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project to run its tickets.",
-        _ when !TryParseBudget(StartBudget, out _) => "Budget must be a positive amount in USD, e.g. 1.00.",
-        _ when BudgetRefusal(PlannedRunUsd) is { } overBudget => overBudget,
-        _ => null,
+        _ when RunBudget(out _) is { } badBudget => badBudget,
+        _ => null, // today's budget does not block: work it does not cover waits (see StartHoldNote)
     };
 
     public bool CanStart => StartBlockedReason is null;
@@ -202,17 +209,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Starts the selected ticket in the background; the run shows up through the event log.</summary>
     [RelayCommand]
-    private void StartRun()
+    private async Task StartRun()
     {
         if (!CanStart || SelectedRow?.Item is not { SourcePath: { } ticketPath } item || SelectedProject?.Config is not { } project)
         {
             return;
         }
 
-        TryParseBudget(StartBudget, out var budget);
+        TryRunBudget(out var budget);
         try
         {
-            _launcher.Start(
+            var request =
                 new LaunchRequest
                 {
                     TicketPath = ticketPath,
@@ -221,10 +228,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
                     ReviewAgent = StartReviewAgent,
                     ReviewModel = ReviewModelForLaunch,
-                    BudgetUsd = budget,
+                    BudgetUsd = budget > 0 ? RunBudgetToLaunch : budget,
                     Allow = project.Allow,
-                },
-                reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                    Branch = Galley.Core.Git.BranchNames.Clean(StartBranch) is { Length: > 0 } branch ? branch : null,
+                };
+            if (RunHoldReason is { } hold)
+            {
+                await HoldAsync(SelectedProject, "run", item.TicketId, item.TicketId, ProcessRunLauncher.BuildArguments(request), PlannedRunUsd, RunBudgetIsOpen, hold);
+                return;
+            }
+
+            _launcher.Start(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
             StatusText = $"Starting {item.TicketId}…";
         }
         catch (Exception e)
@@ -318,6 +332,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             RebuildPlans();
             AdvancePlans();
+            if (_planQueue.Count > 0)
+            {
+                foreach (var change in _planQueue)
+                {
+                    await _eventLog.AppendAsync(change);
+                }
+
+                _planQueue.Clear();
+                await foreach (var stored in _eventLog.ReadAfterAsync(_projection.LastSequence))
+                {
+                    appended |= Apply(stored);
+                }
+            }
+
             if (ProjectPick is null)
             {
                 // The picker always names a project, as in the prototype, without leaving the current screen.
@@ -326,6 +354,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _pickingQuietly = false;
             }
             ApplyOverlaps();
+            ApplyHeld();
             _ = ScanOverlapsAsync();
             RefreshHeader();
             SyncTicketRuns();
@@ -333,12 +362,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await LoadChangesAsync();
             DropStaleQuestion();
             NotifyReview();
+            NotifyPaused();
             RefreshRetro();
             RefreshEvaluation();
             RefreshAssistant();
             OnPropertyChanged(nameof(AssistantButtonText));
             NotifyOverview();
             OnPropertyChanged(nameof(StartBlockedReason));
+            OnPropertyChanged(nameof(DailyBudgetPlaceholder));
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
 
@@ -495,9 +526,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var budget = _config.DailyBudgetUsd;
         _costTodayUsd = costs.TodayUsd;
         CostToday = Money(costs.TodayUsd);
-        Budget = "/ " + Money(budget) + " today";
+        Budget = budget > 0 ? "/ " + Money(budget) + " today" : "today · no daily limit";
         BudgetFraction = budget > 0 ? (double)Math.Min(1m, costs.TodayUsd / budget) : 0;
-        IsOverBudget = costs.TodayUsd > budget;
+        IsOverBudget = budget > 0 && costs.TodayUsd > budget;
         CostWeek = Money(costs.Last7DaysUsd) + " in 7 days";
 
         Limits.Clear();
@@ -553,7 +584,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             StartModel = SelectedProject?.Config?.Model ?? "";
             StartReviewAgent = KnownAgent(SelectedProject?.Config?.ReviewAgent);
             StartReviewModel = SelectedProject?.Config?.ReviewModel ?? "";
-            StartBudget = (SelectedProject?.Config?.BudgetUsd ?? 1.00m).ToString("0.00", CultureInfo.InvariantCulture);
+            // A ticket that ran before keeps the budget its runs had (a plan may have given it more than the project's usual).
+            var earlier = newValue?.Item is { } picked && SelectedProject is { } owner
+                ? _projection.Runs.Where(r => r.TicketId == picked.TicketId && r.EvaluationId is null && Plan.BelongsTo(r, owner.Path)).Max(r => r.BudgetUsd)
+                : null;
+            StartBudget = (earlier ?? SelectedProject?.Config?.BudgetUsd ?? 1.00m).ToString("0.00", CultureInfo.InvariantCulture);
+            StartBranch = "";
+            ActionError = null;
+            OnPropertyChanged(nameof(StartBranchPlaceholder));
             DecisionNote = "";
             CancelConfirm();
             DetailTab = newValue?.Item?.State is TicketState.Running ? 2 : 0; // a running ticket shows its steps
@@ -563,6 +601,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _selectedRowKey = newValue?.Key;
         _ = LoadChangesAsync();
         NotifyReview();
+        NotifyPaused();
         TicketRuns.Clear();
         SyncTicketRuns();
         OnPropertyChanged(nameof(StartBlockedReason));
@@ -624,6 +663,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _evaluations.Apply(stored);
         _assistant.Apply(stored);
         _plans.Apply(stored);
+        _held.Apply(stored);
         var summary = _projection.Apply(stored);
         AddToFeed(stored);
         if (summary is null)

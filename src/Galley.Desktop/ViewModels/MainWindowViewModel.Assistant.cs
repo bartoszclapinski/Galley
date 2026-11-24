@@ -63,6 +63,9 @@ public sealed partial class MainWindowViewModel
 
     [ObservableProperty] public partial string AssistantModel { get; set; } = "";
 
+    /// <summary>The agent the Assistant runs on. On Cursor it is held by rules and a watch, not by having no other tools (see the README).</summary>
+    [ObservableProperty] public partial string AssistantAgent { get; set; } = AgentNames.ClaudeCode;
+
     public const double AssistantWidthDefault = 380, AssistantWidthMin = 300, AssistantWidthMax = 900;
 
     /// <summary>Width of the Assistant panel; the owner drags its left edge, and the width is remembered in projects.json.</summary>
@@ -150,6 +153,7 @@ public sealed partial class MainWindowViewModel
                 ConversationId = ConversationId,
                 Message = message,
                 Model = string.IsNullOrWhiteSpace(AssistantModel) ? null : AssistantModel.Trim(),
+                Agent = AssistantAgent == AgentNames.ClaudeCode ? null : AssistantAgent,
             },
             reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
         AssistantInput = "";
@@ -199,13 +203,19 @@ public sealed partial class MainWindowViewModel
                 var model = request.Model ?? p.Config!.Model;
                 var reviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewModel = IntentReview.ReviewerModel(model, p.Config.ReviewModel, reviewAgent) ?? IntentReview.Off;
-                EnsureBudget(DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, agent, reviewModel == IntentReview.Off ? null : reviewAgent));
-
-                _launcher.Start(new LaunchRequest
+                var planned = DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, agent, reviewModel == IntentReview.Off ? null : reviewAgent);
+                var start = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = reviewModel,
                     BudgetUsd = p.Config.BudgetUsd ?? 1.00m, Allow = p.Config.Allow,
-                }, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                };
+                if (BudgetRefusal(planned) is { } hold)
+                {
+                    // Approved, and today's budget does not cover it: it waits like anything else the owner asked for.
+                    return await HoldAsync(p, "run", item.TicketId, item.TicketId, ProcessRunLauncher.BuildArguments(start), planned, openBudget: false, hold, heldBy: "assistant");
+                }
+
+                _launcher.Start(start, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
                 return $"Started {item.TicketId}.";
             }
 
@@ -229,15 +239,23 @@ public sealed partial class MainWindowViewModel
 
                 var sendBackReviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewed = IntentReview.ReviewerModel(run.RequestedModel, p.Config.ReviewModel, sendBackReviewAgent) is not null;
-                EnsureBudget(DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, run.Agent, reviewed ? sendBackReviewAgent : null));
+                var planned = DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, run.Agent, reviewed ? sendBackReviewAgent : null);
                 var conflicts = _pullRequestStatus.GetValueOrDefault(Key(p.Path, item.TicketId))?.HasConflicts == true;
-                var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged
-                Launch(() => _launcher.Start(new LaunchRequest
+                var round = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = run.Agent, Model = run.RequestedModel,
                     BudgetUsd = p.Config!.BudgetUsd ?? 1.00m, Allow = p.Config.Allow,
                     ContinueRunId = run.RunId, Note = request.Note, MergeBase = conflicts,
-                }, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+                };
+                if (BudgetRefusal(planned) is { } hold)
+                {
+                    // Nothing is recorded as sent back yet: that happens when the round really starts.
+                    return await HoldAsync(p, "round", item.TicketId, $"{item.TicketId} round {run.Round + 1}", ProcessRunLauncher.BuildArguments(round),
+                        planned, openBudget: false, hold, sendBack: true, note: request.Note, heldBy: "assistant");
+                }
+
+                var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged
+                Launch(() => _launcher.Start(round, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
                 await _review.RecordSendBackAsync(item, request.Note, decidedBy: "assistant", at: decidedAt);
                 return $"Sent {item.TicketId} back for round {run.Round + 1}.";
             }
@@ -247,10 +265,18 @@ public sealed partial class MainWindowViewModel
                 return $"Opened pull request #{pr.Number}.";
 
             case AssistantAction.StartRetro:
-                EnsureBudget(DailyBudget.Planned(2.00m, AgentNames.ClaudeCode, null));
-                _launcher.StartRetro(new RetroLaunchRequest { ProjectPath = Required(project).Path, Agent = AgentNames.ClaudeCode, Model = DefaultRetroModel(AgentNames.ClaudeCode), BudgetUsd = 2.00m },
-                    reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+            {
+                var p = Required(project);
+                var retro = new RetroLaunchRequest { ProjectPath = p.Path, Agent = AgentNames.ClaudeCode, Model = DefaultRetroModel(AgentNames.ClaudeCode), BudgetUsd = 2.00m };
+                var planned = DailyBudget.Planned(retro.BudgetUsd, retro.Agent, null);
+                if (BudgetRefusal(planned) is { } hold)
+                {
+                    return await HoldAsync(p, "retro", null, $"Retro of {p.Name}", retro.Arguments, planned, openBudget: false, hold, heldBy: "assistant");
+                }
+
+                _launcher.StartRetro(retro, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
                 return "Started the retro.";
+            }
 
             default:
                 throw new InvalidOperationException($"Unknown action {request.Action}.");

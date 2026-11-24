@@ -150,6 +150,7 @@ public sealed class ClaudeStreamTranslator(string runId)
             Outcome = failed || subtype != "success" ? RunOutcome.Failed : RunOutcome.Completed,
             Summary = GetString(root, "result"),
             Error = failed || subtype != "success" ? subtype ?? "error" : null,
+            Paused = subtype == "error_max_budget_usd" ? PauseReasons.Budget : null,
         };
 
         return [usage, finished];

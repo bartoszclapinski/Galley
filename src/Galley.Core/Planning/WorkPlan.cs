@@ -5,15 +5,18 @@ using Galley.Core.Runs;
 namespace Galley.Core.Planning;
 
 /// <summary>A plan as derived from its events.</summary>
-public sealed record WorkPlanState(WorkPlanProposed Proposed, WorkPlanDecided? Decision, WorkPlanCancelled? Cancelled, bool Superseded)
+public sealed record WorkPlanState(WorkPlanProposed Proposed, WorkPlanDecided? Decision, WorkPlanCancelled? Cancelled, bool Superseded, WorkPlanStarted? Started = null)
 {
     public string Id => Proposed.RunId;
 
     /// <summary>Waits for the owner's decision (and was not replaced by a newer proposal).</summary>
     public bool IsPending => Decision is null && !Superseded;
 
-    /// <summary>Approved and not called off: Galley may start its runs.</summary>
+    /// <summary>Approved and not called off: its tickets exist. Runs start only once it is also started.</summary>
     public bool IsApproved => Decision is { Approved: true } && Cancelled is null;
+
+    /// <summary>Approved and started by the owner: Galley may start its runs.</summary>
+    public bool IsStarted => IsApproved && Started is not null;
 
     /// <summary>The ticket id of a plan ticket (known once the plan is approved).</summary>
     public string? TicketIdOf(string key) => Decision?.TicketIds.GetValueOrDefault(key);
@@ -44,7 +47,18 @@ public sealed class WorkPlanProjection
                 _order.Add(proposed.RunId);
                 break;
             case WorkPlanDecided decided when _plans.TryGetValue(decided.RunId, out var plan) && plan.Decision is null:
-                _plans[decided.RunId] = plan with { Decision = decided };
+                // What the owner approved is the plan from then on: he may have changed models, review and budgets.
+                var sameTickets = decided.Tickets is { } approved && approved.Select(t => t.Key).SequenceEqual(plan.Proposed.Tickets.Select(t => t.Key));
+                _plans[decided.RunId] = plan with
+                {
+                    Decision = decided,
+                    Proposed = decided.Approved
+                        ? plan.Proposed with { Tickets = sameTickets ? decided.Tickets! : plan.Proposed.Tickets, BudgetUsd = decided.BudgetUsd ?? plan.Proposed.BudgetUsd }
+                        : plan.Proposed,
+                };
+                break;
+            case WorkPlanStarted started when _plans.TryGetValue(started.RunId, out var plan) && plan is { IsApproved: true, Started: null }:
+                _plans[started.RunId] = plan with { Started = started };
                 break;
             case WorkPlanCancelled cancelled when _plans.TryGetValue(cancelled.RunId, out var plan) && plan.Cancelled is null:
                 _plans[cancelled.RunId] = plan with { Cancelled = cancelled };
@@ -92,8 +106,11 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
     /// <summary>Every ticket is merged or dropped (or cannot start because of a dropped one): the plan has nothing left to start.</summary>
     public bool IsFinished => Tickets.All(t => t.Status is PlanTicketStatus.Done or PlanTicketStatus.Dropped or PlanTicketStatus.Blocked);
 
-    /// <summary>The plan may start more runs.</summary>
+    /// <summary>The plan is in progress: approved, not called off, with tickets left to do (whether or not it was started yet).</summary>
     public bool IsActive => Plan.IsApproved && !IsFinished;
+
+    /// <summary>Approved, but the owner has not started it: nothing runs.</summary>
+    public bool WaitsForStart => IsActive && !Plan.IsStarted;
 
     public static WorkPlanProgress Of(
         WorkPlanState plan, IReadOnlyList<PlanItem> projectItems, IEnumerable<RunSummary> projectRuns, Func<RunSummary, bool> isHostAlive, decimal defaultTicketBudget)
@@ -139,7 +156,7 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
     /// </summary>
     public IReadOnlyList<PlanTicketProgress> Startable(decimal defaultTicketBudget, IReadOnlyCollection<string>? starting = null)
     {
-        if (!IsActive)
+        if (!IsActive || !Plan.IsStarted)
         {
             return [];
         }
@@ -168,7 +185,7 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
     public string? Held(decimal defaultTicketBudget)
     {
         var ready = Tickets.FirstOrDefault(t => t.Status == PlanTicketStatus.Ready);
-        if (!IsActive || ready is null)
+        if (!IsActive || !Plan.IsStarted || ready is null)
         {
             return null;
         }

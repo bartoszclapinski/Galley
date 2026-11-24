@@ -44,6 +44,12 @@ public sealed record RunSummary
 
     public string? Error { get; init; }
 
+    /// <summary>The limit that paused the run (see <see cref="PauseReasons"/>); null when it was not paused.</summary>
+    public string? PausedBy { get; init; }
+
+    /// <summary>The agent's own session, so a paused run can go on in it.</summary>
+    public string? SessionId { get; init; }
+
     /// <summary>A stop was requested and the run has not finished yet.</summary>
     public bool StopRequested { get; init; }
 
@@ -173,13 +179,14 @@ public sealed class RunsProjection
             BaseBranchMerged m => run with { BaseMergeConflicts = m.Conflicts },
             WorkspaceRemoved => run with { WorktreePath = null, WorktreeRemoved = true },
             BranchPushed => run with { PushedAt = e.OccurredAt },
-            PullRequestOpened pr => run with { PullRequestNumber = pr.Number, PullRequestUrl = pr.Url },
+            // The branch the pull request goes into is the run's base from then on (it may differ from where the run started).
+            PullRequestOpened pr => run with { PullRequestNumber = pr.Number, PullRequestUrl = pr.Url, BaseBranch = pr.BaseBranch ?? run.BaseBranch },
             TicketDecided d => run with { Decision = d },
             CheckFinished c => run with { Check = c },
 
             // The review is part of the run, so its cost is too (the author's cost comes first, in usage).
             ReviewFinished r => run with { Review = r, CostUsd = (run.CostUsd ?? 0) + (r.CostUsd ?? 0) },
-            AgentSessionStarted s => run with { Model = s.Model ?? run.Model, AgentVersion = s.AgentVersion ?? run.AgentVersion },
+            AgentSessionStarted s => run with { Model = s.Model ?? run.Model, AgentVersion = s.AgentVersion ?? run.AgentVersion, SessionId = s.SessionId.Length > 0 ? s.SessionId : run.SessionId },
             ChangesCommitted c => run with
             {
                 Commit = c.Commit,
@@ -208,6 +215,7 @@ public sealed class RunsProjection
                 },
                 FinishedAt = e.OccurredAt,
                 Error = f.Error,
+                PausedBy = f.Paused,
                 Summary = f.Summary,
                 StopRequested = false,
             },

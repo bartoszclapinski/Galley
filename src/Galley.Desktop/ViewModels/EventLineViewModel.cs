@@ -60,7 +60,7 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
                 f.Outcome switch
                 {
                     RunOutcome.Completed => "Completed",
-                    RunOutcome.Stopped => "Stopped",
+                    RunOutcome.Stopped => f.Paused is null ? "Stopped" : f.Error ?? "Paused",
                     _ => $"Failed{(f.Error is null ? "" : $": {f.Error}")}",
                 }),
             _ => null,

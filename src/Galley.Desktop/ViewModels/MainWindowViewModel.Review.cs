@@ -146,6 +146,58 @@ public sealed partial class MainWindowViewModel
 
     public bool CanOpenPr => !IsBusy && Ticket is { State: TicketState.NeedsYou, PullRequestNumber: null, LatestRun.Branch: not null };
 
+    // ── Review again ──────────────────────────────────────────────────────────
+
+    /// <summary>Reviews being done again: the run, when it was asked for, and the review the run had then.</summary>
+    private readonly Dictionary<string, (DateTimeOffset At, long? Had)> _reviewingAgain = [];
+
+    private bool IsReviewingAgain => Ticket?.LatestRun is { } run && _reviewingAgain.TryGetValue(run.RunId, out var asked)
+        && run.Review?.OccurredAt.Ticks == asked.Had && _now() - asked.At < TimeSpan.FromMinutes(20);
+
+    /// <summary>The latest run is finished and has no review to go by: none, or one that failed.</summary>
+    public bool CanReviewAgain => !IsBusy && !IsReviewingAgain
+        && Ticket is { State: TicketState.NeedsYou or TicketState.InReview, LatestRun: { Status: not RunStatus.Running, WorktreePath: not null, Review: null or { Error: not null } } };
+
+    public string? ReviewAgainText => IsReviewingAgain ? "Reviewing again… the result shows up here when it is done." : null;
+
+    /// <summary>Reviews the latest run again with the budget in the field: a review costs money, and this click is the go for it.</summary>
+    [RelayCommand]
+    private async Task ReviewAgain()
+    {
+        if (!CanReviewAgain || Ticket?.LatestRun is not { } run || SelectedProject is not { } project)
+        {
+            return;
+        }
+
+        if (RunBudget(out var budget) is { } badBudget)
+        {
+            StatusText = badBudget;
+            return;
+        }
+
+        try
+        {
+            var chosen = Trimmed(StartReviewModel) is { } model && model != IntentReview.Off ? model : null;
+            var request = new ReviewLaunchRequest { RunId = run.RunId, ProjectPath = project.Path, Agent = StartReviewAgent, Model = chosen, BudgetUsd = budget };
+            var planned = DailyBudget.Planned(budget, StartReviewAgent, null);
+            if (BudgetRefusal(planned) is { } hold)
+            {
+                await HoldAsync(project, "review", Ticket.TicketId, $"Review of {Ticket.TicketId}", request.Arguments, planned, openBudget: false, hold);
+                return;
+            }
+
+            _launcher.StartReview(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+            _reviewingAgain[run.RunId] = (_now(), run.Review?.OccurredAt.Ticks);
+            StatusText = $"Reviewing {Ticket.TicketId} again…";
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+        {
+            StatusText = e.Message;
+        }
+
+        NotifyReview();
+    }
+
     public bool CanMerge => !IsBusy && Ticket is { State: TicketState.InReview } && !PullRequestHasConflicts;
 
     public string? MergeBlockedReason => Ticket is not { State: TicketState.InReview } ? null
@@ -181,6 +233,9 @@ public sealed partial class MainWindowViewModel
     public string ReviewText => LatestReview switch
     {
         null => "",
+        { Error: "error_max_budget_usd" } r => $"No review ({r.Model ?? r.Agent}): the reviewer ran out of budget"
+            + (r.CostUsd is { } spent ? $" after {Money(spent)}" : "")
+            + ". A run's budget covers its author and its reviewer; the reviewer gets what the author left. Review again with a budget of its own, below.",
         { Error: { } error } r => $"No review ({r.Model ?? r.Agent}): {error}",
         var r => $"Review by {r.Model ?? r.Agent}{(r.CostUsd is { } cost ? $" · {Money(cost)}" : "")}"
             + (r.Intent.Count > 0 ? $" · {r.Intent.Count(v => v.Status == IntentStatus.Met)}/{r.Intent.Count} intent lines met" : "")
@@ -201,9 +256,8 @@ public sealed partial class MainWindowViewModel
         { SourcePath: null } => "The ticket file is gone; a new round needs it.",
         { LatestRun.WorktreePath: null } => "The last run has no worktree to continue in.",
         _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project first.",
-        _ when !TryParseBudget(StartBudget, out _) => "Budget must be a positive amount in USD, e.g. 1.00.",
-        _ when BudgetRefusal(PlannedRunUsd) is { } overBudget => overBudget,
-        _ => null,
+        _ when RunBudget(out _) is { } badBudget => badBudget,
+        _ => null, // today's budget does not block: a round it does not cover waits
     };
 
     public bool CanDrop => !IsBusy && IsOpenForDecision;
@@ -246,15 +300,13 @@ public sealed partial class MainWindowViewModel
     {
         var item = Ticket!;
         var run = item.LatestRun!;
-        TryParseBudget(StartBudget, out var budget);
+        TryRunBudget(out var budget);
         if (item.State == TicketState.Running)
         {
             throw new InvalidOperationException($"{item.TicketId} is running; two agents cannot share a worktree.");
         }
 
-        EnsureBudget(PlannedRunUsd); // before anything is recorded: a round that cannot start was not sent back
-        var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged
-        Launch(() => _launcher.Start(
+        var request =
             new LaunchRequest
             {
                 TicketPath = item.SourcePath!,
@@ -263,13 +315,22 @@ public sealed partial class MainWindowViewModel
                 Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
                 ReviewAgent = StartReviewAgent,
                 ReviewModel = ReviewModelForLaunch,
-                BudgetUsd = budget,
+                BudgetUsd = budget > 0 ? RunBudgetToLaunch : budget,
                 Allow = SelectedProject.Config?.Allow ?? [],
                 ContinueRunId = run.RunId,
                 Note = note,
                 MergeBase = mergeBase,
-            },
-            reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+            };
+        if (RunHoldReason is { } hold)
+        {
+            // Nothing is recorded as sent back yet: that happens when the round really starts.
+            await HoldAsync(SelectedProject, "round", item.TicketId, $"{item.TicketId} round {run.Round + 1}", ProcessRunLauncher.BuildArguments(request),
+                PlannedRunUsd, RunBudgetIsOpen, hold, sendBack: true, note: note);
+            return;
+        }
+
+        var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged
+        Launch(() => _launcher.Start(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
         await _review.RecordSendBackAsync(item, note, at: decidedAt);
         StatusText = $"Sent {item.TicketId} back; round {run.Round + 1} is starting…";
     }
@@ -296,6 +357,7 @@ public sealed partial class MainWindowViewModel
         // "Yes" answers the question that was asked: about that ticket, in the state it was in.
         if (target is not null && target != DecisionTarget() || allowed?.Invoke() == false)
         {
+            ActionError = "Nothing was done: what the question was about has changed meanwhile. Click the button again.";
             StatusText = "Nothing was done: what the question was about has changed. Ask again.";
             return;
         }
@@ -378,18 +440,36 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    /// <summary>
+    /// What went wrong with the last thing the owner clicked (a merge, a pull request, an approval), shown next
+    /// to the buttons until he closes it or does something else. The status bar alone is too easy to miss.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActionError))]
+    public partial string? ActionError { get; set; }
+
+    public bool HasActionError => ActionError is not null;
+
+    [RelayCommand]
+    private void DismissActionError() => ActionError = null;
+
     private async Task RunActionAsync(Func<Task> action)
     {
         IsBusy = true;
+        ActionError = null;
         try
         {
+            var before = StatusText;
             await action();
+            var said = StatusText != before ? StatusText : null;
             DecisionNote = "";
             _lastPullRequestSync = DateTimeOffset.MinValue; // re-read pull requests now
             await RefreshAsync();
+            StatusText = said ?? StatusText; // what the action said about itself outlives its own refresh
         }
         catch (Exception e) when (e is GitException or InvalidOperationException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
+            ActionError = e.Message;
             StatusText = e.Message; // also a background process that could not be started (galley.exe missing, no rights)
         }
         finally
@@ -542,7 +622,7 @@ public sealed partial class MainWindowViewModel
                      nameof(HasDecisions), nameof(CanOpenPr), nameof(CanMerge), nameof(MergeBlockedReason), nameof(CanSendBack),
                      nameof(SendBackBlockedReason), nameof(CanDrop), nameof(MergeLabel), nameof(TicketIntent), nameof(HasIntent),
                      nameof(HasCheck), nameof(CheckPassed), nameof(CheckFailed), nameof(CheckText), nameof(CheckOutput), nameof(HasCheckOutput),
-                     nameof(HasReview), nameof(ReviewText), nameof(ReviewFindings), nameof(HasReviewFindings)])
+                     nameof(HasReview), nameof(ReviewText), nameof(ReviewFindings), nameof(HasReviewFindings), nameof(CanReviewAgain), nameof(ReviewAgainText)])
         {
             OnPropertyChanged(name);
         }

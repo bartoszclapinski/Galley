@@ -17,4 +17,19 @@ public static class Usd
             && decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out amount)
             && amount > 0;
     }
+
+    /// <summary>A limit the owner typed: a positive amount, or 0 for "no limit" (then <paramref name="limit"/> is null).</summary>
+    public static bool TryParseLimit(string? text, out decimal? limit)
+    {
+        limit = null;
+        if (TryParse(text, out var amount))
+        {
+            limit = amount;
+            return true;
+        }
+
+        var value = text?.Trim().Replace(',', '.') ?? "";
+        return value.Count(c => c == '.') <= 1
+            && decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var zero) && zero == 0;
+    }
 }

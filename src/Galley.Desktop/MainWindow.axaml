@@ -105,6 +105,17 @@
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="12,10" />
         </Style>
+        <!-- Why a button is greyed out: said where the button is, in a box that cannot be overlooked. -->
+        <Style Selector="Border.blocked">
+            <Setter Property="Background" Value="#FFF4D6" /><Setter Property="BorderBrush" Value="#E9C46A" /><Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" /><Setter Property="Padding" Value="10,8" />
+        </Style>
+        <Style Selector="Border.failed">
+            <Setter Property="Background" Value="#FDECEA" /><Setter Property="BorderBrush" Value="#E2A199" /><Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" /><Setter Property="Padding" Value="10,8" />
+        </Style>
+        <Style Selector="Border.failed TextBlock"><Setter Property="Foreground" Value="#7A1F14" /><Setter Property="LineHeight" Value="18" /></Style>
+        <Style Selector="Border.blocked TextBlock"><Setter Property="Foreground" Value="#5C4400" /><Setter Property="LineHeight" Value="18" /></Style>
         <Style Selector="Border.confirm">
             <Setter Property="Background" Value="#FFF4D6" />
             <Setter Property="BorderBrush" Value="#E9C46A" />
@@ -329,6 +340,28 @@
         <Style Selector="ComboBox.model, ComboBox.effort"><Setter Property="FontFamily" Value="{StaticResource MonoFont}" /><Setter Property="FontSize" Value="12" /><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
         <Style Selector="ComboBox.small"><Setter Property="FontSize" Value="11" /><Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="6,2" /></Style>
         <Style Selector="TextBox.modelField"><Setter Property="FontSize" Value="11" /><Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="6,2" /><Setter Property="FontFamily" Value="{StaticResource MonoFont}" /></Style>
+        <Style Selector="Border.composer"><Setter Property="Background" Value="White" /><Setter Property="BorderBrush" Value="#D5D8DC" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="12" /><Setter Property="Padding" Value="6,4,6,6" /></Style>
+        <Style Selector="Border.composer:focus-within"><Setter Property="BorderBrush" Value="#17191C" /></Style>
+        <Style Selector="TextBox.bare"><Setter Property="BorderThickness" Value="0" /><Setter Property="Background" Value="Transparent" /><Setter Property="Padding" Value="8,7" /></Style>
+        <Style Selector="TextBox.bare:pointerover /template/ Border#PART_BorderElement"><Setter Property="BorderThickness" Value="0" /><Setter Property="Background" Value="Transparent" /></Style>
+        <Style Selector="TextBox.bare:focus /template/ Border#PART_BorderElement"><Setter Property="BorderThickness" Value="0" /><Setter Property="Background" Value="Transparent" /></Style>
+        <Style Selector="Button.modelChip">
+            <Setter Property="Background" Value="Transparent" /><Setter Property="Foreground" Value="#454A52" /><Setter Property="CornerRadius" Value="13" />
+            <Setter Property="Padding" Value="10,5" /><Setter Property="FontSize" Value="11.5" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.modelChip:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#ECEEF1" /></Style>
+        <Style Selector="Button.sendRound">
+            <Setter Property="Width" Value="30" /><Setter Property="Height" Value="30" /><Setter Property="CornerRadius" Value="15" /><Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="#17191C" /><Setter Property="Foreground" Value="White" /><Setter Property="FontSize" Value="15" /><Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.sendRound:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#2D3036" /><Setter Property="Foreground" Value="White" /></Style>
+        <Style Selector="ctl|ModelMenu.boxed Button.modelChip">
+            <Setter Property="Background" Value="White" /><Setter Property="BorderBrush" Value="#D5D8DC" /><Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" /><Setter Property="Padding" Value="10,6" /><Setter Property="Foreground" Value="#17191C" /><Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="ListBox.agentTabs ListBoxItem"><Setter Property="Padding" Value="12,5" /><Setter Property="CornerRadius" Value="13" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="FontSize" Value="11.5" /></Style>
+        <Style Selector="ListBox.modelMenu ListBoxItem"><Setter Property="Padding" Value="10,7" /><Setter Property="CornerRadius" Value="6" /></Style>
         <Style Selector="Button.send">
             <Setter Property="Background" Value="#17191C" /><Setter Property="Foreground" Value="White" /><Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="12,9" /><Setter Property="FontWeight" Value="SemiBold" />
@@ -443,18 +476,24 @@
                         </ItemsControl>
                         <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                             <TextBlock Classes="caps" Text="AUTHOR" VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1" Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding StartAgent}" />
-                            <ComboBox Grid.Column="2" Classes="model" IsEditable="True" Width="210" ItemsSource="{Binding AuthorModel.Models}" Text="{Binding AuthorModel.Model}" PlaceholderText="default model" ToolTip.Tip="Model for the run" />
-                            <ComboBox Grid.Column="3" Classes="effort" Width="130" ItemsSource="{Binding AuthorModel.Efforts}" SelectedItem="{Binding AuthorModel.Effort}" ToolTip.Tip="Effort: how hard the model thinks. More effort is slower and costs more." />
+                            <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" Grid.Column="1" Grid.ColumnSpan="3" VerticalAlignment="Center" DataContext="{Binding AuthorModel}" />
                             <TextBlock Grid.Column="4" Classes="caps" Text="BUDGET $" VerticalAlignment="Center" IsVisible="{Binding BudgetApplies}" Margin="6,0,0,0" />
-                            <TextBox Grid.Column="5" Classes="field" Width="70" Text="{Binding StartBudget}" IsVisible="{Binding BudgetApplies}" />
+                            <TextBox Grid.Column="5" Classes="field" Width="70" Text="{Binding StartBudget}" IsVisible="{Binding BudgetApplies}" ToolTip.Tip="What the run may spend, author and reviewer together. 0 = no amount of its own: it may use what is left of today's budget, and does not hold it back from other runs." />
                             <Button Grid.Column="6" Grid.RowSpan="2" Classes="send" Content="Start run" Command="{Binding StartRunCommand}" IsEnabled="{Binding CanStart}" VerticalAlignment="Center" Margin="6,0,0,0" />
                             <TextBlock Grid.Row="1" Classes="caps" Text="REVIEWER" VerticalAlignment="Center" />
-                            <ComboBox Grid.Row="1" Grid.Column="1" Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding StartReviewAgent}" />
-                            <ComboBox Grid.Row="1" Grid.Column="2" Classes="model" IsEditable="True" Width="210" ItemsSource="{Binding ReviewerModel.Models}" Text="{Binding ReviewerModel.Model}" PlaceholderText="{Binding ReviewModelPlaceholder}" ToolTip.Tip="The reviewer&apos;s model, or off" />
-                            <ComboBox Grid.Row="1" Grid.Column="3" Classes="effort" Width="130" ItemsSource="{Binding ReviewerModel.Efforts}" SelectedItem="{Binding ReviewerModel.Effort}" ToolTip.Tip="Effort: how hard the model thinks. More effort is slower and costs more." />
+                            <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" VerticalAlignment="Center" DataContext="{Binding ReviewerModel}" />
                         </Grid>
-                        <TextBlock Classes="muted" Text="{Binding StartBlockedReason}" TextWrapping="Wrap" IsVisible="{Binding StartBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Classes="caps" Text="BRANCH" VerticalAlignment="Center" />
+                            <TextBox Classes="field" Width="380" FontFamily="{StaticResource MonoFont}" Text="{Binding StartBranch}" PlaceholderText="{Binding StartBranchPlaceholder}"
+                                     ToolTip.Tip="The name of this ticket's branch. Leave it empty for the name shown (the project's pattern); a name that is taken gets a number." />
+                        </StackPanel>
+                        <Border Classes="blocked" HorizontalAlignment="Left" MaxWidth="900" IsVisible="{Binding StartHoldNote, Converter={x:Static ObjectConverters.IsNotNull}}">
+                            <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="Will wait: " /><Run Text="{Binding StartHoldNote, Mode=OneWay}" /></TextBlock>
+                        </Border>
+                        <Border Classes="blocked" HorizontalAlignment="Left" MaxWidth="900" IsVisible="{Binding StartBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+                            <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="Cannot start: " /><Run Text="{Binding StartBlockedReason, Mode=OneWay}" /></TextBlock>
+                        </Border>
                         <TextBlock Foreground="#863F00" Text="{Binding InProgressText}" TextWrapping="Wrap" IsVisible="{Binding InProgressText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
 
@@ -684,13 +723,26 @@
                             <TextBox Classes="note" Text="{Binding DecisionNote}" AcceptsReturn="True" TextWrapping="Wrap" Height="84"
                                      PlaceholderText="What to fix (goes to the agent with Send back), or why you drop it" IsEnabled="{Binding HasDecisions}" />
                             <Button Classes="decide primary" Content="{Binding SendBackLabel}" Command="{Binding SendBackCommand}" IsEnabled="{Binding CanSendBack}" IsVisible="{Binding HasDecisions}" />
+                            <Border Classes="blocked" IsVisible="{Binding SendBackBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="Cannot send back: " /><Run Text="{Binding SendBackBlockedReason, Mode=OneWay}" /></TextBlock>
+                            </Border>
                             <Button Classes="decide" Content="Open pull request" Command="{Binding OpenPrCommand}" IsEnabled="{Binding CanOpenPr}" IsVisible="{Binding CanOpenPr}" />
                             <Button Classes="decide" Content="{Binding MergeLabel, StringFormat='Accept &amp; {0}'}" Command="{Binding MergeCommand}" IsEnabled="{Binding CanMerge}" IsVisible="{Binding HasPullRequest}" />
                             <Button Classes="decide" Content="Update with base" Command="{Binding UpdateWithBaseCommand}" IsVisible="{Binding CanUpdateWithBase}" />
+                            <Button Classes="decide" Content="Review again" Command="{Binding ReviewAgainCommand}" IsVisible="{Binding CanReviewAgain}"
+                                    ToolTip.Tip="The latest run has no review. This reviews it again with the reviewer and the budget below; nothing in the work changes." />
+                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding ReviewAgainText}" IsVisible="{Binding ReviewAgainText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                             <Button Classes="dropLink" Content="Drop" Command="{Binding DropCommand}" IsEnabled="{Binding CanDrop}" IsVisible="{Binding HasDecisions}" />
-                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding MergeBlockedReason}" IsVisible="{Binding MergeBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding SendBackBlockedReason}" IsVisible="{Binding SendBackBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            <Border Classes="blocked" IsVisible="{Binding MergeBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="Cannot merge: " /><Run Text="{Binding MergeBlockedReason, Mode=OneWay}" /></TextBlock>
+                            </Border>
                             <TextBlock Classes="muted" TextWrapping="Wrap" Text="Decided." IsVisible="{Binding !HasDecisions}" />
+                            <Border Classes="failed" IsVisible="{Binding HasActionError}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding ActionError, Mode=OneWay}" /></TextBlock>
+                                    <Button Classes="ghost" Content="OK" Command="{Binding DismissActionErrorCommand}" HorizontalAlignment="Left" Padding="10,4" />
+                                </StackPanel>
+                            </Border>
                             <Border Classes="confirm" IsVisible="{Binding IsConfirming}">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" />
@@ -701,9 +753,18 @@
                                 </StackPanel>
                             </Border>
                             <Grid ColumnDefinitions="4*,3*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6" Margin="0,8,0,0" IsVisible="{Binding HasDecisions}">
-                                <ComboBox ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding StartAgent}" HorizontalAlignment="Stretch" ToolTip.Tip="Agent for the next round" />
-                                <ComboBox Grid.Column="1" Classes="effort" HorizontalAlignment="Stretch" ItemsSource="{Binding AuthorModel.Efforts}" SelectedItem="{Binding AuthorModel.Effort}" ToolTip.Tip="Effort for the next round" />
-                                <ComboBox Grid.Row="1" Grid.ColumnSpan="2" Classes="model" IsEditable="True" HorizontalAlignment="Stretch" ItemsSource="{Binding AuthorModel.Models}" Text="{Binding AuthorModel.Model}" PlaceholderText="default model" ToolTip.Tip="Model for the next round" />
+                                <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" Grid.ColumnSpan="2" DataContext="{Binding AuthorModel}" ToolTip.Tip="Agent, model and effort for the next round" />
+                            <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Classes="caps" Text="REVIEWER" VerticalAlignment="Center" Width="62" />
+                                    <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding ReviewerModel}" ToolTip.Tip="The reviewer for the next round, and for Review again" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Classes="caps" Text="BUDGET $" VerticalAlignment="Center" Width="62" />
+                                    <TextBox Classes="field" Width="70" Text="{Binding StartBudget}"
+                                             ToolTip.Tip="What the next round may spend, author and reviewer together; for Review again, what that review may spend. 0 = no amount of its own: it may use what is left of today's budget, and does not hold it back from other runs." />
+                                </StackPanel>
+                            </StackPanel>
                             </Grid>
                         </StackPanel>
                     </Grid>
@@ -721,16 +782,28 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:PlanTicketLineViewModel">
                             <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,8">
-                                <Grid ColumnDefinitions="*,300" ColumnSpacing="18">
+                                <Grid ColumnDefinitions="*,340" ColumnSpacing="18">
                                     <StackPanel Spacing="5">
                                         <TextBlock TextWrapping="Wrap"><Run Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding Key}" /><Run Text="  " /><Run FontWeight="SemiBold" Text="{Binding Title}" /></TextBlock>
                                         <TextBlock IsVisible="{Binding HasDescription}" Text="{Binding Description}" TextWrapping="Wrap" Foreground="#454A52" LineHeight="19" />
                                         <TextBlock Text="{Binding Intent}" TextWrapping="Wrap" LineHeight="19" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Who}" TextWrapping="Wrap" />
-                                        <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding Review}" TextWrapping="Wrap" />
-                                        <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding Budget, StringFormat='budget {0}'}" />
+                                    <StackPanel Grid.Column="1" Spacing="5">
+                                        <Grid ColumnDefinitions="52,*" RowDefinitions="Auto,Auto" RowSpacing="6">
+                                            <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="author" VerticalAlignment="Center" />
+                                            <ctl:ModelMenu Grid.Column="1" Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding Model}" />
+                                            <TextBlock Grid.Row="1" Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="review" VerticalAlignment="Center" />
+                                            <ctl:ModelMenu Grid.Row="1" Grid.Column="1" Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding Review}" />
+                                        </Grid>
+                                        <Grid ColumnDefinitions="52,*" Margin="0,3,0,0">
+                                            <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="branch" VerticalAlignment="Center" />
+                                            <TextBox Grid.Column="1" MinHeight="26" Padding="6,3" FontSize="11.5" FontFamily="{StaticResource MonoFont}" Text="{Binding BranchText}" PlaceholderText="automatic name"
+                                                     ToolTip.Tip="The name of this ticket's branch. Leave it empty and it is named by the project's pattern, e.g. galley/T-004-budget-per-project." />
+                                        </Grid>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,0,0">
+                                            <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="budget $" VerticalAlignment="Center" />
+                                            <TextBox Width="76" MinHeight="26" Padding="6,3" FontSize="12" Text="{Binding BudgetText}" ToolTip.Tip="What this run may spend, in USD" />
+                                        </StackPanel>
                                         <TextBlock Classes="mono" FontSize="11.5" Foreground="#1D5FA3" Text="{Binding After}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Grid>
@@ -738,14 +811,18 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <TextBlock Classes="mono" FontSize="12" FontWeight="SemiBold" Text="{Binding Totals}" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Classes="mono" FontSize="12" FontWeight="SemiBold" Text="{Binding TicketTotals}" VerticalAlignment="Center" />
+                    <TextBlock Classes="mono" FontSize="12" FontWeight="SemiBold" Text="· budget for the whole plan $" VerticalAlignment="Center" />
+                    <TextBox Width="76" MinHeight="26" Padding="6,3" FontSize="12" Text="{Binding BudgetText}" ToolTip.Tip="What all the plan's runs together may spend, in USD" />
+                </StackPanel>
                 <TextBlock Text="{Binding Approving}" TextWrapping="Wrap" Foreground="#454A52" MaxWidth="900" HorizontalAlignment="Left" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button Classes="option primary" Content="Approve plan" CommandParameter="{Binding}"
                             Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ApprovePlanCommand}" />
                     <Button Classes="option" Content="Reject" CommandParameter="{Binding}"
                             Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectPlanCommand}" />
-                    <TextBlock Classes="muted" VerticalAlignment="Center" Margin="8,0,0,0" Text="To change it, tell the Assistant what to change: the new plan replaces this one." />
+                    <TextBlock Classes="muted" VerticalAlignment="Center" Margin="8,0,0,0" Text="Agents, models, review and budgets are yours to change here. For anything else tell the Assistant: the new plan replaces this one." />
                 </StackPanel>
             </StackPanel>
         </DataTemplate>
@@ -1071,6 +1148,10 @@
                 <Border DockPanel.Dock="Top" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,14">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button Classes="send" Content="{Binding ResumePausedText}" Command="{Binding ResumePausedCommand}" Margin="0,0,6,0"
+                                    IsVisible="{Binding HasPaused}" IsEnabled="{Binding CanResumePaused}" ToolTip.Tip="{Binding ResumePausedTip}" />
+                            <Button Classes="ghost" Content="{Binding DiscardHeldText}" Command="{Binding DiscardHeldCommand}" IsVisible="{Binding HasHeld}"
+                                    ToolTip.Tip="Take what waits for the budget out of the queue without starting it (paused runs stay)" />
                             <Button Classes="ghost" Content="Clean up" Command="{Binding CleanUpCommand}"
                                     ToolTip.Tip="Remove worktrees of finished tickets and evaluations, and merged branches (asks first)" />
                             <Button Classes="send" Content="+ New ticket" Command="{Binding NewTicketCommand}" Margin="6,0,0,0"
@@ -1098,6 +1179,26 @@
                     <TextBlock Foreground="#A8372A" Text="{Binding SelectedProject.BrokenFilesText}" TextWrapping="Wrap" Margin="18,6"
                                IsVisible="{Binding SelectedProject.BrokenFilesText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 </StackPanel>
+                <!-- The plan in progress: above the column headings, which stay right on top of the rows. -->
+                <Border DockPanel.Dock="Top" Classes="failed" IsVisible="{Binding HasActionError}" Margin="18,12,18,0">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Classes="ghost" Content="OK" Command="{Binding DismissActionErrorCommand}" Padding="10,4" Margin="12,0,0,0" VerticalAlignment="Top" />
+                        <TextBlock TextWrapping="Wrap" VerticalAlignment="Center"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding ActionError, Mode=OneWay}" /></TextBlock>
+                    </DockPanel>
+                </Border>
+                <Border DockPanel.Dock="Top" IsVisible="{Binding HasPlan}" Margin="18,12,18,12" Background="#F2F6FB" BorderBrush="#BCD5F1" BorderThickness="1" CornerRadius="6" Padding="12,10">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Classes="ghost" Content="Cancel plan" Command="{Binding CancelPlanCommand}" VerticalAlignment="Top" Margin="8,0,0,0" />
+                        <Button DockPanel.Dock="Right" Classes="option primary" Content="Start plan" Command="{Binding StartPlanCommand}" IsVisible="{Binding PlanWaitsForStart}" VerticalAlignment="Top" Margin="12,0,0,0" />
+                        <StackPanel Spacing="4">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Classes="mono" FontSize="11" FontWeight="Bold" Foreground="#1D5FA3" Text="PLAN  " /><Run FontWeight="SemiBold" Text="{Binding PlanTitle, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Classes="mono" FontSize="11.5" Text="{Binding PlanProgressText}" />
+                            <TextBlock Text="{Binding PlanNextText}" TextWrapping="Wrap" Foreground="#454A52" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
                 <Border DockPanel.Dock="Top" Height="30" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,0">
                     <Grid ColumnDefinitions="64,*,140,130,210,58,54,66,48" VerticalAlignment="Center">
                         <TextBlock Grid.Column="0" Classes="colHead" Text="Ticket" />
@@ -1118,18 +1219,6 @@
                 <Panel>
                     <ScrollViewer>
                         <StackPanel>
-                            <Border IsVisible="{Binding HasPlan}" Margin="18,14,18,0" Background="#F2F6FB" BorderBrush="#BCD5F1" BorderThickness="1" CornerRadius="6" Padding="12,10">
-                                <DockPanel>
-                                    <Button DockPanel.Dock="Right" Classes="ghost" Content="Cancel plan" Command="{Binding CancelPlanCommand}" VerticalAlignment="Top" Margin="12,0,0,0" />
-                                    <StackPanel Spacing="4">
-                                        <TextBlock TextWrapping="Wrap">
-                                            <Run Classes="mono" FontSize="11" FontWeight="Bold" Foreground="#1D5FA3" Text="PLAN  " /><Run FontWeight="SemiBold" Text="{Binding PlanTitle, Mode=OneWay}" />
-                                        </TextBlock>
-                                        <TextBlock Classes="mono" FontSize="11.5" Text="{Binding PlanProgressText}" />
-                                        <TextBlock Text="{Binding PlanNextText}" TextWrapping="Wrap" Foreground="#454A52" />
-                                    </StackPanel>
-                                </DockPanel>
-                            </Border>
                             <ItemsControl ItemsSource="{Binding SelectedProject.Rows}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:PlanRowViewModel">
@@ -1258,9 +1347,7 @@
                     <StackPanel Spacing="8">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <ComboBox Width="130" ItemsSource="{Binding AgentChoices}" SelectedItem="{Binding RetroAgent}" />
-                                <ComboBox Classes="model" IsEditable="True" Width="210" ItemsSource="{Binding RetroModelPick.Models}" Text="{Binding RetroModelPick.Model}" PlaceholderText="{Binding RetroModelPlaceholder}" ToolTip.Tip="Model for the retro" />
-                                <ComboBox Classes="effort" Width="120" ItemsSource="{Binding RetroModelPick.Efforts}" SelectedItem="{Binding RetroModelPick.Effort}" ToolTip.Tip="Effort: how hard the model thinks. More effort is slower and costs more." />
+                                <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" VerticalAlignment="Center" DataContext="{Binding RetroModelPick}" />
                                 <TextBox Classes="field" Width="64" Text="{Binding RetroBudget}" ToolTip.Tip="Budget in USD" />
                                 <Button Classes="send" Content="Run retro" Command="{Binding StartRetroCommand}" IsEnabled="{Binding CanStartRetro}" Margin="4,0,0,0"
                                         ToolTip.Tip="Look back at the runs since the last retro: causes of failures and at most three proposals" />
@@ -1600,6 +1687,10 @@
                         <TextBlock Text="Usage" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
                         <TextBlock Classes="muted" Text="all projects" VerticalAlignment="Center" />
                         <TextBlock Classes="mono small" Text="the daily budget and the limits are shared across projects · last 30 days" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Classes="caps" Text="DAILY BUDGET $" VerticalAlignment="Center" Margin="18,0,0,0" />
+                        <TextBox Classes="field" Width="80" Text="{Binding DailyBudgetText}" PlaceholderText="{Binding DailyBudgetPlaceholder}"
+                                 ToolTip.Tip="What all agents together may spend in a day, in USD. Nothing starts that could go over it." />
+                        <Button Classes="ghost" Content="Set" Command="{Binding SetDailyBudgetCommand}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
                 <ScrollViewer>
@@ -2014,19 +2105,22 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </Border>
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="14,10,14,6">
-                            <Button x:Name="TalkButton" Grid.Column="0" Classes="mic" Classes.listening="{Binding IsRecording}" Content="●"
-                                    IsEnabled="{Binding CanTalk}" ToolTip.Tip="Hold to talk (or hold F8); say 'tak' to approve the only waiting request" />
-                            <TextBox x:Name="AssistantInputBox" Grid.Column="1" Classes="chatInput" Text="{Binding AssistantInput}" AcceptsReturn="True" TextWrapping="Wrap"
-                                     MaxHeight="120" PlaceholderText="Message the Assistant, or hold ● to talk" />
-                            <Button Grid.Column="2" Classes="send" Content="Send" Command="{Binding SendToAssistantCommand}" IsEnabled="{Binding CanSendToAssistant}" />
-                        </Grid>
-                        <Grid ColumnDefinitions="Auto,*,6,110" Margin="14,0,14,8">
-                            <TextBlock Classes="mono small" Text="claude-code" VerticalAlignment="Center" Margin="0,0,8,0"
-                                       ToolTip.Tip="The Assistant runs on Claude Code, on your Claude subscription. These are Claude Code's models." />
-                            <ComboBox Grid.Column="1" Classes="model small" IsEditable="True" HorizontalAlignment="Stretch" ItemsSource="{Binding AssistantModelPick.Models}" Text="{Binding AssistantModelPick.Model}" PlaceholderText="{Binding AssistantModelPlaceholder}" ToolTip.Tip="The Assistant's model" />
-                            <ComboBox Grid.Column="3" Classes="effort small" HorizontalAlignment="Stretch" ItemsSource="{Binding AssistantModelPick.Efforts}" SelectedItem="{Binding AssistantModelPick.Effort}" ToolTip.Tip="The Assistant's effort" />
-                        </Grid>
+                        <!-- The composer, as chat apps have it: the text on top; below it the microphone, the model and Send. -->
+                        <Border Classes="composer" Margin="14,10,14,6">
+                            <StackPanel>
+                                <TextBox x:Name="AssistantInputBox" Classes="bare" Text="{Binding AssistantInput}" AcceptsReturn="True" TextWrapping="Wrap"
+                                         MinHeight="44" MaxHeight="160" PlaceholderText="Message the Assistant" />
+                                <DockPanel Margin="2,2,0,0">
+                                    <Button DockPanel.Dock="Right" Classes="sendRound" Content="↑" Command="{Binding SendToAssistantCommand}" IsEnabled="{Binding CanSendToAssistant}"
+                                            ToolTip.Tip="Send (Enter). Shift+Enter makes a new line." />
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <Button x:Name="TalkButton" Classes="mic" Classes.listening="{Binding IsRecording}" Content="●" Width="30" Height="30" CornerRadius="15"
+                                                IsEnabled="{Binding CanTalk}" ToolTip.Tip="Hold to talk (or hold F8); say 'tak, zatwierdzam' to approve the only waiting request" />
+                                        <ctl:ModelMenu DataContext="{Binding AssistantModelPick}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
                         <DockPanel Margin="14,0,14,12">
                             <Button Classes="link" Content="Download speech model (1.6 GB)" Command="{Binding DownloadSpeechModelCommand}" IsVisible="{Binding NeedsSpeechModel}"
                                     ToolTip.Tip="Whisper large-v3-turbo, recognised on this computer; nothing is sent anywhere" />
@@ -2042,10 +2136,10 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ChatMessageViewModel">
                                         <Panel Margin="0,0,0,14">
-                                            <Border IsVisible="{Binding IsOwner}" HorizontalAlignment="Right" MaxWidth="300" Background="#17191C" CornerRadius="10,10,2,10" Padding="11,8">
+                                            <Border IsVisible="{Binding IsOwner}" HorizontalAlignment="Right" Margin="48,0,0,0" Background="#17191C" CornerRadius="10,10,2,10" Padding="11,8">
                                                 <SelectableTextBlock Text="{Binding Text}" Foreground="White" TextWrapping="Wrap" LineHeight="18" />
                                             </Border>
-                                            <StackPanel IsVisible="{Binding IsAssistant}" HorizontalAlignment="Left" MaxWidth="345" Spacing="4">
+                                            <StackPanel IsVisible="{Binding IsAssistant}" HorizontalAlignment="Stretch" Margin="0,0,24,0" Spacing="4">
                                                 <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="19" />
                                                 <TextBlock Classes="mono" FontSize="10" Foreground="#9AA0A8" Text="{Binding Meta}" />
                                             </StackPanel>
@@ -2070,13 +2164,13 @@
                                                             <StackPanel Margin="0,0,0,6">
                                                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                                 <TextBlock Classes="mono" FontSize="11" Foreground="#6B7078" TextWrapping="Wrap">
-                                                                    <Run Text="{Binding Who}" /><Run Text=" · " /><Run Text="{Binding Review}" /><Run Text=" · " /><Run Text="{Binding Budget}" /><Run Text=" · " /><Run Text="{Binding After}" />
+                                                                    <Run Text="{Binding Settings, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding After, Mode=OneWay}" />
                                                                 </TextBlock>
                                                             </StackPanel>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
-                                                <TextBlock Classes="muted" FontSize="11.5" Text="The whole plan, with every ticket's intent, is in NEEDS ME of the project." TextWrapping="Wrap" />
+                                                <TextBlock Classes="muted" FontSize="11.5" Text="The whole plan, with every ticket's intent, is in NEEDS ME of the project. There you can also change agents, models, review and budgets." TextWrapping="Wrap" />
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                     <Button Classes="send" Content="Approve plan" CommandParameter="{Binding}"
                                                             Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).ApprovePlanCommand}" />

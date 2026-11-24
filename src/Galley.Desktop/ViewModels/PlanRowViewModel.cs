@@ -18,8 +18,8 @@ public sealed class PlanRowViewModel : ObservableObject
         ProjectName = projectName;
     }
 
-    public static PlanRowViewModel ForHeader(string header, int count) =>
-        new("header:" + header, $"{header.ToUpperInvariant()} · {count}", null, "");
+    /// <param name="key">The row's key ("header:" + the group's title): it must stay the same from refresh to refresh.</param>
+    public static PlanRowViewModel ForHeader(string key, string header) => new(key, header, null, "");
 
     public static PlanRowViewModel ForTicket(PlanItem item, string projectName) =>
         new("ticket:" + item.TicketId, null, item, projectName);
@@ -69,10 +69,24 @@ public sealed class PlanRowViewModel : ObservableObject
     public string WaitingModel => Proposal?.Retro.Finished?.Model ?? Proposal?.LayerText
         ?? (PlanProposal is { } plan ? $"{plan.State.Proposed.Tickets.Count} tickets" : "");
 
-    public string StateText => Item?.State switch
+    /// <summary>A run or a round of this ticket waits for the day's budget (it starts when the owner resumes it).</summary>
+    public bool IsHeld { get; private set; }
+
+    public void SetHeld(bool held)
+    {
+        if (held != IsHeld)
+        {
+            IsHeld = held;
+            OnPropertyChanged(nameof(IsHeld));
+            OnPropertyChanged(nameof(StateText));
+        }
+    }
+
+    public string StateText => IsHeld ? "waits · budget" : Item?.State switch
     {
         TicketState.NeedsYou => "needs you",
         TicketState.InReview => Item.PullRequestNumber is { } n ? $"PR #{n}" : "PR open",
+        TicketState.Stopped when IsPaused => "paused",
         { } state => state.ToString().ToLowerInvariant(),
         null => IsProposalRow ? "proposal" : IsRequestRow ? "asks you" : IsPlanRow ? "plan to approve" : "",
     };
@@ -85,6 +99,9 @@ public sealed class PlanRowViewModel : ObservableObject
     public bool IsPlanned => Item?.State == TicketState.Planned;
     public bool IsFailed => Item?.State is TicketState.Failed;
     public bool IsStopped => Item?.State is TicketState.Stopped;
+
+    /// <summary>Stopped by a limit of the owner's, not by him or by a failure: it can be resumed where it stopped.</summary>
+    public bool IsPaused => Item is { State: TicketState.Stopped, LatestRun.PausedBy: not null };
     public bool IsAbandoned => Item?.State is TicketState.Abandoned;
 
     public string Cost => Item is { RunCount: > 0 } i ? "$" + i.TotalCostUsd.ToString("0.000", CultureInfo.InvariantCulture) : "";

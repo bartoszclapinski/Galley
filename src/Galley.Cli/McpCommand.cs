@@ -306,7 +306,7 @@ public sealed class GalleyTools
     }
 
     [McpServerTool(Name = "propose_plan")]
-    [Description("Propose a plan for a piece of work in one project: the tickets, which must be merged before which, and for each ticket the agent, model, review and budget. The owner approves the whole plan once; Galley then creates the tickets and starts the runs by itself (a dependent ticket only after the tickets before it are merged). A new proposal replaces one that still waits. Read the code before you plan.")]
+    [Description("Propose a plan for a piece of work in one project: the tickets, which must be merged before which, and for each ticket the agent, model, review and budget. The owner approves the whole plan once (that creates the tickets) and starts it himself; Galley then starts the runs by itself (a dependent ticket only after the tickets before it are merged). A new proposal replaces one that still waits. Read the code before you plan.")]
     public static async Task<string> ProposePlan(
         [Description("What the owner asked for, in his words")] string goal,
         [Description("The tickets, dependencies first: a ticket may only depend on tickets listed before it")] PlanTicketInput[] tickets,
