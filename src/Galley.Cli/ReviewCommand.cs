@@ -135,7 +135,7 @@ public static class ReviewCommand
         {
             null => "Nothing to review: the run changed nothing, or the review was stopped.",
             { Error: { } error } => $"No review: {error}",
-            _ => $"{review.Intent.Count(v => v.Status == IntentStatus.Met)}/{review.Intent.Count} intent lines met, {review.Findings.Count} findings. {review.Summary}",
+            _ => $"{review.Intent.Count(v => v.Status == IntentStatus.Met)}/{review.Intent.Count} intent lines met, {review.Findings.Count} findings, {review.Notes.Count} notes. {review.Summary}",
         });
         return review is { Error: null } ? 0 : 1;
     }

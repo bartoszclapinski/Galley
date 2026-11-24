@@ -10,6 +10,24 @@ public sealed class IntentReviewTests
     private static readonly IReadOnlyList<string> Intent = ["mul(a, b) returns a * b", "div by zero raises ValueError"];
 
     [Fact]
+    public void Notes_are_kept_apart_from_findings_and_a_review_without_them_still_reads()
+    {
+        var review = IntentReview.Parse("r1", "claude-code", "opus", Intent,
+            """{"intent":[],"findings":["Refund ignores the tenant"],"notes":["A space is missing after = in main.js", "  "],"summary":"One real problem."}""", 0.1m);
+
+        Assert.Equal(["Refund ignores the tenant"], review.Findings);
+        Assert.Equal(["A space is missing after = in main.js"], review.Notes);
+
+        var old = IntentReview.Parse("r1", "claude-code", "opus", Intent, """{"intent":[],"findings":["x"],"summary":"s"}""", null);
+        Assert.Equal((1, 0), (old.Findings.Count, old.Notes.Count)); // an answer without notes: nothing is lost
+
+        Assert.Contains("\"notes\"", IntentReview.Schema);
+        var prompt = IntentReview.BuildPrompt(new Galley.Core.Tickets.Ticket { Id = "T-1", Title = "t", Body = "b", Intent = Intent }, "diff", null);
+        Assert.Contains("- notes:", prompt);
+        Assert.Contains("when in doubt it is a note", prompt);
+    }
+
+    [Fact]
     public void Verdicts_are_matched_to_intent_lines_by_number()
     {
         var review = IntentReview.Parse("r1", "claude-code", "sonnet", Intent, """

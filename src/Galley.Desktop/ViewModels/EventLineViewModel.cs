@@ -50,7 +50,7 @@ public sealed record EventLineViewModel(string Time, LineKind Kind, string Marke
                 $"Check failed: {c.Command}{(c.TimedOut ? " (timed out)" : c.ExitCode is { } code ? $" (exit {code})" : "")}"),
             ReviewFinished { Error: { } error } r => new(time, LineKind.Error, "◇", $"No review ({r.Model ?? r.Agent}): {error}"),
             ReviewFinished r => new(time, LineKind.Summary, "◇",
-                $"Reviewed by {r.Model ?? r.Agent}: {r.Intent.Count(v => v.Status == IntentStatus.Met)}/{r.Intent.Count} intent lines met, {r.Findings.Count} finding{(r.Findings.Count == 1 ? "" : "s")}"),
+                $"Reviewed by {r.Model ?? r.Agent}: {r.Intent.Count(v => v.Status == IntentStatus.Met)}/{r.Intent.Count} intent lines met, {r.Findings.Count} finding{(r.Findings.Count == 1 ? "" : "s")}{(r.Notes.Count > 0 ? $", {r.Notes.Count} note{(r.Notes.Count == 1 ? "" : "s")}" : "")}"),
             AgentSessionStarted s => new(time, LineKind.Info, "·", $"Session {s.SessionId} · Claude Code {s.AgentVersion} · {s.Model}"),
             ToolCall c => new(time, LineKind.Tool, "›", $"{c.ToolName}  {ToolInput.Describe(c.InputJson)}") { ToolName = c.ToolName, ToolDetail = ToolInput.Describe(c.InputJson) },
             ToolResult { IsError: true } r => new(time, LineKind.Error, "!", ToolInput.FirstLine(r.Output)),

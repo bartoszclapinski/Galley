@@ -530,6 +530,9 @@ public sealed class RunCoordinator(
                     {
                         prompt.AppendLine($"- {finding}");
                     }
+
+                    // Every extra change is new ground for the next review: a round that tidies in passing never ends.
+                    prompt.AppendLine("Fix these and what the owner's note asks for, nothing else: do not rework, rename or tidy code the list does not mention.");
                 }
             }
         }

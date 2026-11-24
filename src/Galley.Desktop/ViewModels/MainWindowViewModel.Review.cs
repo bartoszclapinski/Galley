@@ -250,6 +250,12 @@ public sealed partial class MainWindowViewModel
     public IReadOnlyList<string> ReviewFindings => LatestReview?.Findings ?? [];
     public bool HasReviewFindings => ReviewFindings.Count > 0;
 
+    /// <summary>The reviewer's remarks that do not block a merge.</summary>
+    public IReadOnlyList<string> ReviewNotes => LatestReview?.Notes ?? [];
+
+    /// <summary>Said above the notes of a review that found nothing else, so the owner does not send the work back for them out of habit.</summary>
+    public bool ReviewHasOnlyNotes => LatestReview is { Error: null, Findings.Count: 0, Notes.Count: > 0 } review && review.Intent.All(v => v.Status == IntentStatus.Met);
+
     private static string Seconds(long ms) => (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s";
 
     public bool CanSendBack => !IsBusy && IsOpenForDecision && SendBackBlockedReason is null;
@@ -640,7 +646,7 @@ public sealed partial class MainWindowViewModel
                      nameof(HasDecisions), nameof(CanOpenPr), nameof(CanMerge), nameof(MergeBlockedReason), nameof(CanSendBack),
                      nameof(SendBackBlockedReason), nameof(CanDrop), nameof(MergeLabel), nameof(TicketIntent), nameof(HasIntent),
                      nameof(HasCheck), nameof(CheckPassed), nameof(CheckFailed), nameof(CheckText), nameof(CheckOutput), nameof(HasCheckOutput),
-                     nameof(HasReview), nameof(ReviewText), nameof(ReviewFindings), nameof(HasReviewFindings), nameof(CanReviewAgain), nameof(ReviewAgainText)])
+                     nameof(HasReview), nameof(ReviewText), nameof(ReviewFindings), nameof(HasReviewFindings), nameof(ReviewNotes), nameof(ReviewHasOnlyNotes), nameof(CanReviewAgain), nameof(ReviewAgainText)])
         {
             OnPropertyChanged(name);
         }

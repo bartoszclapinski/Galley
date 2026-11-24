@@ -240,6 +240,11 @@ public sealed class GalleyState
                 {
                     text.AppendLine($"    finding: {finding}");
                 }
+
+                foreach (var note in review.Notes)
+                {
+                    text.AppendLine($"    note (does not block a merge): {note}");
+                }
             }
         }
 

@@ -262,8 +262,17 @@ public sealed record ReviewFinished : RunEvent
     public string? Model { get; init; }
     public IReadOnlyList<IntentVerdict> Intent { get; init; } = [];
 
-    /// <summary>Problems the reviewer found beyond the Intent lines (bugs, risks, leftovers).</summary>
+    /// <summary>
+    /// Problems the reviewer found beyond the Intent lines that must be fixed before a merge (wrong behaviour,
+    /// lost data, breaches of the project's instructions). Reviews recorded before notes existed have everything here.
+    /// </summary>
     public IReadOnlyList<string> Findings { get; init; } = [];
+
+    /// <summary>
+    /// Remarks that do not block a merge and do not send the work back: style, small cleanups, edge cases the
+    /// reviewer could not verify, ideas for later.
+    /// </summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
 
     public string? Summary { get; init; }
     public decimal? CostUsd { get; init; }

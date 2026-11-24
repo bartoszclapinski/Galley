@@ -633,6 +633,23 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+                                        <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding ReviewHasOnlyNotes}"
+                                                   Text="Nothing blocks a merge. The notes are the reviewer's remarks for you; the agent gets them only if you write them into a send back." />
+                                        <ItemsControl ItemsSource="{Binding ReviewNotes}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Border Classes="finding" Margin="0,0,0,8">
+                                                        <StackPanel Spacing="6">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <TextBlock Text="reviewer" FontWeight="Bold" />
+                                                                <Border Classes="pill"><TextBlock Text="note" /></Border>
+                                                            </StackPanel>
+                                                            <SelectableTextBlock Text="{Binding}" TextWrapping="Wrap" LineHeight="19" Foreground="#454A52" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                         <StackPanel Spacing="6" IsVisible="{Binding HasCheckOutput}">
                                             <TextBlock Classes="caps" Text="{Binding CheckText}" />
                                             <Border Classes="code">

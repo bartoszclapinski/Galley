@@ -42,7 +42,7 @@ public sealed partial class MainWindowViewModel
 
             rows.Add(run.Review switch
             {
-                { Error: null } r => new("review", $"{r.Intent.Count(v => v.Status == Galley.Core.Events.IntentStatus.Met)}/{r.Intent.Count} met · {r.Findings.Count} finding{(r.Findings.Count == 1 ? "" : "s")}", r.Findings.Count > 0),
+                { Error: null } r => new("review", $"{r.Intent.Count(v => v.Status == Galley.Core.Events.IntentStatus.Met)}/{r.Intent.Count} met · {r.Findings.Count} finding{(r.Findings.Count == 1 ? "" : "s")}{(r.Notes.Count > 0 ? $" · {r.Notes.Count} note{(r.Notes.Count == 1 ? "" : "s")}" : "")}", r.Findings.Count > 0),
                 { Error: { } e } => new("review", "not done", true),
                 null => new("review", "–", false),
             });

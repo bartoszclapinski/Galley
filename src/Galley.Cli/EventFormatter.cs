@@ -40,6 +40,7 @@ public static class EventFormatter
         var lines = new List<string> { $"  review ({r.Model ?? r.Agent}, {Cost(r.CostUsd)}): {r.Intent.Count(v => v.Status == IntentStatus.Met)}/{r.Intent.Count} intent lines met" };
         lines.AddRange(r.Intent.Select(v => $"    [{v.Status.ToString().ToLowerInvariant()}] {v.Line}{(v.Status == IntentStatus.Met || v.Reason is null ? "" : $" ({v.Reason})")}"));
         lines.AddRange(r.Findings.Select(f => $"    finding: {f}"));
+        lines.AddRange(r.Notes.Select(n => $"    note: {n}"));
         return string.Join("\n", lines);
     }
 

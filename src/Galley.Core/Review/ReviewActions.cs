@@ -169,6 +169,15 @@ public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests
                         text.AppendLine($"- {finding}");
                     }
                 }
+
+                if (reviewed.Notes.Count > 0)
+                {
+                    text.AppendLine().AppendLine("Notes (not blocking):");
+                    foreach (var note in reviewed.Notes)
+                    {
+                        text.AppendLine($"- {note}");
+                    }
+                }
             }
 
             text.AppendLine();

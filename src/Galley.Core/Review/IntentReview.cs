@@ -29,9 +29,10 @@ public static class IntentReview
             "status":{"type":"string","enum":["met","partly","missed"]},
             "reason":{"type":"string","description":"one sentence, pointing at the code"}},
             "required":["line","status","reason"]}},
-          "findings":{"type":"array","items":{"type":"string"},"description":"real problems beyond the Intent; empty if none"},
+          "findings":{"type":"array","items":{"type":"string"},"description":"problems that must be fixed before a merge; empty if none"},
+          "notes":{"type":"array","items":{"type":"string"},"description":"remarks that do not block a merge; empty if none"},
           "summary":{"type":"string","description":"one or two sentences"}},
-          "required":["intent","findings","summary"]}
+          "required":["intent","findings","notes","summary"]}
         """;
 
     /// <summary>
@@ -120,8 +121,13 @@ public static class IntentReview
         prompt.AppendLine()
             .AppendLine("The working directory is this branch's checkout; read files when the diff alone is not enough.")
             .AppendLine("For every Intent line say: met (fully done, visible in the code), partly, or missed, with a one-sentence reason.")
-            .AppendLine("Judge what the code does, not what the agent claims. Then list real problems in the changes beyond the Intent")
-            .AppendLine("(bugs, missed edge cases, leftover or unrelated files); leave the list empty when there are none. Do not invent problems.");
+            .AppendLine("Judge what the code does, not what the agent claims. Then look at the changes beyond the Intent and sort what you see into two lists:")
+            .AppendLine("- findings: what must be fixed before this is merged. Behaviour that is wrong or broken on a path a user or the tests really take,")
+            .AppendLine("  lost data, a security hole, a breach of the project's instructions, removed or weakened tests, unrelated or leftover files.")
+            .AppendLine("  For a finding you can point at the code and say what goes wrong and when.")
+            .AppendLine("- notes: everything else worth a sentence. Style, formatting and naming, small cleanups, an edge case you could not verify")
+            .AppendLine("  or that no code path reaches today, ideas for later. Notes never send the work back; the owner reads them and decides.")
+            .AppendLine("Every finding costs another round of work, so when in doubt it is a note. Leave a list empty when there is nothing for it. Do not invent problems.");
 
         return prompt.ToString().TrimEnd();
     }
@@ -155,9 +161,11 @@ public static class IntentReview
                 }
             }
 
-            var findings = root.TryGetProperty("findings", out var f) && f.ValueKind == JsonValueKind.Array
-                ? f.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).ToList()
+            List<string> Strings(string name) => root.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).ToList()
                 : [];
+
+            var findings = Strings("findings");
 
             return new ReviewFinished
             {
@@ -168,6 +176,7 @@ public static class IntentReview
                 Intent = intent.Select((line, i) => verdicts.GetValueOrDefault(i + 1)
                     ?? new IntentVerdict { Line = line, Status = IntentStatus.Missed, Reason = "The reviewer did not judge this line." }).ToList(),
                 Findings = findings,
+                Notes = Strings("notes"),
                 Summary = root.TryGetProperty("summary", out var summary) ? summary.GetString()?.Trim() : null,
             };
         }
