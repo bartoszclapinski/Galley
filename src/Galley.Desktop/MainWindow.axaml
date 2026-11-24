@@ -760,7 +760,7 @@
                             <TextBlock Classes="muted" TextWrapping="Wrap" Text="Decided." IsVisible="{Binding !HasDecisions}" />
                             <Border Classes="failed" IsVisible="{Binding HasActionError}">
                                 <StackPanel Spacing="6">
-                                    <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding ActionError, Mode=OneWay}" /></TextBlock>
+                                    <SelectableTextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding ActionError, Mode=OneWay}" /></SelectableTextBlock>
                                     <Button Classes="ghost" Content="OK" Command="{Binding DismissActionErrorCommand}" HorizontalAlignment="Left" Padding="10,4" />
                                 </StackPanel>
                             </Border>
@@ -1203,7 +1203,7 @@
                 <Border DockPanel.Dock="Top" Classes="failed" IsVisible="{Binding HasActionError}" Margin="18,12,18,0">
                     <DockPanel>
                         <Button DockPanel.Dock="Right" Classes="ghost" Content="OK" Command="{Binding DismissActionErrorCommand}" Padding="10,4" Margin="12,0,0,0" VerticalAlignment="Top" />
-                        <TextBlock TextWrapping="Wrap" VerticalAlignment="Center"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding ActionError, Mode=OneWay}" /></TextBlock>
+                        <SelectableTextBlock TextWrapping="Wrap" VerticalAlignment="Center"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding ActionError, Mode=OneWay}" /></SelectableTextBlock>
                     </DockPanel>
                 </Border>
                 <Border DockPanel.Dock="Top" IsVisible="{Binding HasPlan}" Margin="18,12,18,12" Background="#F2F6FB" BorderBrush="#BCD5F1" BorderThickness="1" CornerRadius="6" Padding="12,10">

@@ -7,8 +7,25 @@ public sealed record GitHubRepository(string NameWithOwner, string DefaultBranch
 public sealed record PullRequestRef(int Number, string Url);
 
 /// <summary>State as GitHub reports it: OPEN, MERGED or CLOSED; mergeable: MERGEABLE, CONFLICTING or UNKNOWN.</summary>
-public sealed record PullRequestStatus(string State, string Mergeable)
+/// <param name="ChecksRunning">GitHub is still running checks on the pull request (e.g. its tests in Actions).</param>
+public sealed record PullRequestStatus(string State, string Mergeable, bool ChecksRunning = false)
 {
+    /// <summary>From <c>gh pr view --json state,mergeable,statusCheckRollup</c>.</summary>
+    public static PullRequestStatus FromJson(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        // A check run has a status (QUEUED, IN_PROGRESS, COMPLETED…); a commit status has a state (PENDING, SUCCESS…).
+        var running = root.TryGetProperty("statusCheckRollup", out var checks) && checks.ValueKind == JsonValueKind.Array
+            && checks.EnumerateArray().Any(c =>
+                c.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String ? status.GetString() != "COMPLETED"
+                : c.TryGetProperty("state", out var state) && state.GetString() is "PENDING" or "EXPECTED");
+        return new PullRequestStatus(
+            root.GetProperty("state").GetString() ?? "UNKNOWN",
+            root.GetProperty("mergeable").GetString() ?? "UNKNOWN",
+            running);
+    }
+
     public bool IsOpen => State == "OPEN";
     public bool IsMerged => State == "MERGED";
     public bool IsClosed => State == "CLOSED";
@@ -79,11 +96,7 @@ public sealed class GitHubPullRequests : IPullRequests
 
     public async Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number)
     {
-        var json = await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "state,mergeable"]);
-        using var doc = JsonDocument.Parse(json);
-        return new PullRequestStatus(
-            doc.RootElement.GetProperty("state").GetString() ?? "UNKNOWN",
-            doc.RootElement.GetProperty("mergeable").GetString() ?? "UNKNOWN");
+        return PullRequestStatus.FromJson(await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "state,mergeable,statusCheckRollup"]));
     }
 
     public async Task<string?> MergeAsync(string repositoryRoot, int number, string method, string? headCommit = null)

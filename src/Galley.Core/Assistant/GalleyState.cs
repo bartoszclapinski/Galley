@@ -42,6 +42,9 @@ public sealed class GalleyState
             ? Galley.Core.Planning.WorkPlanProgress.Of(plan, project.Items, Runs.Runs.Where(r => Plan.BelongsTo(r, project.Config.Path)), IsHostAlive, project.Config.BudgetUsd ?? 1.00m)
             : null;
 
+    /// <summary>What the owner clicked in the app and did not work, oldest first.</summary>
+    public IReadOnlyList<ActionFailed> FailedActions { get; private init; } = [];
+
     /// <summary>What retros and the Assistant cost; part of the daily budget.</summary>
     public IReadOnlyList<(DateTimeOffset At, decimal Usd)> OtherCosts { get; }
 
@@ -53,12 +56,17 @@ public sealed class GalleyState
         var retros = new Galley.Core.Retro.RetroProjection();
         var assistant = new AssistantProjection();
         var plans = new Galley.Core.Planning.WorkPlanProjection();
+        var failed = new List<ActionFailed>();
         await foreach (var stored in eventLog.ReadAfterAsync(0))
         {
             plans.Apply(stored);
             runs.Apply(stored);
             retros.Apply(stored);
             assistant.Apply(stored);
+            if (stored.Event is ActionFailed failure)
+            {
+                failed.Add(failure);
+            }
         }
 
         var projects = new List<ProjectState>();
@@ -69,7 +77,7 @@ public sealed class GalleyState
             projects.Add(new ProjectState(project, items, files));
         }
 
-        return new GalleyState(config, runs, projects, isHostAlive, [.. CostSummary.Other(retros, assistant)], plans);
+        return new GalleyState(config, runs, projects, isHostAlive, [.. CostSummary.Other(retros, assistant)], plans) { FailedActions = failed };
     }
 
     /// <summary>A project by name (case-insensitive) or path; with one project, that one.</summary>
@@ -150,6 +158,18 @@ public sealed class GalleyState
             foreach (var item in project.Items.Where(i => i.State is TicketState.NeedsYou or TicketState.InReview or TicketState.Running or TicketState.Failed))
             {
                 text.AppendLine($"  - {Line(item)}");
+            }
+        }
+
+        // What the owner saw fail in the app in the last day: he may ask "why did the merge not work?".
+        var lately = FailedActions.Where(f => now - f.OccurredAt < TimeSpan.FromDays(1)).TakeLast(5).ToList();
+        if (lately.Count > 0)
+        {
+            text.AppendLine("Actions the owner clicked in the app that did not work (newest last; the message is what he saw):");
+            foreach (var failure in lately)
+            {
+                var where = string.Join(" ", new[] { failure.TicketId, failure.ProjectPath is { } path ? $"({FindProject(path)?.Name ?? path})" : null }.Where(s => s is not null));
+                text.AppendLine($"  - {failure.OccurredAt.ToLocalTime():HH:mm} {where}: {failure.Error.ReplaceLineEndings(" ")}");
             }
         }
 

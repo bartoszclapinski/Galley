@@ -505,6 +505,9 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Contains("Could not start it", vm.ActionError); // said next to the buttons too, not only in the status bar
         Assert.True(vm.HasActionError);
         Assert.DoesNotContain(_log.Events, e => e.Event is TicketDecided);
+        var failure = Assert.Single(_log.Events.Select(e => e.Event).OfType<ActionFailed>()); // recorded, so the Assistant can see it
+        Assert.Equal(vm.ActionError, failure.Error);
+        Assert.NotNull(failure.TicketId);
 
         _launcher.StartFails = null;
         await vm.SendBackCommand.ExecuteAsync(null);
@@ -1791,6 +1794,23 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
 
         Assert.Null(vm.ConfirmText);
         Assert.Empty(_github.Merged);
+    }
+
+    [Fact]
+    public async Task A_pull_request_whose_checks_still_run_on_github_waits_with_the_merge()
+    {
+        Finished(pullRequest: 5);
+        _github.Status = PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS","conclusion":""}]}""");
+        var vm = await OnTicketAsync();
+        await vm.RefreshAsync();
+
+        Assert.False(vm.CanMerge);
+        Assert.Contains("still running", vm.MergeBlockedReason);
+        Assert.Contains("checks running", vm.PullRequestText);
+
+        Assert.False(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"context":"ci","state":"SUCCESS"}]}""").ChecksRunning);
+        Assert.True(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"context":"ci","state":"PENDING"}]}""").ChecksRunning);
+        Assert.False(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"UNKNOWN"}""").ChecksRunning);
     }
 
     [Fact]

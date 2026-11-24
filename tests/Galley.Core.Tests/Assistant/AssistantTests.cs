@@ -80,7 +80,9 @@ public sealed class AssistantTests
         var log = new MemoryLog(
             new RunStarted { RunId = "r1", TicketId = "T-001", TicketTitle = "Add sub", Agent = "claude-code", Model = "haiku", WorkingDirectory = project },
             new UsageReported { RunId = "r1", CostUsd = 0.02m },
-            new RunFinished { RunId = "r1", Outcome = RunOutcome.Completed });
+            new RunFinished { RunId = "r1", Outcome = RunOutcome.Completed },
+            new ActionFailed { RunId = "action-1", ProjectPath = project, TicketId = "T-001", Error = "gh pr merge failed:" + Environment.NewLine + "the base branch policy prohibits the merge." },
+            new ActionFailed { RunId = "action-0", TicketId = "T-009", Error = "an old one", OccurredAt = DateTimeOffset.UtcNow.AddDays(-3) });
 
         var state = await GalleyState.LoadAsync(log, configPath, _ => true);
 
@@ -90,6 +92,8 @@ public sealed class AssistantTests
         var overview = state.Overview(DateTimeOffset.Now);
         Assert.Contains("of the $5.00 daily budget", overview);
         Assert.Contains("T-001 Add sub — needs the owner", overview);
+        Assert.Contains("T-001 (calc): gh pr merge failed: the base branch policy prohibits the merge.", overview); // what the owner saw fail in the app
+        Assert.DoesNotContain("an old one", overview);
         Assert.Contains("Run r1 (round 1, claude-code haiku): completed, $0.020", state.TicketText(state.Projects[0], "t-001"));
         Assert.Equal("Nothing is running.", state.RunningText());
     }

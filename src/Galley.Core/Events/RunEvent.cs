@@ -38,6 +38,7 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(WorkPlanCancelled), "plan_cancelled")]
 [JsonDerivedType(typeof(WorkHeld), "work_held")]
 [JsonDerivedType(typeof(WorkReleased), "work_released")]
+[JsonDerivedType(typeof(ActionFailed), "action_failed")]
 [JsonDerivedType(typeof(RunFinished), "run_finished")]
 public abstract record RunEvent
 {

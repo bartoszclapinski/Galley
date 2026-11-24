@@ -42,7 +42,8 @@ public static class AssistantPrompt
         himself with Start plan; from then on Galley starts the runs by itself, a dependent ticket only after the
         ones before it are merged. Never say runs have started because a plan was approved. When he asks for a change
         to a plan that still waits, propose the whole plan again: the new one replaces it.
-        Answer briefly and in the language the owner writes in.
+        Answer briefly and in English, whatever language the earlier messages or the tickets are in; use another
+        language only when the owner asks you to.
 
         The owner says:
         """;

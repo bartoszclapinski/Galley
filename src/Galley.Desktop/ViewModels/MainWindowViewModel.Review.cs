@@ -133,11 +133,15 @@ public sealed partial class MainWindowViewModel
             { IsMerged: true } => $"Pull request #{number} · merged",
             { IsClosed: true } => $"Pull request #{number} · closed",
             { HasConflicts: true } => $"Pull request #{number} · open · conflicts with the base branch",
+            { ChecksRunning: true } => $"Pull request #{number} · open · GitHub checks running",
             { Mergeable: "MERGEABLE" } => $"Pull request #{number} · open · can be merged",
             _ => $"Pull request #{number} · open",
         };
 
     public bool PullRequestHasConflicts => SelectedPullRequestStatus?.HasConflicts == true;
+
+    /// <summary>GitHub is still running the pull request's checks; a repository that requires them refuses a merge until they pass.</summary>
+    public bool PullRequestChecksRunning => SelectedPullRequestStatus is { IsOpen: true, ChecksRunning: true };
 
     /// <summary>The ticket can still be decided about (it is not running, merged or dropped).</summary>
     private bool IsOpenForDecision => Ticket is { State: TicketState.NeedsYou or TicketState.InReview or TicketState.Failed or TicketState.Stopped or TicketState.Abandoned };
@@ -198,10 +202,11 @@ public sealed partial class MainWindowViewModel
         NotifyReview();
     }
 
-    public bool CanMerge => !IsBusy && Ticket is { State: TicketState.InReview } && !PullRequestHasConflicts;
+    public bool CanMerge => !IsBusy && Ticket is { State: TicketState.InReview } && !PullRequestHasConflicts && !PullRequestChecksRunning;
 
     public string? MergeBlockedReason => Ticket is not { State: TicketState.InReview } ? null
         : PullRequestHasConflicts ? "The pull request conflicts with the base branch. Send it back: the agent merges the latest base branch and resolves the conflicts."
+        : PullRequestChecksRunning ? "GitHub is still running the pull request's checks. Merge unlocks when they finish (usually a minute or two)."
         : CheckFailed ? "The check failed. Send it back, or merge anyway: you will be asked to confirm."
         : null;
 
@@ -471,6 +476,19 @@ public sealed partial class MainWindowViewModel
         {
             ActionError = e.Message;
             StatusText = e.Message; // also a background process that could not be started (galley.exe missing, no rights)
+            try
+            {
+                // Recorded, so the Assistant can see what the owner saw when he asks it why something did not work.
+                await _eventLog.AppendAsync(new ActionFailed
+                {
+                    RunId = $"action-{_now().UtcDateTime:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("n")[..4]}",
+                    ProjectPath = SelectedProject?.Path, TicketId = Ticket?.TicketId, Error = e.Message,
+                });
+            }
+            catch (Exception log) when (log is IOException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                // the message is on screen; not being able to record it must not hide it
+            }
         }
         finally
         {
@@ -618,7 +636,7 @@ public sealed partial class MainWindowViewModel
 
     private void NotifyReview()
     {
-        foreach (var name in (string[])[nameof(HasPullRequest), nameof(PullRequestUrl), nameof(PullRequestText), nameof(PullRequestHasConflicts),
+        foreach (var name in (string[])[nameof(HasPullRequest), nameof(PullRequestUrl), nameof(PullRequestText), nameof(PullRequestHasConflicts), nameof(PullRequestChecksRunning),
                      nameof(HasDecisions), nameof(CanOpenPr), nameof(CanMerge), nameof(MergeBlockedReason), nameof(CanSendBack),
                      nameof(SendBackBlockedReason), nameof(CanDrop), nameof(MergeLabel), nameof(TicketIntent), nameof(HasIntent),
                      nameof(HasCheck), nameof(CheckPassed), nameof(CheckFailed), nameof(CheckText), nameof(CheckOutput), nameof(HasCheckOutput),
