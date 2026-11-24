@@ -199,6 +199,36 @@ public sealed class GalleyTools
         });
     }
 
+    [McpServerTool(Name = "request_project_map")]
+    [Description("Ask to save a map of a project for the agents that work on it; they get it with every ticket, so they do not start by finding their way around. "
+        + "Read the code first (README, build files, the main directories, a few typical files and tests). Write Markdown, at most about 150 lines: "
+        + "what the project is and does; the layout (directory or file -> what lives there); how to build, run and test it (exact commands); "
+        + "the conventions the code really follows (naming, error handling, where new code of each kind goes); what is easy to get wrong. "
+        + "Only what you saw in the code: no guesses, no history, no praise, nothing a ticket would say anyway. "
+        + "When a map exists already (.galley/map.md in the project), read it and send the whole updated text. The owner approves it in Galley.")]
+    public static async Task<string> ProjectMapRequest(
+        [Description("The whole map, in Markdown")] string map,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (string.IsNullOrWhiteSpace(map))
+        {
+            return "The map is empty: nothing was requested.";
+        }
+
+        var lines = map.Trim().Split('\n').Length;
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.SaveProjectMap, Project = p.Config.Path, Body = map.Trim(),
+            Summary = $"{(Galley.Core.Tickets.ProjectMap.Exists(p.Config.Path) ? "Update" : "Save")} the map of {p.Name} for its agents ({lines} lines)",
+        });
+    }
+
     [McpServerTool(Name = "request_start_run")]
     [Description("Ask to start an agent on a ticket (in its own worktree). Agent: claude-code or cursor; model e.g. sonnet, opus, haiku (claude-code) or composer-2.5, grok-4.7-high (cursor). Omit both to use the project's defaults.")]
     public static async Task<string> StartRun(

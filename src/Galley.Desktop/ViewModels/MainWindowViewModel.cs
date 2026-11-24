@@ -561,6 +561,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Screen = ProjectScreen.Runs;
         }
 
+        OnPropertyChanged(nameof(MapButtonText));
+        OnPropertyChanged(nameof(MapButtonTip));
         _selectedRowKey = null;
         _ticketCollapsed = false;
         SelectedRow = value?.Rows.FirstOrDefault(r => r.IsTicket);

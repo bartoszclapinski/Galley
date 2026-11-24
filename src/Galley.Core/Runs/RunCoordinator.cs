@@ -302,7 +302,7 @@ public sealed class RunCoordinator(
             var request = new AgentRunRequest
             {
                 RunId = runId,
-                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions),
+                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions, ProjectMap.Read(workspace.RepositoryRoot)),
                 WorkingDirectory = workspace.Path,
                 Model = settings.Model,
                 MaxBudgetUsd = settings.MaxBudgetUsd,
@@ -487,12 +487,14 @@ public sealed class RunCoordinator(
     }
 
     public static string BuildPrompt(
-        Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null, string? instructions = null)
+        Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null, string? instructions = null, string? map = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are working on ticket {ticket.Id}: {ticket.Title}")
             .AppendLine()
             .AppendLine(ticket.Body);
+
+        ProjectMap.AppendTo(prompt, map);
 
         if (!string.IsNullOrWhiteSpace(instructions))
         {
@@ -645,7 +647,8 @@ public sealed class RunCoordinator(
         var request = new AgentRunRequest
         {
             RunId = runId,
-            Prompt = IntentReview.BuildPrompt(ticket, diff, check, instructions, ProtectedPaths.Changed(ProtectedPaths.FilesInDiff(diff), protectedPaths), earlier),
+            Prompt = IntentReview.BuildPrompt(ticket, diff, check, instructions, ProtectedPaths.Changed(ProtectedPaths.FilesInDiff(diff), protectedPaths), earlier,
+                ProjectMap.Read(workspace.RepositoryRoot)),
             WorkingDirectory = workspace.Path,
             Model = model,
             MaxBudgetUsd = budget,

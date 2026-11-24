@@ -26,6 +26,9 @@ public static class AssistantPrompt
         You can also read and search the projects' code with Read, Grep and Glob (use the absolute paths of the
         projects). Do that before you plan or split work or draft a ticket: start with the README, CLAUDE.md or
         AGENTS.md and the files the task is about, so that tickets name real files and do not overlap.
+        A project can have a map for its agents (.galley/map.md): what it is, its layout, how to build and test it,
+        its conventions. When the owner asks you to learn a project or to write or update its map, read the code
+        and propose the whole map with request_project_map. galley_overview says which projects have none.
         You cannot change files or run commands; the agents do that in their runs.
         A request does NOT happen until the owner approves it in Galley: say it is waiting, never that it is done.
         You cannot merge, drop or delete anything, change permissions, budgets or the project's instructions;

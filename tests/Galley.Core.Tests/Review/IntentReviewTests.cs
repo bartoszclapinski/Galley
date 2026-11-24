@@ -48,6 +48,36 @@ public sealed class IntentReviewTests
     }
 
     [Fact]
+    public void The_projects_map_is_saved_read_back_and_given_to_the_agent_and_the_reviewer()
+    {
+        var project = Directory.CreateTempSubdirectory("galley-map").FullName;
+        try
+        {
+            Assert.Null(ProjectMap.Read(project));
+            Assert.False(ProjectMap.Exists(project));
+
+            ProjectMap.WriteAsync(project, "# calc\r\n- src/calc.py: the functions\r\n").GetAwaiter().GetResult();
+
+            Assert.True(ProjectMap.Exists(project));
+            var map = ProjectMap.Read(project);
+            Assert.Equal("# calc\n- src/calc.py: the functions", map);
+
+            var ticket = new Ticket { Id = "T-1", Title = "t", Body = "b", Intent = Intent };
+            var author = Galley.Core.Runs.RunCoordinator.BuildPrompt(ticket, map: map);
+            Assert.Contains("A map of the project, written for agents (from .galley/map.md", author);
+            Assert.Contains("- src/calc.py: the functions", author);
+            Assert.Contains("- src/calc.py: the functions", IntentReview.BuildPrompt(ticket, "+diff", null, map: map));
+
+            Assert.DoesNotContain("map of the project", Galley.Core.Runs.RunCoordinator.BuildPrompt(ticket)); // none: nothing is said
+            Assert.Contains("was cut after", Galley.Core.Runs.RunCoordinator.BuildPrompt(ticket, map: new string('x', ProjectMap.MaxChars + 10)));
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Notes_are_kept_apart_from_findings_and_a_review_without_them_still_reads()
     {
         var review = IntentReview.Parse("r1", "claude-code", "opus", Intent,

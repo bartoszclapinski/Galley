@@ -1197,6 +1197,7 @@
                                     IsVisible="{Binding HasPaused}" IsEnabled="{Binding CanResumePaused}" ToolTip.Tip="{Binding ResumePausedTip}" />
                             <Button Classes="ghost" Content="{Binding DiscardHeldText}" Command="{Binding DiscardHeldCommand}" IsVisible="{Binding HasHeld}"
                                     ToolTip.Tip="Take what waits for the budget out of the queue without starting it (paused runs stay)" />
+                            <Button Classes="ghost" Content="{Binding MapButtonText}" Command="{Binding LearnProjectCommand}" ToolTip.Tip="{Binding MapButtonTip}" />
                             <Button Classes="ghost" Content="Clean up" Command="{Binding CleanUpCommand}"
                                     ToolTip.Tip="Remove worktrees of finished tickets and evaluations, and merged branches (asks first)" />
                             <Button Classes="send" Content="+ New ticket" Command="{Binding NewTicketCommand}" Margin="6,0,0,0"

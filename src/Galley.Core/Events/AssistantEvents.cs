@@ -31,6 +31,9 @@ public enum AssistantAction
     SendBack,
     OpenPullRequest,
     StartRetro,
+
+    /// <summary>Save a map of the project for its agents (<c>.galley/map.md</c>); the text is in Body.</summary>
+    SaveProjectMap,
 }
 
 /// <summary>

@@ -79,7 +79,7 @@ public static class IntentReview
     public const int MaxRoundDiffChars = 40_000;
 
     public static string BuildPrompt(Ticket ticket, string diff, CheckFinished? check, string? instructions = null, IReadOnlyList<string>? protectedChanges = null,
-        EarlierRounds? earlier = null)
+        EarlierRounds? earlier = null, string? map = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are reviewing another agent's work on ticket {ticket.Id}: {ticket.Title}")
@@ -113,6 +113,12 @@ public static class IntentReview
             prompt.AppendLine($"The project's instructions for agents (from {ProjectInstructions.RelativePath}, given here in full); report breaches of them as findings:")
                 .AppendLine(instructions.Trim())
                 .AppendLine();
+        }
+
+        if (!string.IsNullOrWhiteSpace(map))
+        {
+            ProjectMap.AppendTo(prompt, map);
+            prompt.AppendLine();
         }
 
         if (check is not null)

@@ -1,4 +1,5 @@
 using Galley.Core.Runs;
+using Galley.Core.Tickets;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Galley.Desktop.ViewModels;
@@ -146,6 +147,27 @@ public sealed partial class MainWindowViewModel
         IsAssistantOpen = true;
         AssistantInput = SelectedProject is null ? "Draft a ticket: " : $"Draft a ticket for {SelectedProject.Name}: ";
     }
+
+    /// <summary>The project's map for agents is written by the Assistant from the code, and saved when the owner approves it.</summary>
+    [RelayCommand]
+    private void LearnProject()
+    {
+        if (SelectedProject is not { } project)
+        {
+            return;
+        }
+
+        IsAssistantOpen = true;
+        AssistantInput = ProjectMap.Exists(project.Path)
+            ? $"Read the map of {project.Name} ({ProjectMap.RelativePath}), compare it with the code as it is now, and propose an updated map."
+            : $"Learn {project.Name}: read its code and propose a map of the project for the agents.";
+    }
+
+    public string MapButtonText => SelectedProject is { } project && ProjectMap.Exists(project.Path) ? "Update map" : "Learn project";
+
+    public string MapButtonTip => SelectedProject is { } project && ProjectMap.Exists(project.Path)
+        ? $"The agents of this project get its map ({ProjectMap.RelativePath}) with every ticket. Ask the Assistant to compare it with the code and propose an update."
+        : "Ask the Assistant to read the code and propose a map of the project (layout, how to build and test, conventions). Once you approve it, every agent gets it with its ticket.";
 
     /// <summary>Redirecting a running agent goes through the Assistant, as in the prototype.</summary>
     [RelayCommand]

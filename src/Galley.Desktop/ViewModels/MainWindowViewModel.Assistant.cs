@@ -31,6 +31,7 @@ public sealed record AssistantRequestViewModel(AssistantRequestState State)
         State.Request.Action == AssistantAction.DraftTicket && !string.IsNullOrWhiteSpace(State.Request.Body) ? "Ticket text:\n" + State.Request.Body.Trim() : null,
         State.Request.Action == AssistantAction.DraftTicket && State.Request.Intent.Count > 0 ? "Intent:\n" + string.Join("\n", State.Request.Intent.Select(l => "• " + l)) : null,
         State.Request.Action == AssistantAction.SendBack && !string.IsNullOrWhiteSpace(State.Request.Note) ? "Note for the agent:\n" + State.Request.Note.Trim() : null,
+        State.Request.Action == AssistantAction.SaveProjectMap && !string.IsNullOrWhiteSpace(State.Request.Body) ? "The map, as every agent of this project will get it:\n" + State.Request.Body.Trim() : null,
     }.Where(part => part is not null));
     public bool HasDetails => Details.Length > 0;
     public bool IsPending => State.IsPending;
@@ -189,6 +190,12 @@ public sealed partial class MainWindowViewModel
                 var id = await TicketWriter.WriteAsync(Required(project).Path, request.Title ?? "(untitled)", request.Intent, request.Body, request.TicketId);
                 _lastBacklogLoad = DateTimeOffset.MinValue;
                 return $"Added ticket {id}.";
+
+            case AssistantAction.SaveProjectMap:
+                await ProjectMap.WriteAsync(Required(project).Path, request.Body ?? "");
+                OnPropertyChanged(nameof(MapButtonText));
+                OnPropertyChanged(nameof(MapButtonTip));
+                return $"Saved to {ProjectMap.RelativePath}; runs and reviews started from now on get it.";
 
             case AssistantAction.StartRun:
             {

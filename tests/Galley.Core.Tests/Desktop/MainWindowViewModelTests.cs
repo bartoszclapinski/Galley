@@ -1895,6 +1895,35 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     }
 
     [Fact]
+    public async Task A_map_the_assistant_proposes_is_saved_to_the_project_when_the_owner_approves_it()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1");
+        _log.Add(new AssistantRequested
+        {
+            RunId = "conversation-1", OccurredAt = _now, RequestId = "q1", Action = AssistantAction.SaveProjectMap, Project = Api,
+            Body = "# api\n- src/: handlers", Summary = "Save the map of api for its agents (2 lines)",
+        });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+        Assert.Equal("Learn project", vm.MapButtonText);
+
+        vm.LearnProjectCommand.Execute(null);
+        Assert.True(vm.IsAssistantOpen);
+        Assert.Contains("propose a map", vm.AssistantInput);
+
+        var request = vm.SelectedProject.Rows.Single(r => r.IsRequestRow).Request!;
+        Assert.Contains("- src/: handlers", request.Details); // he approves the text itself, not only the summary
+        Assert.Null(Galley.Core.Tickets.ProjectMap.Read(Api)); // nothing is written before he approves
+        await vm.ApproveRequestCommand.ExecuteAsync(request);
+
+        Assert.Equal("# api\n- src/: handlers", Galley.Core.Tickets.ProjectMap.Read(Api));
+        Assert.Equal("Update map", vm.MapButtonText);
+        Assert.Contains("Saved to .galley/map.md", _log.Events.Select(e => e.Event).OfType<AssistantRequestDecided>().Single().Outcome);
+    }
+
+    [Fact]
     public async Task At_the_round_limit_a_send_back_is_asked_about_first()
     {
         Finished();
