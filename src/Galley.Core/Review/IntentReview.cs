@@ -6,6 +6,17 @@ using Galley.Core.Tickets;
 
 namespace Galley.Core.Review;
 
+/// <summary>What a later round's reviewer is told about the rounds before it.</summary>
+/// <param name="Round">The round being reviewed now (2 or more).</param>
+/// <param name="Reviews">The reviews of the earlier rounds on this branch, oldest first.</param>
+/// <param name="OwnerNote">What the owner wrote when he sent the work back for this round.</param>
+/// <param name="PreviousCommit">Where the previous round ended, to show what this round changed.</param>
+public sealed record EarlierRounds(int Round, IReadOnlyList<Galley.Core.Events.ReviewFinished> Reviews, string? OwnerNote = null, string? PreviousCommit = null)
+{
+    /// <summary>The changes since <see cref="PreviousCommit"/>; filled in when the review starts.</summary>
+    public string? DiffSince { get; init; }
+}
+
 /// <summary>
 /// The reviewer: a second agent on a different model, with read-only tools, that judges a run's
 /// changes against the ticket's Intent, line by line. This class holds what it is asked and how its
@@ -61,7 +72,11 @@ public static class IntentReview
     /// <summary>The reviewer is critical, so on Cursor it defaults to a strong model, not a fast one.</summary>
     public const string CursorDefaultReviewer = "claude-opus-5-5-high";
 
-    public static string BuildPrompt(Ticket ticket, string diff, CheckFinished? check, string? instructions = null, IReadOnlyList<string>? protectedChanges = null)
+    /// <summary>At most this many characters of the changes since the previous round are quoted; the full diff follows anyway.</summary>
+    public const int MaxRoundDiffChars = 40_000;
+
+    public static string BuildPrompt(Ticket ticket, string diff, CheckFinished? check, string? instructions = null, IReadOnlyList<string>? protectedChanges = null,
+        EarlierRounds? earlier = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are reviewing another agent's work on ticket {ticket.Id}: {ticket.Title}")
@@ -108,6 +123,8 @@ public static class IntentReview
             prompt.AppendLine();
         }
 
+        AppendEarlierRounds(prompt, earlier);
+
         var shown = diff.Length > MaxDiffChars ? diff[..MaxDiffChars] : diff;
         prompt.AppendLine("The changes on this branch compared with its base branch:")
             .AppendLine("```diff")
@@ -130,6 +147,81 @@ public static class IntentReview
             .AppendLine("Every finding costs another round of work, so when in doubt it is a note. Leave a list empty when there is nothing for it. Do not invent problems.");
 
         return prompt.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// A later round is not reviewed from nothing: the reviewer gets what was said before, checks whether its
+    /// findings were fixed and looks at what the round changed, instead of searching the whole change again for
+    /// new small things (which is how a ticket goes round five times with every Intent line met).
+    /// </summary>
+    private static void AppendEarlierRounds(StringBuilder prompt, EarlierRounds? earlier)
+    {
+        var reviews = earlier?.Reviews.Where(r => r.Error is null).ToList() ?? [];
+        if (earlier is null || reviews.Count == 0)
+        {
+            return;
+        }
+
+        var last = reviews[^1];
+        var open = last.Intent.Where(v => v.Status != IntentStatus.Met).ToList();
+        prompt.AppendLine($"This is round {earlier.Round} of the ticket. Earlier rounds were reviewed already.");
+        if (open.Count + last.Findings.Count > 0)
+        {
+            prompt.AppendLine("What the last review asked to be fixed (the agent was sent back with this list):");
+            var number = 0;
+            foreach (var verdict in open)
+            {
+                prompt.AppendLine($"{++number}. Intent \"{verdict.Line}\": {verdict.Status.ToString().ToLowerInvariant()}. {verdict.Reason}".TrimEnd());
+            }
+
+            foreach (var finding in last.Findings)
+            {
+                prompt.AppendLine($"{++number}. {finding}");
+            }
+        }
+        else
+        {
+            prompt.AppendLine("The last review asked for no fix.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(earlier.OwnerNote))
+        {
+            prompt.AppendLine("The owner's note when he sent the work back:").AppendLine(earlier.OwnerNote.Trim());
+        }
+
+        var notes = reviews.SelectMany(r => r.Notes).Distinct().TakeLast(30).ToList();
+        if (notes.Count > 0)
+        {
+            prompt.AppendLine("Notes given in earlier reviews (the owner has read them and decides about them himself):");
+            foreach (var note in notes)
+            {
+                prompt.AppendLine($"- {note}");
+            }
+        }
+
+        prompt.AppendLine()
+            .AppendLine("How to review this round:")
+            .AppendLine("- First check each item of that list. One that is still not fixed goes into findings again, starting with \"Still open:\". Do not mention the fixed ones.")
+            .AppendLine("- Then look at what this round changed and whether the fixes broke anything.")
+            .AppendLine("- Code that earlier reviews went through and that has not changed since is accepted. Do not search it again for things to mention;")
+            .AppendLine("  a new finding there needs a failure you can demonstrate, not a closer second look.")
+            .AppendLine("- Do not repeat earlier notes.")
+            .AppendLine();
+
+        if (!string.IsNullOrWhiteSpace(earlier.DiffSince))
+        {
+            var round = earlier.DiffSince.Length > MaxRoundDiffChars ? earlier.DiffSince[..MaxRoundDiffChars] : earlier.DiffSince;
+            prompt.AppendLine("What this round changed (compared with the end of the previous round):")
+                .AppendLine("```diff")
+                .AppendLine(round.TrimEnd())
+                .AppendLine("```");
+            if (round.Length < earlier.DiffSince.Length)
+            {
+                prompt.AppendLine($"(Cut after {MaxRoundDiffChars} characters.)");
+            }
+
+            prompt.AppendLine();
+        }
     }
 
     /// <summary>

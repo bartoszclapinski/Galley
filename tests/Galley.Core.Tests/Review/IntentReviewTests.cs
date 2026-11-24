@@ -10,6 +10,38 @@ public sealed class IntentReviewTests
     private static readonly IReadOnlyList<string> Intent = ["mul(a, b) returns a * b", "div by zero raises ValueError"];
 
     [Fact]
+    public void A_later_round_is_reviewed_against_what_was_said_before()
+    {
+        var ticket = new Galley.Core.Tickets.Ticket { Id = "T-1", Title = "t", Body = "b", Intent = Intent };
+        ReviewFinished Said(string[] findings, string[] notes, IntentStatus second = IntentStatus.Met) => new()
+        {
+            RunId = "r", Agent = "claude-code", Findings = findings, Notes = notes,
+            Intent = [new IntentVerdict { Line = Intent[0], Status = IntentStatus.Met }, new IntentVerdict { Line = Intent[1], Status = second, Reason = "returns None" }],
+        };
+        var earlier = new EarlierRounds(3,
+            [Said(["an old finding, fixed in round 2"], ["rename tmp"]), Said(["Refund ignores the tenant"], ["a space is missing", "rename tmp"], IntentStatus.Partly)],
+            OwnerNote: "Keep the old API", PreviousCommit: "abc") { DiffSince = "+round three" };
+
+        var prompt = IntentReview.BuildPrompt(ticket, "+everything", null, earlier: earlier);
+
+        Assert.Contains("This is round 3 of the ticket.", prompt);
+        Assert.Contains("1. Intent \"div by zero raises ValueError\": partly. returns None", prompt);
+        Assert.Contains("2. Refund ignores the tenant", prompt);
+        Assert.DoesNotContain("an old finding", prompt); // only the last review's list is checked; older ones were fixed or carried over
+        Assert.Contains("Keep the old API", prompt);
+        Assert.Equal(1, prompt.Split("- rename tmp").Length - 1); // every earlier note once
+        Assert.Contains("- a space is missing", prompt);
+        Assert.Contains("\"Still open:\"", prompt);
+        Assert.Contains("Do not repeat earlier notes.", prompt);
+        Assert.True(prompt.IndexOf("+round three", StringComparison.Ordinal) < prompt.IndexOf("+everything", StringComparison.Ordinal));
+
+        // A first round, and a round whose earlier reviews all failed, are reviewed as before.
+        Assert.DoesNotContain("This is round", IntentReview.BuildPrompt(ticket, "+everything", null));
+        Assert.DoesNotContain("Earlier rounds", IntentReview.BuildPrompt(ticket, "+everything", null,
+            earlier: new EarlierRounds(2, [IntentReview.Failed("r", "claude-code", null, null, "no budget")])));
+    }
+
+    [Fact]
     public void Notes_are_kept_apart_from_findings_and_a_review_without_them_still_reads()
     {
         var review = IntentReview.Parse("r1", "claude-code", "opus", Intent,

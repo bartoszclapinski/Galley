@@ -181,6 +181,8 @@ if (options.ContinueRunId is { } previousRunId)
         PushWhenDone = sameBranch.Any(r => r.PullRequestNumber is not null),
         PreviousCheck = previous.Check,
         PreviousReview = previous.Review,
+        EarlierReviews = [.. sameBranch.OrderBy(r => r.StartedAt).Select(r => r.Review).OfType<ReviewFinished>().Where(r => r.Error is null)],
+        PreviousCommit = previous.Commit,
     };
 }
 

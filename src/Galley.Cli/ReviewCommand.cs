@@ -123,7 +123,11 @@ public static class ReviewCommand
         ReviewFinished? review;
         try
         {
-            review = await coordinator.ReviewAgainAsync(run, ticket, model, budget, project?.Protected ?? [], stop.Token);
+            // A run of a later round is reviewed as that round: with what was said about the rounds before it.
+            var before = runs.Runs.Where(r => r.Branch == run.Branch && r.Branch is not null && r.StartedAt < run.StartedAt).OrderBy(r => r.StartedAt).ToList();
+            var said = before.Select(r => r.Review).OfType<ReviewFinished>().Where(r => r.Error is null).ToList();
+            var earlier = said.Count > 0 ? new EarlierRounds(run.Round, said, PreviousCommit: before[^1].Commit) : null;
+            review = await coordinator.ReviewAgainAsync(run, ticket, model, budget, project?.Protected ?? [], stop.Token, earlier);
         }
         catch (InvalidOperationException e)
         {

@@ -89,6 +89,12 @@ public sealed record ContinueRun
 
     public ReviewFinished? PreviousReview { get; init; }
 
+    /// <summary>The reviews of all earlier rounds on this branch, oldest first: the reviewer of this round builds on them.</summary>
+    public IReadOnlyList<ReviewFinished> EarlierReviews { get; init; } = [];
+
+    /// <summary>Where the previous round ended (its commit), so the reviewer can be shown what this round changed.</summary>
+    public string? PreviousCommit { get; init; }
+
     /// <summary>
     /// The previous run was paused by a limit and the owner resumed it: the same piece of work goes on (the same
     /// round, not a send back), in the agent's own session when <see cref="SessionId"/> is known.
@@ -442,7 +448,8 @@ public sealed class RunCoordinator(
                 if (settings.ReviewModel is { } reviewModel)
                 {
                     var review = stop.IsCancellationRequested ? null
-                        : await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, settings.Protected, stop.Token);
+                        : await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, settings.Protected, stop.Token,
+                            resume is { EarlierReviews.Count: > 0 } ? new EarlierRounds(resume.Round, resume.EarlierReviews, resume.Note, resume.PreviousCommit) : null);
                     if (stop.IsCancellationRequested)
                     {
                         notDone = notDone.Length > 0 ? "checked or reviewed" : "reviewed"; // an interrupted review is no review
@@ -574,8 +581,9 @@ public sealed class RunCoordinator(
     /// For a run whose review did not happen (cut off by the budget, failed, or off). Returns null when the
     /// run changed nothing or the review was stopped.
     /// </summary>
+    /// <param name="earlier">What was said about the rounds before this run's, for a run of a later round.</param>
     public async Task<ReviewFinished?> ReviewAgainAsync(
-        RunSummary run, Ticket ticket, string model, decimal? budget, IReadOnlyList<string> protectedPaths, CancellationToken stop = default)
+        RunSummary run, Ticket ticket, string model, decimal? budget, IReadOnlyList<string> protectedPaths, CancellationToken stop = default, EarlierRounds? earlier = null)
     {
         if (run is not { RepositoryRoot: { } root, WorktreePath: { } path, Branch: { } branch, BaseRef: { } baseRef, BaseCommit: { } baseCommit } || !Directory.Exists(path))
         {
@@ -584,7 +592,7 @@ public sealed class RunCoordinator(
 
         var workspace = new RunWorkspace(root, path, branch, baseRef, baseCommit, run.BaseBranch);
         var (instructions, _) = ProjectInstructions.Read(workspace.Path);
-        var review = await ReviewAsync(run.RunId, ticket, workspace, model, budget, run.Check, instructions, protectedPaths, stop);
+        var review = await ReviewAsync(run.RunId, ticket, workspace, model, budget, run.Check, instructions, protectedPaths, stop, earlier);
         if (review is not null)
         {
             await RecordAsync(review);
@@ -594,7 +602,8 @@ public sealed class RunCoordinator(
     }
 
     private async Task<ReviewFinished?> ReviewAsync(
-        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal? budget, CheckFinished? check, string? instructions, IReadOnlyList<string> protectedPaths, CancellationToken stop)
+        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal? budget, CheckFinished? check, string? instructions, IReadOnlyList<string> protectedPaths, CancellationToken stop,
+        EarlierRounds? earlier = null)
     {
         if (budget is < IntentReview.MinBudgetUsd and var left)
         {
@@ -617,10 +626,22 @@ public sealed class RunCoordinator(
             return null;
         }
 
+        if (earlier is { PreviousCommit: { } since })
+        {
+            try
+            {
+                earlier = earlier with { DiffSince = await workspaces.DiffSinceAsync(workspace, since, CancellationToken.None) };
+            }
+            catch (GitException)
+            {
+                // the commit is gone (a rewritten branch): the round is reviewed from the whole diff
+            }
+        }
+
         var request = new AgentRunRequest
         {
             RunId = runId,
-            Prompt = IntentReview.BuildPrompt(ticket, diff, check, instructions, ProtectedPaths.Changed(ProtectedPaths.FilesInDiff(diff), protectedPaths)),
+            Prompt = IntentReview.BuildPrompt(ticket, diff, check, instructions, ProtectedPaths.Changed(ProtectedPaths.FilesInDiff(diff), protectedPaths), earlier),
             WorkingDirectory = workspace.Path,
             Model = model,
             MaxBudgetUsd = budget,

@@ -30,4 +30,7 @@ public interface IRunWorkspaces
 
     /// <summary>The unified diff of everything the workspace's branch changed compared with its base branch.</summary>
     Task<string> DiffAsync(RunWorkspace workspace, CancellationToken cancellationToken = default);
+
+    /// <summary>The unified diff of what the branch changed since a commit of its own (the end of the previous round).</summary>
+    Task<string> DiffSinceAsync(RunWorkspace workspace, string commit, CancellationToken cancellationToken = default) => Task.FromResult("");
 }

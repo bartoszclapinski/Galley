@@ -154,6 +154,9 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
         return await GitChanges.DiffAsync(workspace.RepositoryRoot, baseRef, workspace.Branch);
     }
 
+    public Task<string> DiffSinceAsync(RunWorkspace workspace, string commit, CancellationToken cancellationToken = default) =>
+        GitChanges.DiffAsync(workspace.RepositoryRoot, commit, workspace.Branch);
+
     [GeneratedRegex("[^A-Za-z0-9._-]")]
     private static partial Regex UnsafeChars();
 }

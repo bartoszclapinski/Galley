@@ -296,6 +296,27 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task The_reviewer_of_a_later_round_is_told_what_the_earlier_reviews_said_and_what_the_round_changed()
+    {
+        var existing = Directory.CreateTempSubdirectory("galley-round").FullName;
+        var adapter = AuthorAndReviewer(authorCost: 0.20m);
+        var before = new ReviewFinished { RunId = "r1", Agent = "fake", Findings = ["sub ignores negative numbers"], Notes = ["rename tmp"] };
+
+        await Coordinator(adapter).RunAsync(Ticket, Settings with
+        {
+            ReviewModel = "sonnet",
+            Continue = Round2(existing) with { EarlierReviews = [before], PreviousCommit = "abc123" },
+        }).ToListAsync();
+
+        var review = adapter.Requests[1].Prompt;
+        Assert.Contains("This is round 2 of the ticket.", review);
+        Assert.Contains("1. sub ignores negative numbers", review);
+        Assert.Contains("- rename tmp", review);
+        Assert.Contains("+changed since abc123", review);
+        Assert.Contains("+def sub", review); // the whole change is still there
+    }
+
+    [Fact]
     public async Task The_reviewer_is_read_only_answers_in_json_and_spends_only_what_is_left_of_the_budget()
     {
         var adapter = AuthorAndReviewer(authorCost: 0.20m);
@@ -654,6 +675,8 @@ public sealed class RunCoordinatorTests
         public string Diff { get; set; } = "diff --git a/calc.py b/calc.py\n+def sub(a, b):";
 
         public Task<string> DiffAsync(RunWorkspace workspace, CancellationToken cancellationToken = default) => Task.FromResult(Diff);
+
+        public Task<string> DiffSinceAsync(RunWorkspace workspace, string commit, CancellationToken cancellationToken = default) => Task.FromResult($"+changed since {commit}");
 
         public List<string> MergedBaseBranches { get; } = [];
         public IReadOnlyList<string> NextConflicts { get; set; } = [];
