@@ -305,8 +305,18 @@ public sealed class RunCoordinatorTests
         await Coordinator(adapter).RunAsync(Ticket, Settings with
         {
             ReviewModel = "sonnet",
-            Continue = Round2(existing) with { EarlierReviews = [before], PreviousCommit = "abc123" },
+            Continue = Round2(existing) with
+            {
+                EarlierReviews = [before], PreviousCommit = "abc123",
+                PreviousReview = before with { Findings = ["sub ignores negative numbers", "a finding the owner dismissed"] },
+                DismissedFindings = ["a finding the owner dismissed"],
+            },
         }).ToListAsync();
+
+        var author = adapter.Requests[0].Prompt;
+        Assert.Contains("- sub ignores negative numbers", author);
+        Assert.DoesNotContain("the owner dismissed", author); // the agent is not asked to fix what the owner dismissed
+        Assert.Contains("nothing else", author);
 
         var review = adapter.Requests[1].Prompt;
         Assert.Contains("This is round 2 of the ticket.", review);

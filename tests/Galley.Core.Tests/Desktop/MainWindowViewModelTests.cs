@@ -1866,6 +1866,63 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     }
 
     [Fact]
+    public async Task A_finding_the_owner_dismisses_stops_counting_and_can_be_taken_back()
+    {
+        Finished();
+        _log.Add(new ReviewFinished
+        {
+            RunId = "r1", OccurredAt = _now, Agent = "claude-code", Model = "sonnet", Summary = "Fine.",
+            Intent = [new IntentVerdict { Line = "works", Status = IntentStatus.Met }],
+            Findings = ["A space is missing.", "Refund ignores the tenant."],
+        });
+        var vm = await OnTicketAsync();
+        await vm.RefreshAsync();
+        Assert.False(vm.ReviewHasOnlyNotes);
+
+        await vm.DecideFindingCommand.ExecuteAsync(vm.ReviewFindings[0]);
+
+        Assert.Equal([("A space is missing.", true), ("Refund ignores the tenant.", false)], vm.ReviewFindings.Select(f => (f.Text, f.IsDismissed)));
+        Assert.Contains(vm.SelectedChecks, c => c.Key == "review" && c.Value.Contains("1 finding · 1 dismissed"));
+        var run = Assert.Single(vm.SelectedProject!.Items).LatestRun!;
+        Assert.Equal(["Refund ignores the tenant."], run.OpenFindings);
+
+        await vm.DecideFindingCommand.ExecuteAsync(vm.ReviewFindings[1]);
+        Assert.True(vm.ReviewHasOnlyNotes); // nothing is left that blocks a merge
+
+        await vm.DecideFindingCommand.ExecuteAsync(vm.ReviewFindings[0]); // "Undo"
+        Assert.Equal([false, true], vm.ReviewFindings.Select(f => f.IsDismissed));
+        Assert.False(vm.ReviewHasOnlyNotes);
+    }
+
+    [Fact]
+    public async Task At_the_round_limit_a_send_back_is_asked_about_first()
+    {
+        Finished();
+        var vm = await OnTicketAsync();
+        await vm.RefreshAsync();
+        Assert.Null(vm.RoundLimitNote);
+
+        vm.RoundLimitText = "x";
+        await vm.SetRoundLimitCommand.ExecuteAsync(null);
+        Assert.Contains("whole number", vm.StatusText);
+
+        vm.RoundLimitText = "1";
+        await vm.SetRoundLimitCommand.ExecuteAsync(null);
+        Assert.Equal(1, (await GalleyConfig.LoadAsync(ConfigPath)).RoundLimit);
+        Assert.Contains("Round 1 of 1", vm.RoundLimitNote);
+
+        await vm.SendBackCommand.ExecuteAsync(null);
+        Assert.Contains("has had 1 rounds and the round limit is 1", vm.ConfirmText); // asked, although send back is not confirmed otherwise
+        Assert.Empty(_launcher.Started);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.Single(_launcher.Started);
+
+        vm.RoundLimitText = "0";
+        await vm.SetRoundLimitCommand.ExecuteAsync(null);
+        Assert.Null(vm.RoundLimitNote);
+    }
+
+    [Fact]
     public async Task The_reviewers_verdicts_and_the_check_are_shown_with_the_decision()
     {
         Finished(pullRequest: 5);
@@ -1882,7 +1939,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Assert.Equal(("works", "partly", "No test."), (line.Text, line.StatusText, line.Reason));
         Assert.Equal("Check passed · npm test · 2.3 s", vm.CheckText);
         Assert.StartsWith("Review by sonnet · $0.04 · 0/1 intent lines met", vm.ReviewText);
-        Assert.Equal(["Leftover debug print."], vm.ReviewFindings);
+        Assert.Equal(["Leftover debug print."], vm.ReviewFindings.Select(f => f.Text));
         Assert.Equal("Merge", vm.MergeLabel);
     }
 

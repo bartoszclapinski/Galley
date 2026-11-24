@@ -80,6 +80,12 @@ public sealed record GalleyConfig
     /// <summary>The owner's limit for a day, in USD; 0 (the default) = no daily limit.</summary>
     public decimal DailyBudgetUsd { get; init; }
 
+    /// <summary>
+    /// How many rounds a ticket usually gets; 0 (the default) = no limit. Past it nothing is sent back without the
+    /// owner being asked first: a ticket that keeps going round is a sign to merge, drop or rethink it.
+    /// </summary>
+    public int RoundLimit { get; init; }
+
     /// <summary>The Cursor CLI: "agent" on PATH (default), its launcher or its install directory.</summary>
     public string? CursorCli { get; init; }
     public ConfirmSettings Confirm { get; init; } = new();

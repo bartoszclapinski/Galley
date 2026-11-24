@@ -10,7 +10,7 @@
         Background="White" FontFamily="{StaticResource SansFont}" FontSize="12.5" Foreground="#17191C">
 
     <Window.Styles>
-        <Style Selector="TextBlock.muted">
+        <Style Selector="TextBlock.muted, SelectableTextBlock.muted">
             <Setter Property="Foreground" Value="#6B7078" />
             <Setter Property="FontSize" Value="12" />
         </Style>
@@ -620,21 +620,26 @@
                                         <SelectableTextBlock Text="{Binding ReviewText}" TextWrapping="Wrap" IsVisible="{Binding HasReview}" LineHeight="19" />
                                         <ItemsControl ItemsSource="{Binding ReviewFindings}">
                                             <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="x:String">
+                                                <DataTemplate x:DataType="vm:FindingViewModel">
                                                     <Border Classes="finding" Margin="0,0,0,8">
                                                         <StackPanel Spacing="6">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <TextBlock Text="reviewer" FontWeight="Bold" />
-                                                                <Border Classes="pill failed"><TextBlock Text="finding" /></Border>
-                                                            </StackPanel>
-                                                            <SelectableTextBlock Text="{Binding}" TextWrapping="Wrap" LineHeight="19" />
+                                                            <DockPanel>
+                                                                <Button DockPanel.Dock="Right" Classes="ghost" Content="{Binding ToggleText}" ToolTip.Tip="{Binding ToggleTip}" Padding="10,3" VerticalAlignment="Center"
+                                                                        Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).DecideFindingCommand}" CommandParameter="{Binding}" />
+                                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                    <TextBlock Text="reviewer" FontWeight="Bold" />
+                                                                    <Border Classes="pill failed" IsVisible="{Binding IsOpen}"><TextBlock Text="finding" /></Border>
+                                                                    <Border Classes="pill" IsVisible="{Binding IsDismissed}"><TextBlock Text="dismissed · not a problem" /></Border>
+                                                                </StackPanel>
+                                                            </DockPanel>
+                                                            <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="19" Classes.muted="{Binding IsDismissed}" />
                                                         </StackPanel>
                                                     </Border>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                         <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding ReviewHasOnlyNotes}"
-                                                   Text="Nothing blocks a merge. The notes are the reviewer's remarks for you; the agent gets them only if you write them into a send back." />
+                                                   Text="Nothing blocks a merge. What is left here are remarks for you; the agent gets them only if you write them into a send back." />
                                         <ItemsControl ItemsSource="{Binding ReviewNotes}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="x:String">
@@ -771,6 +776,9 @@
                                     ToolTip.Tip="The latest run has no review. This reviews it again with the reviewer and the budget below; nothing in the work changes." />
                             <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding ReviewAgainText}" IsVisible="{Binding ReviewAgainText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                             <Button Classes="dropLink" Content="Drop" Command="{Binding DropCommand}" IsEnabled="{Binding CanDrop}" IsVisible="{Binding HasDecisions}" />
+                            <Border Classes="blocked" IsVisible="{Binding RoundLimitNote, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <TextBlock TextWrapping="Wrap" Text="{Binding RoundLimitNote}" />
+                            </Border>
                             <Border Classes="blocked" IsVisible="{Binding MergeBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="Cannot merge: " /><Run Text="{Binding MergeBlockedReason, Mode=OneWay}" /></TextBlock>
                             </Border>
@@ -1754,6 +1762,10 @@
                         <TextBox Classes="field" Width="80" Text="{Binding DailyBudgetText}" PlaceholderText="{Binding DailyBudgetPlaceholder}"
                                  ToolTip.Tip="What all agents together may spend in a day, in USD. Nothing starts that could go over it." />
                         <Button Classes="ghost" Content="Set" Command="{Binding SetDailyBudgetCommand}" VerticalAlignment="Center" />
+                        <TextBlock Classes="caps" Text="ROUND LIMIT" VerticalAlignment="Center" Margin="18,0,0,0" />
+                        <TextBox Classes="field" Width="56" Text="{Binding RoundLimitText}" PlaceholderText="{Binding RoundLimitPlaceholder}"
+                                 ToolTip.Tip="How many rounds a ticket usually gets (0 = no limit). Past it you are asked before a ticket is sent back again." />
+                        <Button Classes="ghost" Content="Set" Command="{Binding SetRoundLimitCommand}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
                 <ScrollViewer>

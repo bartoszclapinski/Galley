@@ -95,6 +95,9 @@ public sealed record ContinueRun
     /// <summary>Where the previous round ended (its commit), so the reviewer can be shown what this round changed.</summary>
     public string? PreviousCommit { get; init; }
 
+    /// <summary>Findings of earlier reviews on this branch the owner dismissed: not passed to the agent, not raised again by the reviewer.</summary>
+    public IReadOnlyList<string> DismissedFindings { get; init; } = [];
+
     /// <summary>
     /// The previous run was paused by a limit and the owner resumed it: the same piece of work goes on (the same
     /// round, not a send back), in the agent's own session when <see cref="SessionId"/> is known.
@@ -449,7 +452,7 @@ public sealed class RunCoordinator(
                 {
                     var review = stop.IsCancellationRequested ? null
                         : await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, settings.Protected, stop.Token,
-                            resume is { EarlierReviews.Count: > 0 } ? new EarlierRounds(resume.Round, resume.EarlierReviews, resume.Note, resume.PreviousCommit) : null);
+                            resume is { EarlierReviews.Count: > 0 } ? new EarlierRounds(resume.Round, resume.EarlierReviews, resume.Note, resume.PreviousCommit) { Dismissed = resume.DismissedFindings } : null);
                     if (stop.IsCancellationRequested)
                     {
                         notDone = notDone.Length > 0 ? "checked or reviewed" : "reviewed"; // an interrupted review is no review
@@ -525,7 +528,8 @@ public sealed class RunCoordinator(
             if (resume.PreviousReview is { Error: null } review)
             {
                 var open = review.Intent.Where(v => v.Status != IntentStatus.Met).ToList();
-                if (open.Count > 0 || review.Findings.Count > 0)
+                var findings = review.Findings.Where(f => !resume.DismissedFindings.Contains(f)).ToList(); // the owner dismissed the others
+                if (open.Count > 0 || findings.Count > 0)
                 {
                     prompt.AppendLine().AppendLine("A reviewer checked the previous round:");
                     foreach (var verdict in open)
@@ -533,7 +537,7 @@ public sealed class RunCoordinator(
                         prompt.AppendLine($"- Intent \"{verdict.Line}\": {verdict.Status.ToString().ToLowerInvariant()}. {verdict.Reason}".TrimEnd());
                     }
 
-                    foreach (var finding in review.Findings)
+                    foreach (var finding in findings)
                     {
                         prompt.AppendLine($"- {finding}");
                     }

@@ -138,6 +138,11 @@ public sealed class GalleyState
         text.AppendLine(Config.DailyBudgetUsd > 0
             ? Invariant($"Today: ${cost.TodayUsd:0.00} of the ${Config.DailyBudgetUsd:0.00} daily budget (runs, reviews, retros and the Assistant; Cursor runs use the Cursor plan and are not counted).")
             : Invariant($"Today: ${cost.TodayUsd:0.00} spent; the owner set no daily budget (runs, reviews, retros and the Assistant; Cursor runs use the Cursor plan and are not counted)."));
+        if (Config.RoundLimit > 0)
+        {
+            text.AppendLine($"Round limit: {Config.RoundLimit} per ticket. A ticket at the limit should be merged, dropped or rethought; propose another send back only when the owner asks for it.");
+        }
+
         foreach (var project in Projects)
         {
             var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");
@@ -238,7 +243,7 @@ public sealed class GalleyState
 
                 foreach (var finding in review.Findings)
                 {
-                    text.AppendLine($"    finding: {finding}");
+                    text.AppendLine($"    finding{(run.DismissedFindings.Contains(finding) ? " (dismissed by the owner: not a problem)" : "")}: {finding}");
                 }
 
                 foreach (var note in review.Notes)

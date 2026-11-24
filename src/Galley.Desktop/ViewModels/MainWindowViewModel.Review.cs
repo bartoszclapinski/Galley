@@ -247,18 +247,42 @@ public sealed partial class MainWindowViewModel
             + (string.IsNullOrWhiteSpace(r.Summary) ? "" : $"\n{r.Summary}"),
     };
 
-    public IReadOnlyList<string> ReviewFindings => LatestReview?.Findings ?? [];
+    public IReadOnlyList<FindingViewModel> ReviewFindings => Ticket?.LatestRun is { Status: not RunStatus.Running, Review: { } review } run
+        ? [.. review.Findings.Select(f => new FindingViewModel(f, run.DismissedFindings.Contains(f)))]
+        : [];
+
     public bool HasReviewFindings => ReviewFindings.Count > 0;
+
+    /// <summary>"Not a problem" on a finding, or taking that back: recorded, so the agent and later reviews leave it alone.</summary>
+    [RelayCommand]
+    private async Task DecideFinding(FindingViewModel? finding)
+    {
+        if (finding is null || Ticket?.LatestRun is not { Status: not RunStatus.Running } run)
+        {
+            return;
+        }
+
+        await _eventLog.AppendAsync(new FindingDecided { RunId = run.RunId, Finding = finding.Text, Dismissed = !finding.IsDismissed });
+        await RefreshAsync();
+    }
 
     /// <summary>The reviewer's remarks that do not block a merge.</summary>
     public IReadOnlyList<string> ReviewNotes => LatestReview?.Notes ?? [];
 
     /// <summary>Said above the notes of a review that found nothing else, so the owner does not send the work back for them out of habit.</summary>
-    public bool ReviewHasOnlyNotes => LatestReview is { Error: null, Findings.Count: 0, Notes.Count: > 0 } review && review.Intent.All(v => v.Status == IntentStatus.Met);
+    public bool ReviewHasOnlyNotes => LatestReview is { Error: null } review && review.Findings.Count + review.Notes.Count > 0
+        && ReviewFindings.All(f => f.IsDismissed) && review.Intent.All(v => v.Status == IntentStatus.Met);
 
     private static string Seconds(long ms) => (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s";
 
     public bool CanSendBack => !IsBusy && IsOpenForDecision && SendBackBlockedReason is null;
+
+    /// <summary>The ticket has had as many rounds as the owner's limit allows: another one is asked about first.</summary>
+    public bool AtRoundLimit => _config.RoundLimit > 0 && Ticket?.LatestRun?.Round >= _config.RoundLimit;
+
+    public string? RoundLimitNote => AtRoundLimit && IsOpenForDecision
+        ? $"Round {Ticket!.LatestRun!.Round} of {_config.RoundLimit}: the round limit is reached. Merge it, drop it, or send it back knowingly (you will be asked)."
+        : null;
 
     /// <summary>Same rules as starting a run, plus a worktree to continue in.</summary>
     public string? SendBackBlockedReason => Ticket switch
@@ -302,8 +326,9 @@ public sealed partial class MainWindowViewModel
     private static string Join(string first, string? second) => second is null ? first : $"{first} {second}";
 
     [RelayCommand]
-    private Task SendBack() => RequestAsync(() => CanSendBack, _config.Confirm.SendBack,
-        () => $"Send {Ticket?.TicketId} back for round {(Ticket?.LatestRun?.Round ?? 1) + 1}{(PullRequestHasConflicts ? " (merging the latest base branch first)" : "")}?",
+    private Task SendBack() => RequestAsync(() => CanSendBack, _config.Confirm.SendBack || AtRoundLimit,
+        () => (AtRoundLimit ? $"{Ticket?.TicketId} has had {Ticket?.LatestRun?.Round} rounds and the round limit is {_config.RoundLimit}. " : "")
+            + $"Send {Ticket?.TicketId} back for round {(Ticket?.LatestRun?.Round ?? 1) + 1}{(PullRequestHasConflicts ? " (merging the latest base branch first)" : "")}?",
         () => StartNextRoundAsync(NoteOrNull(), PullRequestHasConflicts));
 
     /// <summary>Records the send back and starts the next round on the same branch.</summary>
@@ -646,11 +671,21 @@ public sealed partial class MainWindowViewModel
                      nameof(HasDecisions), nameof(CanOpenPr), nameof(CanMerge), nameof(MergeBlockedReason), nameof(CanSendBack),
                      nameof(SendBackBlockedReason), nameof(CanDrop), nameof(MergeLabel), nameof(TicketIntent), nameof(HasIntent),
                      nameof(HasCheck), nameof(CheckPassed), nameof(CheckFailed), nameof(CheckText), nameof(CheckOutput), nameof(HasCheckOutput),
-                     nameof(HasReview), nameof(ReviewText), nameof(ReviewFindings), nameof(HasReviewFindings), nameof(ReviewNotes), nameof(ReviewHasOnlyNotes), nameof(CanReviewAgain), nameof(ReviewAgainText)])
+                     nameof(HasReview), nameof(ReviewText), nameof(ReviewFindings), nameof(HasReviewFindings), nameof(ReviewNotes), nameof(ReviewHasOnlyNotes), nameof(AtRoundLimit), nameof(RoundLimitNote), nameof(CanReviewAgain), nameof(ReviewAgainText)])
         {
             OnPropertyChanged(name);
         }
     }
 
     private static string Key(string projectPath, string ticketId) => projectPath + "|" + ticketId;
+}
+
+/// <summary>One finding of the latest review, and whether the owner dismissed it.</summary>
+public sealed record FindingViewModel(string Text, bool IsDismissed)
+{
+    public bool IsOpen => !IsDismissed;
+    public string ToggleText => IsDismissed ? "Undo" : "Not a problem";
+    public string ToggleTip => IsDismissed
+        ? "Count it as a finding again"
+        : "Dismiss this finding: the agent is not asked to fix it, and later reviews are told not to raise it again";
 }

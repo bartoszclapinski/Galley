@@ -77,6 +77,12 @@ public sealed record RunSummary
     /// <summary>The reviewer's verdict on this run.</summary>
     public ReviewFinished? Review { get; init; }
 
+    /// <summary>Findings of the review the owner decided are not problems.</summary>
+    public IReadOnlyList<string> DismissedFindings { get; init; } = [];
+
+    /// <summary>The review's findings that still stand: what a send back asks the agent to fix.</summary>
+    public IReadOnlyList<string> OpenFindings => Review is { Error: null } review ? [.. review.Findings.Where(f => !DismissedFindings.Contains(f))] : [];
+
     public string? InstructionsVersion { get; init; }
 
     /// <summary>The agent tool's own version (e.g. Claude Code 2.1.326), as it reported.</summary>
@@ -185,7 +191,14 @@ public sealed class RunsProjection
             CheckFinished c => run with { Check = c },
 
             // The review is part of the run, so its cost is too (the author's cost comes first, in usage).
-            ReviewFinished r => run with { Review = r, CostUsd = (run.CostUsd ?? 0) + (r.CostUsd ?? 0) },
+            // A review done again keeps the owner's dismissals of the findings it repeats word for word.
+            ReviewFinished r => run with { Review = r, CostUsd = (run.CostUsd ?? 0) + (r.CostUsd ?? 0), DismissedFindings = [.. run.DismissedFindings.Where(r.Findings.Contains)] },
+            FindingDecided d => run with
+            {
+                DismissedFindings = d.Dismissed
+                    ? [.. run.DismissedFindings.Where(f => f != d.Finding), d.Finding]
+                    : [.. run.DismissedFindings.Where(f => f != d.Finding)],
+            },
             AgentSessionStarted s => run with { Model = s.Model ?? run.Model, AgentVersion = s.AgentVersion ?? run.AgentVersion, SessionId = s.SessionId.Length > 0 ? s.SessionId : run.SessionId },
             ChangesCommitted c => run with
             {

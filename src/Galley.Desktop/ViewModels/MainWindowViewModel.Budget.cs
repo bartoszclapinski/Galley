@@ -53,6 +53,38 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    /// <summary>A new round limit, as typed on the Usage screen; the current one stands in the empty field.</summary>
+    [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty] public partial string RoundLimitText { get; set; } = "";
+
+    public string RoundLimitPlaceholder => _config.RoundLimit > 0 ? _config.RoundLimit.ToString(System.Globalization.CultureInfo.InvariantCulture) : "none";
+
+    /// <summary>How many rounds a ticket usually gets (0 = no limit); past it a send back is asked about first.</summary>
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private async Task SetRoundLimit()
+    {
+        if (!int.TryParse(RoundLimitText.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var limit) || limit > 99)
+        {
+            StatusText = "The round limit must be a whole number, e.g. 3, or 0 for no limit.";
+            return;
+        }
+
+        try
+        {
+            var config = await Galley.Core.Projects.GalleyConfig.LoadAsync(_configPath);
+            config = config with { RoundLimit = limit };
+            await config.SaveAsync(_configPath);
+            _config = config;
+            RoundLimitText = "";
+            StatusText = limit > 0 ? $"Round limit set to {limit}: past it you are asked before a ticket is sent back again." : "No round limit.";
+            OnPropertyChanged(nameof(RoundLimitPlaceholder));
+            await RefreshAsync();
+        }
+        catch (IOException e)
+        {
+            StatusText = $"The round limit could not be saved: {e.Message}";
+        }
+    }
+
     /// <summary>
     /// The budget in the start field. 0 means "whatever is left of today's budget", worked out at the moment of
     /// the click; without a daily budget it means no limit at all (the owner set none).

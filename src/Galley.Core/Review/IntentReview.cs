@@ -15,6 +15,9 @@ public sealed record EarlierRounds(int Round, IReadOnlyList<Galley.Core.Events.R
 {
     /// <summary>The changes since <see cref="PreviousCommit"/>; filled in when the review starts.</summary>
     public string? DiffSince { get; init; }
+
+    /// <summary>Earlier findings the owner decided are not problems.</summary>
+    public IReadOnlyList<string> Dismissed { get; init; } = [];
 }
 
 /// <summary>
@@ -165,7 +168,8 @@ public static class IntentReview
         var last = reviews[^1];
         var open = last.Intent.Where(v => v.Status != IntentStatus.Met).ToList();
         prompt.AppendLine($"This is round {earlier.Round} of the ticket. Earlier rounds were reviewed already.");
-        if (open.Count + last.Findings.Count > 0)
+        var asked = last.Findings.Where(f => !earlier.Dismissed.Contains(f)).ToList();
+        if (open.Count + asked.Count > 0)
         {
             prompt.AppendLine("What the last review asked to be fixed (the agent was sent back with this list):");
             var number = 0;
@@ -174,7 +178,7 @@ public static class IntentReview
                 prompt.AppendLine($"{++number}. Intent \"{verdict.Line}\": {verdict.Status.ToString().ToLowerInvariant()}. {verdict.Reason}".TrimEnd());
             }
 
-            foreach (var finding in last.Findings)
+            foreach (var finding in asked)
             {
                 prompt.AppendLine($"{++number}. {finding}");
             }
@@ -187,6 +191,15 @@ public static class IntentReview
         if (!string.IsNullOrWhiteSpace(earlier.OwnerNote))
         {
             prompt.AppendLine("The owner's note when he sent the work back:").AppendLine(earlier.OwnerNote.Trim());
+        }
+
+        if (earlier.Dismissed.Count > 0)
+        {
+            prompt.AppendLine("Earlier findings the owner looked at and decided are not problems (do not raise them again, in any wording):");
+            foreach (var dismissed in earlier.Dismissed.TakeLast(30))
+            {
+                prompt.AppendLine($"- {dismissed}");
+            }
         }
 
         var notes = reviews.SelectMany(r => r.Notes).Distinct().TakeLast(30).ToList();

@@ -14,3 +14,18 @@ public sealed record ActionFailed : RunEvent
     /// <summary>The message as the owner saw it.</summary>
     public required string Error { get; init; }
 }
+
+/// <summary>
+/// The owner decided about one finding of a run's review: it is not a problem (dismissed), or it is one after all.
+/// A dismissed finding is not passed to the agent on a send back, and later reviews are told not to raise it again.
+/// The RunId is the reviewed run's.
+/// </summary>
+public sealed record FindingDecided : RunEvent
+{
+    /// <summary>The finding's text, as the reviewer wrote it.</summary>
+    public required string Finding { get; init; }
+
+    public bool Dismissed { get; init; }
+
+    public string DecidedBy { get; init; } = "desktop";
+}

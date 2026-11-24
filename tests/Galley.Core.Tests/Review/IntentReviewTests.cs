@@ -35,6 +35,12 @@ public sealed class IntentReviewTests
         Assert.Contains("Do not repeat earlier notes.", prompt);
         Assert.True(prompt.IndexOf("+round three", StringComparison.Ordinal) < prompt.IndexOf("+everything", StringComparison.Ordinal));
 
+        // What the owner dismissed is not on the list to check, and the reviewer is told to leave it alone.
+        var dismissed = IntentReview.BuildPrompt(ticket, "+everything", null, earlier: earlier with { Dismissed = ["Refund ignores the tenant"] });
+        Assert.DoesNotContain("2. Refund ignores the tenant", dismissed);
+        Assert.Contains("decided are not problems", dismissed);
+        Assert.Contains("- Refund ignores the tenant", dismissed);
+
         // A first round, and a round whose earlier reviews all failed, are reviewed as before.
         Assert.DoesNotContain("This is round", IntentReview.BuildPrompt(ticket, "+everything", null));
         Assert.DoesNotContain("Earlier rounds", IntentReview.BuildPrompt(ticket, "+everything", null,
