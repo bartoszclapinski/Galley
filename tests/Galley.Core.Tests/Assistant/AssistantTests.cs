@@ -40,6 +40,43 @@ public sealed class AssistantTests
     }
 
     [Fact]
+    public void Only_what_the_owner_delegated_is_done_alone_and_a_send_back_only_below_the_round_cap()
+    {
+        var nothing = new GalleyConfig();
+        Assert.False(Delegation.ActsAlone(nothing, AssistantAction.StartRun));
+        Assert.StartsWith("The owner delegated nothing", Delegation.Describe(nothing));
+
+        var some = new GalleyConfig { Delegate = new DelegateSettings { StartRun = true, SendBack = true } };
+        Assert.True(Delegation.ActsAlone(some, AssistantAction.StartRun));
+        Assert.False(Delegation.ActsAlone(some, AssistantAction.OpenPullRequest));
+        Assert.False(Delegation.ActsAlone(some, AssistantAction.StartRetro)); // cannot be delegated at all
+        Assert.False(Delegation.ActsAlone(some, AssistantAction.SaveProjectMap));
+
+        // No round limit set: the Assistant sends back on its own into rounds 2 and 3, then it is the owner's again.
+        Assert.True(Delegation.ActsAlone(some, AssistantAction.SendBack, round: 2));
+        Assert.False(Delegation.ActsAlone(some, AssistantAction.SendBack, round: 3));
+        Assert.True(Delegation.ActsAlone(some with { RoundLimit = 5 }, AssistantAction.SendBack, round: 4));
+        Assert.False(Delegation.ActsAlone(some with { RoundLimit = 2 }, AssistantAction.SendBack, round: 2));
+        Assert.Contains("Never yours: merging, dropping, permissions, limits.", Delegation.Describe(some));
+    }
+
+    [Fact]
+    public void A_wake_by_galley_waits_for_an_answer_and_is_not_the_owners_latest_conversation()
+    {
+        var projection = new AssistantProjection();
+        Apply(projection,
+            new AssistantMessage { RunId = "chat-1", Role = "owner", Text = "Status?" },
+            new AssistantMessage { RunId = "chat-1", Role = "assistant", Text = "Fine.", SessionId = "s-1", Agent = "claude-code" },
+            new AssistantMessage { RunId = "manager-20261127-api", Role = "galley", Text = "T-1 needs a decision", WokenFor = ["r1", "r2"] });
+
+        Assert.True(projection.Find("manager-20261127-api")!.IsWaiting);
+        Assert.Equal("chat-1", projection.Latest!.Id);
+        Assert.Equal("manager-20261127-api", projection.LatestManager!.Id);
+        Assert.Equal(["r1", "r2"], projection.WokenFor.Order());
+        Assert.Equal("manager-20261127-my-api", Delegation.ManagerConversationId("My API", new DateTimeOffset(2026, 11, 27, 12, 0, 0, TimeSpan.Zero).ToLocalTime()));
+    }
+
+    [Fact]
     public void A_failed_answer_is_not_a_session_to_continue()
     {
         var projection = new AssistantProjection();

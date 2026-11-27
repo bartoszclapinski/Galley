@@ -1,0 +1,108 @@
+using Galley.Core.Events;
+using Galley.Core.Projects;
+using Galley.Core.Runs;
+
+namespace Galley.Core.Assistant;
+
+/// <summary>
+/// What the Assistant may do without the owner's approval, and the message Galley wakes it with when a ticket
+/// needs a decision. The owner switches each kind of action on by itself (projects.json, "delegate"); merging,
+/// dropping, permissions and limits cannot be switched on at all.
+/// </summary>
+public static class Delegation
+{
+    /// <summary>Rounds a ticket gets from the Assistant on its own when the owner set no round limit.</summary>
+    public const int DefaultRoundCap = 3;
+
+    /// <summary>Conversations Galley started itself (a wake) have ids that begin with this.</summary>
+    public const string ManagerPrefix = "manager-";
+
+    /// <summary>The role of a message Galley wrote itself, next to "owner" and "assistant".</summary>
+    public const string GalleyRole = "galley";
+
+    /// <summary>The last round the Assistant may send a ticket into on its own: the owner's round limit, else <see cref="DefaultRoundCap"/>.</summary>
+    public static int RoundCap(GalleyConfig config) => config.RoundLimit > 0 ? config.RoundLimit : DefaultRoundCap;
+
+    public static bool Allows(DelegateSettings settings, AssistantAction action) => action switch
+    {
+        AssistantAction.DraftTicket => settings.DraftTicket,
+        AssistantAction.StartRun => settings.StartRun,
+        AssistantAction.StopRun => settings.StopRun,
+        AssistantAction.SendBack => settings.SendBack,
+        AssistantAction.OpenPullRequest => settings.OpenPr,
+        _ => false, // a retro and the project's map stay with the owner
+    };
+
+    /// <summary>
+    /// The request is carried out without the owner: its kind is delegated and, for a send back, the ticket has
+    /// rounds left (<paramref name="round"/> is the round its latest run was).
+    /// </summary>
+    public static bool ActsAlone(GalleyConfig config, AssistantAction action, int? round = null) =>
+        Allows(config.Delegate, action) && (action != AssistantAction.SendBack || (round ?? 1) < RoundCap(config));
+
+    /// <summary>Two or three lines for the Assistant: what happens at once, what waits, what is never its.</summary>
+    public static string Describe(GalleyConfig config)
+    {
+        var names = new (AssistantAction Action, string Name)[]
+        {
+            (AssistantAction.StartRun, "starting a run"),
+            (AssistantAction.SendBack, $"sending a ticket back (while its latest run is below round {RoundCap(config)})"),
+            (AssistantAction.OpenPullRequest, "opening a pull request"),
+            (AssistantAction.DraftTicket, "adding a ticket"),
+            (AssistantAction.StopRun, "stopping a run"),
+        };
+        var alone = names.Where(n => Allows(config.Delegate, n.Action)).Select(n => n.Name).ToList();
+        var waits = names.Where(n => !Allows(config.Delegate, n.Action)).Select(n => n.Action == AssistantAction.SendBack ? "sending a ticket back" : n.Name)
+            .Concat(["a retro", "the project's map", "a plan"]).ToList();
+        return (alone.Count == 0
+                ? "The owner delegated nothing: every request waits for his approval."
+                : $"Delegated to you (these happen at once when you ask, without the owner): {string.Join("; ", alone)}.")
+            + $"\nStill waiting for his approval: {string.Join("; ", waits)}."
+            + "\nNever yours: merging, dropping, permissions, limits.";
+    }
+
+    /// <summary>The tickets of a project the Assistant has not been woken for yet: the latest run finished or failed, and nobody decided.</summary>
+    public static IReadOnlyList<PlanItem> Due(IEnumerable<PlanItem> items, IReadOnlySet<string> wokenFor) =>
+        [.. items.Where(i => i is { State: TicketState.NeedsYou or TicketState.Failed, LatestRun: { } run } && !wokenFor.Contains(run.RunId))
+            .OrderBy(i => i.TicketId, StringComparer.Ordinal)];
+
+    /// <summary>The conversation Galley wakes the Assistant in: one per project and day, so its memory stays short and cheap.</summary>
+    public static string ManagerConversationId(string projectName, DateTimeOffset now)
+    {
+        var slug = new string([.. projectName.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]).Trim('-');
+        return $"{ManagerPrefix}{now.ToLocalTime():yyyyMMdd}-{(slug.Length == 0 ? "project" : slug)}";
+    }
+
+    public static bool IsManager(string conversationId) => conversationId.StartsWith(ManagerPrefix, StringComparison.Ordinal);
+
+    /// <summary>What Galley says when it wakes the Assistant for <paramref name="due"/>.</summary>
+    public static string WakeMessage(string projectName, IReadOnlyList<PlanItem> due, GalleyConfig config)
+    {
+        var lines = due.Select(item =>
+        {
+            var run = item.LatestRun!;
+            var what = item.State == TicketState.Failed
+                ? $"the run failed (round {run.Round}){(run.Error is { } error ? ": " + error.ReplaceLineEndings(" ") : "")}"
+                : $"the run finished (round {run.Round})"
+                    + (run.Check is { } check ? $", check {(check.Passed ? "passed" : "FAILED")}" : "")
+                    + (run.Review is { Error: null } review ? $", review: {run.OpenFindings.Count} open finding(s), {review.Notes.Count} note(s)" : ", no review");
+            return $"- {item.TicketId} \"{item.Title}\": {what}";
+        });
+
+        return $"""
+            (Galley wrote this by itself, not the owner: he made you the manager of his agents.)
+            In {projectName} these tickets need a decision:
+            {string.Join("\n", lines)}
+
+            Read each with galley_ticket, then take the next step yourself:
+            - the work meets the intent, the check passed and no finding is a real problem: open the pull request;
+            - a finding is a real problem, or the check failed: send it back with a note that names exactly what to fix
+              (notes of the reviewer do not block and are not a reason to send back);
+            - a run failed: start it again only when the error looks passing (a timeout, a tool that did not answer);
+              a ticket that failed the same way twice, or one you cannot judge, you leave alone.
+            {Delegation.Describe(config)}
+            Ask only for what the ticket needs now; do not start other work. End with one line per ticket: what you did
+            or what the owner has to look at, and why.
+            """;
+    }
+}

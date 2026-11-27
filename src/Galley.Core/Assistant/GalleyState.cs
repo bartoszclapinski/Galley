@@ -143,6 +143,7 @@ public sealed class GalleyState
             text.AppendLine($"Round limit: {Config.RoundLimit} per ticket. A ticket at the limit should be merged, dropped or rethought; propose another send back only when the owner asks for it.");
         }
 
+        text.AppendLine(Delegation.Describe(Config));
         foreach (var project in Projects)
         {
             var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");

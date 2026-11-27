@@ -94,12 +94,16 @@ public sealed record AskLaunchRequest
     /// <summary>What this answer may spend, in USD; null = no limit per answer.</summary>
     public decimal? BudgetUsd { get; init; }
 
+    /// <summary>The message is in the log already (Galley wrote it itself, to wake the Assistant).</summary>
+    public bool Recorded { get; init; }
+
     public IReadOnlyList<string> Arguments =>
     [
         "ask", "--conversation", ConversationId,
         .. Agent is null ? (string[])[] : ["--agent", Agent],
         .. Model is null ? (string[])[] : ["--model", Model],
         .. BudgetUsd is { } budget ? ["--budget", budget.ToString(System.Globalization.CultureInfo.InvariantCulture)] : (string[])[],
+        .. Recorded ? ["--recorded"] : (string[])[],
         "--", Message,
     ];
 }

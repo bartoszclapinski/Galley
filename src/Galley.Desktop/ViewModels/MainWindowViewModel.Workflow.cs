@@ -139,6 +139,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var c = _config.Confirm;
+        var d = _config.Delegate;
         var stages = new List<StageViewModel>
         {
             Stage("plan", "Plan", "Before any work",
@@ -149,8 +150,8 @@ public sealed partial class MainWindowViewModel
             Stage("assign", "Assign", "Ticket is ready",
                 "You pick the agent and model for the author and the reviewer; the project's defaults are filled in. The Assistant can suggest and ask to start.",
                 "You keep control over who touches what without doing the matching yourself.",
-                "Every run starts on your click or your approval of the Assistant's request.",
-                ("you", "starts the run", RoleKind.Decides), ("assistant", "suggests, asks", RoleKind.Proposes)),
+                d.StartRun ? "A run starts on your click, or when the Assistant asks for it: you delegated starting runs." : "Every run starts on your click or your approval of the Assistant's request.",
+                ("you", "starts the run", RoleKind.Decides), d.StartRun ? ("assistant", "starts runs too", RoleKind.Decides) : ("assistant", "suggests, asks", RoleKind.Proposes)),
             Stage("run", "Run", "In its own worktree",
                 "The agent plans, edits and runs allowed commands in its own git worktree and branch. Several run in parallel; Galley watches overlaps, budget and time.",
                 "Isolation means parallel runs cannot break each other or the base branch.",
@@ -170,7 +171,10 @@ public sealed partial class MainWindowViewModel
                 "You open a pull request, send the work back with a note, or drop it. You see intent, checks and review side by side.",
                 "Nothing reaches the base branch without your decision.",
                 $"{(c.OpenPr ? "Opening a pull request asks first. " : "")}{(c.SendBack ? "Sending back asks first. " : "")}{(c.Drop ? "Dropping asks first." : "Dropping does not ask.")}".Trim(),
-                ("you", "open PR / back / drop", RoleKind.Decides), ("assistant", "can ask for these", RoleKind.Proposes)),
+                ("you", "open PR / back / drop", RoleKind.Decides),
+                d.SendBack || d.OpenPr
+                    ? ("assistant", string.Join(" / ", new[] { d.OpenPr ? "opens PR" : null, d.SendBack ? $"sends back to round {Galley.Core.Assistant.Delegation.RoundCap(_config)}" : null }.Where(s => s is not null)), RoleKind.Decides)
+                    : ("assistant", "can ask for these", RoleKind.Proposes)),
             Stage("merge", "Merge", "After the pull request",
                 "Galley merges the pull request on GitHub when you click Merge. It warns which tickets will conflict, suggests the order, and updates a ticket with the base on your click.",
                 "Parallel work lands cleanly in a sensible order.",
@@ -205,7 +209,7 @@ public sealed partial class MainWindowViewModel
         AgentRoles.Add(new("Author", $"{author.Item1} · {author.Item2}", "does the tickets", config?.Allow.Count > 0 ? "may run: " + string.Join(", ", config.Allow) : "may only edit files in its worktree", "#418AD1"));
         AgentRoles.Add(new("Reviewer", $"{reviewAgent} · {reviewModel}", "reviews vs intent, read-only", "a different model than the author", "#C8942D"));
         AgentRoles.Add(new("Check", config?.Check ?? "none", "runs after every run", config?.Check is null ? "set \"check\" in projects.json" : "a failing check needs Merge anyway", "#9AA0A8"));
-        AgentRoles.Add(new("Assistant", $"{AssistantAgent} · {(string.IsNullOrWhiteSpace(AssistantModel) ? AssistantModelPick.DefaultText : AssistantModel.Trim())}", "talks, asks for actions", "only Galley's tools; every action waits for you", "#D15D4D"));
+        AgentRoles.Add(new("Assistant", $"{AssistantAgent} · {(string.IsNullOrWhiteSpace(AssistantModel) ? AssistantModelPick.DefaultText : AssistantModel.Trim())}", "talks, asks for actions", "only Galley's tools; " + AssistantModeText, "#D15D4D"));
         AgentRoles.Add(new("Retro", $"{AgentNames.ClaudeCode} · {DefaultRetroModel(AgentNames.ClaudeCode)}", "proposes changes", "read-only; you approve each change", "#418AD1"));
 
         Rules.Clear();
@@ -213,6 +217,13 @@ public sealed partial class MainWindowViewModel
         Rules.Add(new RuleViewModel("Ask before sending back", "A new round costs a run", c.SendBack, false, on => SaveConfirm(x => x with { SendBack = on })));
         Rules.Add(new RuleViewModel("Ask before dropping", "Closes the pull request; the branch is kept", c.Drop, false, on => SaveConfirm(x => x with { Drop = on })));
         Rules.Add(new RuleViewModel("Ask again before merging", "Merging always needs your click; this adds a second question", c.Merge, false, on => SaveConfirm(x => x with { Merge = on })));
+        // What the Assistant does without asking. All off by default; each wake and each round costs money.
+        Rules.Add(new RuleViewModel("Assistant as manager", "Galley wakes it when a run finishes or fails, and it decides the next step. Each wake is a paid answer; only while the app is open", d.Wake, false, on => SaveDelegate(x => x with { Wake = on })));
+        Rules.Add(new RuleViewModel("Assistant starts runs itself", "Without your approval; today's budget still holds", d.StartRun, false, on => SaveDelegate(x => x with { StartRun = on })));
+        Rules.Add(new RuleViewModel("Assistant sends work back itself", $"Up to round {Galley.Core.Assistant.Delegation.RoundCap(_config)} (your round limit, or 3 when none is set); past it you decide", d.SendBack, false, on => SaveDelegate(x => x with { SendBack = on })));
+        Rules.Add(new RuleViewModel("Assistant opens pull requests itself", "Pushes the branch and opens the PR; merging stays yours", d.OpenPr, false, on => SaveDelegate(x => x with { OpenPr = on })));
+        Rules.Add(new RuleViewModel("Assistant adds tickets itself", "To the backlog, without showing you the text first", d.DraftTicket, false, on => SaveDelegate(x => x with { DraftTicket = on })));
+        Rules.Add(new RuleViewModel("Assistant stops runs itself", "The work so far is committed", d.StopRun, false, on => SaveDelegate(x => x with { StopRun = on })));
         Rules.Add(new RuleViewModel("Always yours", "Merge, deleting, new permissions, going over budget — never delegated", true, true, null));
 
         foreach (var name in (string[])[nameof(SelectedStage), nameof(FlowRunning), nameof(FlowNeedsYou), nameof(FlowProposals)])

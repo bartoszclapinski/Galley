@@ -1904,6 +1904,69 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     }
 
     [Fact]
+    public async Task What_the_owner_delegated_happens_without_approval_and_the_assistant_is_woken_once_for_a_finished_run()
+    {
+        Tickets(Api, "T-1", "T-2");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-1", Action = AssistantAction.StartRun, Project = Api, TicketId = "T-2", Agent = "claude-code", Summary = "Start T-2" });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        await vm.RefreshAsync();
+
+        // Nothing is delegated by default: the request waits, and nobody is woken for the finished run.
+        Assert.Empty(_launcher.Started);
+        Assert.Empty(_launcher.Asks);
+        Assert.Equal("asks before every action", vm.AssistantModeText);
+
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Delegate = new DelegateSettings { Wake = true, StartRun = true, SendBack = true } }).SaveAsync(ConfigPath);
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+
+        // The waiting start is carried out on its own, and recorded as such.
+        Assert.EndsWith("T-2.md", Assert.Single(_launcher.Started).TicketPath);
+        var decided = _log.Events.Select(e => e.Event).OfType<AssistantRequestDecided>().Single();
+        Assert.Equal((true, "delegated", "Started T-2."), (decided.Approved, decided.DecidedBy, decided.Outcome));
+
+        // Galley wakes the Assistant for T-1, in a conversation of its own, and says what it may do alone.
+        var wake = Assert.Single(_launcher.Asks);
+        Assert.True(wake.Recorded);
+        Assert.Contains("--recorded", wake.Arguments);
+        Assert.StartsWith("manager-", wake.ConversationId);
+        Assert.Contains("T-1", wake.Message);
+        Assert.Contains("starting a run; sending a ticket back (while its latest run is below round 3)", wake.Message);
+        Assert.Contains("Still waiting for his approval: opening a pull request", wake.Message);
+        var woke = _log.Events.Select(e => e.Event).OfType<AssistantMessage>().Single();
+        Assert.Equal(("galley", "r1"), (woke.Role, woke.WokenFor.Single()));
+        Assert.StartsWith("manager on · acts alone: start, send back · woken", vm.AssistantModeText);
+
+        // Not twice for the same run, and not while it is still on the last wake.
+        Run("r2", Api, "T-2", RunOutcome.Failed);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Single(_launcher.Asks);
+
+        // Its answer came, with a send back: that is carried out too, and then it is woken for the run that failed meanwhile.
+        _log.Add(new AssistantRequested { RunId = wake.ConversationId, OccurredAt = _now, RequestId = "req-2", Action = AssistantAction.SendBack, Project = Api, TicketId = "T-1", Note = "handle zero", Summary = "Send T-1 back" });
+        _log.Add(new AssistantMessage { RunId = wake.ConversationId, OccurredAt = _now, Role = "assistant", Text = "Sent T-1 back.", SessionId = "s", Agent = "claude-code" });
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+
+        Assert.Equal(("r1", "handle zero"), (_launcher.Started[1].ContinueRunId, _launcher.Started[1].Note));
+        Assert.Equal(2, _launcher.Asks.Count);
+        Assert.Contains("T-2", _launcher.Asks[1].Message);
+        Assert.DoesNotContain("T-1", _launcher.Asks[1].Message);
+        Assert.Equal(wake.ConversationId, _launcher.Asks[1].ConversationId); // the same day, the same project: one conversation
+
+        // The owner's own chat is still the one that opens; the manager's is one click away.
+        Assert.True(vm.HasManagerLog);
+        vm.ToggleAssistantCommand.Execute(null);
+        Assert.Null(vm.ConversationId is { } id && id.StartsWith("manager-", StringComparison.Ordinal) ? id : null);
+        vm.ToggleManagerLogCommand.Execute(null);
+        Assert.Equal(wake.ConversationId, vm.ConversationId);
+        Assert.True(vm.AssistantMessages[0].IsGalley);
+    }
+
+    [Fact]
     public async Task A_map_the_assistant_proposes_is_saved_to_the_project_when_the_owner_approves_it()
     {
         Directory.CreateDirectory(Api);

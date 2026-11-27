@@ -74,6 +74,26 @@ public sealed record ConfirmSettings
     public bool Drop { get; init; } = true;
 }
 
+/// <summary>
+/// What the owner handed over to the Assistant. Nothing by default: every request of the Assistant waits for his
+/// approval. A delegated kind of action is carried out as soon as the Assistant asks for it. Merging, dropping,
+/// permissions and limits are not here: they stay the owner's.
+/// </summary>
+public sealed record DelegateSettings
+{
+    /// <summary>Galley wakes the Assistant by itself when a run finished or failed and the ticket needs a decision. Each wake is a paid answer.</summary>
+    public bool Wake { get; init; }
+
+    public bool DraftTicket { get; init; }
+    public bool StartRun { get; init; }
+    public bool StopRun { get; init; }
+
+    /// <summary>Only up to the round limit (see <see cref="Galley.Core.Assistant.Delegation.RoundCap"/>); past it a send back is the owner's again.</summary>
+    public bool SendBack { get; init; }
+
+    public bool OpenPr { get; init; }
+}
+
 /// <summary>Galley's own settings, kept in <c>~/.galley/projects.json</c>.</summary>
 public sealed record GalleyConfig
 {
@@ -98,6 +118,7 @@ public sealed record GalleyConfig
     /// <summary>The Cursor CLI: "agent" on PATH (default), its launcher or its install directory.</summary>
     public string? CursorCli { get; init; }
     public ConfirmSettings Confirm { get; init; } = new();
+    public DelegateSettings Delegate { get; init; } = new();
 
     /// <summary>Width of the Assistant panel in the app, as the owner last dragged it; null = the default.</summary>
     public int? AssistantWidth { get; init; }

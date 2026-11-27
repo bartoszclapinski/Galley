@@ -2173,13 +2173,14 @@
                             </Border>
                             <StackPanel Margin="10,0,0,0" Spacing="1" VerticalAlignment="Center">
                                 <TextBlock Text="Assistant" FontSize="13.5" FontWeight="Bold" />
-                                <TextBlock Classes="muted small" Text="runs the crew for you · sees all projects" />
+                                <TextBlock Classes="muted small" Text="{Binding AssistantModeText}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding AssistantModeText}" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
                     <Border DockPanel.Dock="Top" BorderBrush="#EEF0F2" BorderThickness="0,0,0,1" Padding="14,8">
                         <DockPanel>
-                            <TextBlock DockPanel.Dock="Right" Classes="muted small" Text="asks before anything irreversible" VerticalAlignment="Center" />
+                            <Button DockPanel.Dock="Right" Classes="link" Content="{Binding ManagerLogText}" Command="{Binding ToggleManagerLogCommand}" IsVisible="{Binding HasManagerLog}" VerticalAlignment="Center"
+                                    ToolTip.Tip="What Galley woke the Assistant for, and what it did about it" />
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock Classes="muted small" Text="Context:" VerticalAlignment="Center" />
                                 <Border Background="#ECEEF1" CornerRadius="10" Padding="7,1">
@@ -2265,6 +2266,13 @@
                                         <Panel Margin="0,0,0,14">
                                             <Border IsVisible="{Binding IsOwner}" HorizontalAlignment="Right" Margin="48,0,0,0" Background="#17191C" CornerRadius="10,10,2,10" Padding="11,8">
                                                 <SelectableTextBlock Text="{Binding Text}" Foreground="White" TextWrapping="Wrap" LineHeight="18" />
+                                            </Border>
+                                            <!-- a wake: written by Galley itself, not by the owner -->
+                                            <Border IsVisible="{Binding IsGalley}" BorderBrush="#D5D8DC" BorderThickness="1" CornerRadius="8" Padding="10,7" Background="#F4F5F7">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Classes="caps" Text="{Binding Meta, StringFormat='GALLEY WOKE THE ASSISTANT · {0}'}" />
+                                                    <SelectableTextBlock Text="{Binding Text}" Foreground="#454A52" FontSize="11.5" TextWrapping="Wrap" LineHeight="16" MaxHeight="130" />
+                                                </StackPanel>
                                             </Border>
                                             <StackPanel IsVisible="{Binding IsAssistant}" HorizontalAlignment="Stretch" Margin="0,0,24,0" Spacing="4">
                                                 <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" LineHeight="19" />

@@ -192,7 +192,7 @@ public sealed class GalleyTools
 
         var requests = assistant.Find(ConversationId)?.Requests ?? [];
         return requests.Count == 0 ? "No requests in this conversation." : string.Join("\n", requests.Select(r =>
-            $"- {r.Request.RequestId}: {r.Request.Summary} — {(r.Decision is null ? "waiting for the owner" : r.Decision.Approved ? $"approved: {r.Decision.Outcome}" : "rejected")}"));
+            $"- {r.Request.RequestId}: {r.Request.Summary} — {(r.Decision is null ? "waiting for the owner" : r.Decision.Approved ? $"{(r.Decision.DecidedBy == "delegated" ? "done without asking" : "approved")}: {r.Decision.Outcome}" : "rejected")}"));
     }
 
     [McpServerTool(Name = "request_draft_ticket")]
@@ -215,7 +215,7 @@ public sealed class GalleyTools
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.DraftTicket, Project = p.Config.Path,
             TicketId = ticketId, Title = title, Intent = intent, Body = description,
             Summary = $"Add ticket \"{title}\" to {p.Name} ({intent.Length} intent lines)",
-        });
+        }, state);
     }
 
     [McpServerTool(Name = "request_project_map")]
@@ -245,7 +245,7 @@ public sealed class GalleyTools
         {
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.SaveProjectMap, Project = p.Config.Path, Body = map.Trim(),
             Summary = $"{(Galley.Core.Tickets.ProjectMap.Exists(p.Config.Path) ? "Update" : "Save")} the map of {p.Name} for its agents ({lines} lines)",
-        });
+        }, state);
     }
 
     [McpServerTool(Name = "request_start_run")]
@@ -284,7 +284,7 @@ public sealed class GalleyTools
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.StartRun, Project = p.Config.Path,
             TicketId = item.TicketId, Agent = agent, Model = model,
             Summary = $"Start {item.TicketId} \"{item.Title}\" in {p.Name} on {agent}{(model is null ? "" : $" ({model})")}",
-        });
+        }, state);
     }
 
     [McpServerTool(Name = "request_stop_run")]
@@ -301,7 +301,7 @@ public sealed class GalleyTools
         {
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.StopRun, TargetRunId = runId, TicketId = run.TicketId,
             Summary = $"Stop {run.TicketId} (run {runId})",
-        });
+        }, state);
     }
 
     [McpServerTool(Name = "request_send_back")]
@@ -327,7 +327,7 @@ public sealed class GalleyTools
         {
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.SendBack, Project = p.Config.Path,
             TicketId = item.TicketId, Note = note, Summary = $"Send {item.TicketId} back for round {item.LatestRun!.Round + 1}: {note}",
-        });
+        }, state, item.LatestRun!.Round);
     }
 
     [McpServerTool(Name = "request_open_pull_request")]
@@ -351,7 +351,7 @@ public sealed class GalleyTools
         {
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.OpenPullRequest, Project = p.Config.Path,
             TicketId = item.TicketId, Summary = $"Open a pull request for {item.TicketId} \"{item.Title}\"",
-        });
+        }, state);
     }
 
     [McpServerTool(Name = "propose_plan")]
@@ -413,13 +413,17 @@ public sealed class GalleyTools
         {
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.StartRetro, Project = p.Config.Path,
             Summary = $"Run a retro of {p.Name}",
-        });
+        }, state);
     }
 
-    private static async Task<string> RequestAsync(IEventLog log, AssistantRequested request)
+    /// <param name="round">For a send back: the round of the ticket's latest run.</param>
+    private static async Task<string> RequestAsync(IEventLog log, AssistantRequested request, GalleyState state, int? round = null)
     {
         await log.AppendAsync(request);
-        return $"Requested ({request.RequestId}): {request.Summary}. It waits for the owner's approval in Galley; it has not happened yet.";
+        return Delegation.ActsAlone(state.Config, request.Action, round)
+            ? $"Requested ({request.RequestId}): {request.Summary}. The owner delegated this kind of action: Galley carries it out now, without his approval (when the app is open). galley_requests says how it went."
+            : $"Requested ({request.RequestId}): {request.Summary}. It waits for the owner's approval in Galley; it has not happened yet."
+                + (Delegation.Allows(state.Config.Delegate, request.Action) ? $" (Delegated, but this ticket is at round {round}: from round {Delegation.RoundCap(state.Config)} on a send back is the owner's decision.)" : "");
     }
 
     private static string NewRequestId() => "req-" + Guid.NewGuid().ToString("N")[..8];

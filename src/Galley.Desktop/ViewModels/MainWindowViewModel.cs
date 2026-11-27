@@ -367,6 +367,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RefreshRetro();
             RefreshEvaluation();
             RefreshAssistant();
+            await CarryOutDelegatedAsync();
+            await WakeManagerAsync();
             OnPropertyChanged(nameof(AssistantButtonText));
             NotifyOverview();
             OnPropertyChanged(nameof(StartBlockedReason));
@@ -419,6 +421,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         LoadAssistantWidth();
         LoadColumns();
         SyncLimits();
+        OnPropertyChanged(nameof(AssistantModeText));
         SyncProjects();
         foreach (var project in Projects.Where(p => p.IsRegistered))
         {

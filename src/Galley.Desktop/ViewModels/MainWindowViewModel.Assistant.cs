@@ -18,7 +18,10 @@ namespace Galley.Desktop.ViewModels;
 public sealed record ChatMessageViewModel(string Role, string Text, string Meta)
 {
     public bool IsOwner => Role == "owner";
-    public bool IsAssistant => !IsOwner;
+    public bool IsAssistant => Role == "assistant";
+
+    /// <summary>Written by Galley itself: a wake of the Assistant as the manager.</summary>
+    public bool IsGalley => Role == Galley.Core.Assistant.Delegation.GalleyRole;
 }
 
 /// <summary>A request of the Assistant: waiting for the owner, or decided.</summary>
@@ -38,6 +41,7 @@ public sealed record AssistantRequestViewModel(AssistantRequestState State)
     public string StatusText => State.Decision switch
     {
         null => "",
+        { Approved: true, DecidedBy: "delegated" } d => "Done without asking · " + d.Outcome,
         { Approved: true } d => "Approved · " + d.Outcome,
         _ => "Rejected",
     };
@@ -299,7 +303,12 @@ public sealed partial class MainWindowViewModel
         var conversation = ConversationId is null ? null : _assistant.Find(ConversationId);
         IsAssistantThinking = conversation is { IsWaiting: true } && _now() - conversation.Messages[^1].OccurredAt < AnswerTimeout;
 
-        var key = conversation is null ? ConversationId ?? "" : $"{conversation.Id}|{conversation.Messages.Count}|{string.Join(",", conversation.Requests.Select(r => r.IsPending))}";
+        // Requests that wait in another conversation (one Galley started itself, or an earlier chat) are shown here too:
+        // the owner must not have to look for what waits for him.
+        var elsewhere = _assistant.Conversations.Where(c => c != conversation).SelectMany(c => c.Requests).Where(r => r.IsPending).OrderBy(r => r.Request.OccurredAt).ToList();
+        var key = (conversation is null ? ConversationId ?? "" : $"{conversation.Id}|{conversation.Messages.Count}|{string.Join(",", conversation.Requests.Select(r => r.IsPending))}")
+            + "|" + string.Join(",", elsewhere.Select(r => r.Request.RequestId));
+        OnPropertyChanged(nameof(HasManagerLog));
         if (key == _assistantKey)
         {
             return;
@@ -309,19 +318,14 @@ public sealed partial class MainWindowViewModel
         SpeakNewAnswers(conversation);
         AssistantMessages.Clear();
         AssistantRequests.Clear();
-        if (conversation is null)
+        foreach (var message in conversation?.Messages ?? [])
         {
-            return;
-        }
-
-        foreach (var message in conversation.Messages)
-        {
-            var meta = message.Role == "owner" ? message.OccurredAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+            var meta = message.Role != "assistant" ? message.OccurredAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
                 : $"{message.Model}{(message.CostUsd is { } c ? " · " + Money(c) : "")}";
             AssistantMessages.Add(new ChatMessageViewModel(message.Role, message.Error is null ? message.Text : "Could not answer: " + message.Error, meta));
         }
 
-        foreach (var request in conversation.Requests)
+        foreach (var request in (conversation?.Requests ?? []).Concat(elsewhere))
         {
             AssistantRequests.Add(new AssistantRequestViewModel(request));
         }

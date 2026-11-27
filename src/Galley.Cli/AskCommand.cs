@@ -23,6 +23,7 @@ public static class AskCommand
           --conversation <id>  continue a conversation (default: a new one; its id is printed)
           --agent <name>       claude-code (default) or cursor
           --model <name>       the Assistant's model (default: sonnet on Claude Code, Cursor's own default on Cursor)
+          --recorded           the message is already in the log (the app wrote it); only answer it
           --budget <usd>       spending limit for this answer (default: none; 0 = none; Claude Code only, Cursor reports no cost)
         """;
 
@@ -32,6 +33,7 @@ public static class AskCommand
     {
         string? conversationId = null, model = null;
         var agent = AgentNames.ClaudeCode;
+        var recorded = false;
         decimal? budget = null; // no limit per answer: an answer cut off halfway is worth nothing
         var words = new List<string>();
         try
@@ -43,6 +45,7 @@ public static class AskCommand
                 {
                     case "--conversation": conversationId = Value(); break;
                     case "--model": model = Value(); break;
+                    case "--recorded": recorded = true; break;
                     case "--agent":
                         agent = Value();
                         if (!AgentNames.All.Contains(agent))
@@ -84,7 +87,10 @@ public static class AskCommand
         }
 
         var session = assistant.Find(conversationId)?.SessionFor(agent); // another agent starts its own session and does not know the earlier turns
-        await eventLog.AppendAsync(new AssistantMessage { RunId = conversationId, Role = "owner", Text = message });
+        if (!recorded)
+        {
+            await eventLog.AppendAsync(new AssistantMessage { RunId = conversationId, Role = "owner", Text = message });
+        }
 
         var workspace = Path.Combine(GalleyPaths.Home, "assistant", conversationId);
         Directory.CreateDirectory(workspace);

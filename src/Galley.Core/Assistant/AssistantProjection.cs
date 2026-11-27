@@ -19,8 +19,8 @@ public sealed record Conversation(string Id)
         Messages.LastOrDefault(m => m.Role == "assistant" && m.SessionId is not null && m.Error is null)
             is { } last && last.Agent == agent ? last.SessionId : null;
 
-    /// <summary>The owner wrote and no answer has come yet.</summary>
-    public bool IsWaiting => Messages.Count > 0 && Messages[^1].Role == "owner";
+    /// <summary>The owner wrote (or Galley woke the Assistant) and no answer has come yet.</summary>
+    public bool IsWaiting => Messages.Count > 0 && Messages[^1].Role != "assistant";
 
     public DateTimeOffset LastActivity =>
         Messages.Select(m => m.OccurredAt).Concat(Requests.Select(r => r.Request.OccurredAt)).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
@@ -35,7 +35,14 @@ public sealed class AssistantProjection
 
     public Conversation? Find(string id) => _conversations.GetValueOrDefault(id);
 
-    public Conversation? Latest => _conversations.Values.MaxBy(c => c.LastActivity);
+    /// <summary>The owner's latest conversation; the ones Galley started itself are not his.</summary>
+    public Conversation? Latest => _conversations.Values.Where(c => !Delegation.IsManager(c.Id)).MaxBy(c => c.LastActivity);
+
+    /// <summary>The latest conversation Galley started itself (a wake of the manager).</summary>
+    public Conversation? LatestManager => _conversations.Values.Where(c => Delegation.IsManager(c.Id)).MaxBy(c => c.LastActivity);
+
+    /// <summary>Runs the Assistant was already woken for.</summary>
+    public HashSet<string> WokenFor { get; } = [];
 
     public void Apply(StoredEvent stored)
     {
@@ -43,6 +50,7 @@ public sealed class AssistantProjection
         {
             case AssistantMessage m:
                 Get(m.RunId).Messages.Add(m);
+                WokenFor.UnionWith(m.WokenFor);
                 break;
             case AssistantRequested r:
                 var conversation = Get(r.RunId);

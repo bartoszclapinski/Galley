@@ -5,8 +5,11 @@ namespace Galley.Core.Events;
 /// <summary>One message in a conversation with the Assistant.</summary>
 public sealed record AssistantMessage : RunEvent
 {
-    /// <summary>"owner" or "assistant".</summary>
+    /// <summary>"owner", "assistant", or "galley" for a message Galley wrote itself to wake the Assistant.</summary>
     public required string Role { get; init; }
+
+    /// <summary>A wake: the runs it is about. Galley does not wake the Assistant for the same run twice.</summary>
+    public IReadOnlyList<string> WokenFor { get; init; } = [];
 
     public required string Text { get; init; }
 
@@ -22,7 +25,7 @@ public sealed record AssistantMessage : RunEvent
     public string? Error { get; init; }
 }
 
-/// <summary>Things the Assistant may ask Galley to do; each waits for the owner's confirmation.</summary>
+/// <summary>Things the Assistant may ask Galley to do; each waits for the owner's confirmation, unless he delegated that kind of action.</summary>
 public enum AssistantAction
 {
     DraftTicket,
@@ -37,7 +40,8 @@ public enum AssistantAction
 }
 
 /// <summary>
-/// The Assistant asked for an action. Nothing happens until the owner approves it in the app. Merging,
+/// The Assistant asked for an action. Nothing happens until the owner approves it in the app, or the app
+/// carries it out itself because he delegated that kind of action (DecidedBy = "delegated"). Merging,
 /// dropping, permissions, budgets and instructions are not actions the Assistant can ask for at all.
 /// </summary>
 public sealed record AssistantRequested : RunEvent
