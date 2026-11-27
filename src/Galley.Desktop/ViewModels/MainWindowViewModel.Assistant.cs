@@ -183,7 +183,8 @@ public sealed partial class MainWindowViewModel
     private Task RejectRequest(AssistantRequestViewModel? request) => request is null ? Task.CompletedTask : RunActionAsync(() =>
         _eventLog.AppendAsync(new AssistantRequestDecided { RunId = request.State.Request.RunId, RequestId = request.State.Request.RequestId, Approved = false, DecidedBy = "desktop" }));
 
-    private async Task<string> CarryOutAsync(AssistantRequested request)
+    /// <param name="delegated">Carried out without the owner's approval, because he delegated this kind of action.</param>
+    private async Task<string> CarryOutAsync(AssistantRequested request, bool delegated = false)
     {
         var project = Projects.FirstOrDefault(p => p.IsRegistered && request.Project is not null && ProjectPaths.Same(p.Path, request.Project));
         PlanItem Item() => project?.Items.FirstOrDefault(i => i.TicketId == request.TicketId)
@@ -275,6 +276,22 @@ public sealed partial class MainWindowViewModel
             case AssistantAction.OpenPullRequest:
                 var pr = await _review.OpenPullRequestAsync(Item());
                 return $"Opened pull request #{pr.Number}.";
+
+            case AssistantAction.Merge:
+            {
+                var p = Required(project);
+                var item = Item();
+                // The same gate whether the owner approved the request or delegated merging: the Assistant has no "merge anyway".
+                if (await MergeGate.RefusalAsync(item, p.Config?.Protected, _pullRequests, ReadChanges) is { } refusal)
+                {
+                    throw new InvalidOperationException($"{item.TicketId} was not merged at the Assistant's request: {refusal.Reason} You can still merge it yourself on the ticket.");
+                }
+
+                await _review.MergeAsync(item, p.Config?.MergeMethod ?? "merge", decidedBy: "assistant",
+                    note: delegated ? "Merged by the Assistant on its own: reviewed with no open finding, checks passed." : "Asked for by the Assistant, approved by the owner.");
+                _lastPullRequestSync = DateTimeOffset.MinValue;
+                return $"Merged pull request #{item.PullRequestNumber} of {item.TicketId}.";
+            }
 
             case AssistantAction.StartRetro:
             {

@@ -8,8 +8,9 @@ namespace Galley.Core.Review;
 
 /// <summary>
 /// The owner's decisions about a ticket's result, carried out through GitHub pull requests and
-/// recorded in the event log. Merging is never automatic: every method here is called on the
-/// owner's explicit action (or mirrors what the owner already did on GitHub).
+/// recorded in the event log. Every method here is called on the owner's explicit action, mirrors what he
+/// already did on GitHub, or carries out a request of the Assistant that he approved or delegated (a merge
+/// then only past <see cref="MergeGate"/>).
 /// </summary>
 public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests)
 {

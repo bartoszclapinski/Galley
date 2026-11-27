@@ -1812,6 +1812,11 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Assert.True(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"context":"ci","state":"PENDING"}]}""").ChecksRunning);
         Assert.False(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"UNKNOWN"}""").ChecksRunning);
 
+        // A check that finished badly, as against one that passed, was skipped or still runs.
+        Assert.True(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"lint","status":"COMPLETED","conclusion":"CANCELLED"}]}""").ChecksFailed);
+        Assert.True(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"context":"ci","state":"ERROR"}]}""").ChecksFailed);
+        Assert.False(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},{"name":"e2e","status":"IN_PROGRESS"}]}""").ChecksFailed);
+
         // The same state in words, for the Assistant.
         Assert.Equal("Pull request #5 on GitHub: open; its checks are still running; a repository that requires them refuses a merge until they pass. Checks: test: in progress.",
             _github.Status.Describe(5));
@@ -1964,6 +1969,92 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         vm.ToggleManagerLogCommand.Execute(null);
         Assert.Equal(wake.ConversationId, vm.ConversationId);
         Assert.True(vm.AssistantMessages[0].IsGalley);
+    }
+
+    [Fact]
+    public async Task A_delegated_merge_goes_through_only_for_reviewed_work_with_green_checks_and_no_protected_files()
+    {
+        Finished(pullRequest: 5);
+        _log.Add(new CheckFinished { RunId = "r1", OccurredAt = _now, Command = "npm test", Passed = true, ExitCode = 0 });
+        _log.Add(new ReviewFinished { RunId = "r1", OccurredAt = _now, Agent = "claude-code", Intent = [new IntentVerdict { Line = "works", Status = IntentStatus.Met }] });
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Protected = ["ci/"] });
+        IReadOnlyList<FileChange> files = [new FileChange("calc.py", 3, 1), new FileChange("ci/build.yml", 1, 0)];
+        vm.ReadChanges = _ => Task.FromResult(("main", files));
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Delegate = new DelegateSettings { Wake = true, Merge = true } }).SaveAsync(ConfigPath);
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+
+        // The pull request's checks are done: the Assistant is woken for it, once, and told how it stands on GitHub.
+        var wake = Assert.Single(_launcher.Asks);
+        Assert.Contains("Pull request #5 on GitHub: open", wake.Message);
+        Assert.Contains("request_merge", wake.Message);
+        Assert.Contains("merging a pull request", wake.Message);
+        Assert.Equal(["pr:r1"], _log.Events.Select(e => e.Event).OfType<AssistantMessage>().Single().WokenFor);
+        Assert.StartsWith("manager on · acts alone: merge · woken", vm.AssistantModeText);
+
+        var asked = 0;
+        async Task<string?> AskAsync()
+        {
+            _log.Add(new AssistantRequested { RunId = wake.ConversationId, OccurredAt = _now, RequestId = $"m-{++asked}", Action = AssistantAction.Merge, Project = Api, TicketId = "T-1", Summary = "Merge T-1" });
+            await vm.RefreshAsync();
+            var failures = _log.Events.Select(e => e.Event).OfType<ActionFailed>().ToList();
+            return failures.Count == asked ? failures[^1].Error : null;
+        }
+
+        // Each of these keeps the merge with the owner: the request stays waiting, and why is on record.
+        Assert.Contains("protected files (ci/build.yml)", await AskAsync());
+        files = [new FileChange("calc.py", 3, 1)];
+        _github.Status = new PullRequestStatus("OPEN", "CONFLICTING");
+        Assert.Contains("conflicts with the base branch", await AskAsync());
+        _github.Status = PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"FAILURE"}]}""");
+        Assert.Contains("did not pass (test: failure)", await AskAsync());
+        _github.Status = PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"test","status":"IN_PROGRESS"}]}""");
+        Assert.Contains("still running", await AskAsync());
+        _github.Status = PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","statusCheckRollup":[]}""");
+        Assert.Contains("a rule of the repository is not met", await AskAsync());
+        Assert.Empty(_github.Merged);
+        Assert.DoesNotContain(_log.Events, e => e.Event is AssistantRequestDecided);
+
+        // Clean: merged without the owner, and recorded as the Assistant's doing.
+        _github.Status = PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS"}]}""");
+        Assert.Null(await AskAsync());
+        Assert.Equal((5, "merge"), Assert.Single(_github.Merged));
+        var decided = _log.Events.Select(e => e.Event).OfType<AssistantRequestDecided>().Single();
+        Assert.Equal(("m-6", true, "delegated", "Merged pull request #5 of T-1."), (decided.RequestId, decided.Approved, decided.DecidedBy, decided.Outcome));
+        Assert.Contains(_log.Events, e => e.Event is TicketDecided { Decision: TicketDecision.Merged, DecidedBy: "assistant", Note: "Merged by the Assistant on its own: reviewed with no open finding, checks passed." });
+    }
+
+    [Fact]
+    public async Task A_merge_the_assistant_asks_for_is_refused_for_unreviewed_work_even_when_the_owner_approves_it()
+    {
+        Finished(pullRequest: 5);
+        _log.Add(new CheckFinished { RunId = "r1", OccurredAt = _now, Command = "npm test", Passed = true, ExitCode = 0 });
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "req-1", Action = AssistantAction.Merge, Project = Api, TicketId = "T-1", Summary = "Merge T-1" });
+        var vm = await OnTicketAsync();
+        vm.ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [new FileChange("calc.py", 3, 1)]));
+        await vm.RefreshAsync();
+
+        Assert.Empty(_github.Merged); // not delegated: it waits
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests.Single());
+
+        Assert.Empty(_github.Merged);
+        Assert.Contains("has no review", vm.ActionError);
+        Assert.Contains("You can still merge it yourself", vm.ActionError);
+
+        // With a review that has an open finding it is refused too; a clean review lets it through on his approval.
+        _log.Add(new ReviewFinished { RunId = "r1", OccurredAt = _now, Agent = "claude-code", Intent = [new IntentVerdict { Line = "works", Status = IntentStatus.Met }], Findings = ["Division by zero is not handled"] });
+        await vm.RefreshAsync();
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests.Single());
+        Assert.Contains("1 open finding", vm.ActionError);
+
+        _log.Add(new ReviewFinished { RunId = "r1", OccurredAt = _now, Agent = "claude-code", Intent = [new IntentVerdict { Line = "works", Status = IntentStatus.Met }] });
+        await vm.RefreshAsync();
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests.Single());
+        Assert.Single(_github.Merged);
+        Assert.Contains(_log.Events, e => e.Event is TicketDecided { Decision: TicketDecision.Merged, DecidedBy: "assistant", Note: "Asked for by the Assistant, approved by the owner." });
     }
 
     [Fact]

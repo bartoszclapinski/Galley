@@ -13,8 +13,8 @@ namespace Galley.Desktop.ViewModels;
 /// <summary>
 /// The Assistant as the manager of the agents, as far as the owner delegated it (projects.json, "delegate"):
 /// requests of a delegated kind are carried out without his approval, and Galley wakes the Assistant by itself
-/// when a ticket needs a decision. Both happen only while the app is open; nothing here merges, drops or
-/// touches a limit.
+/// when a ticket needs a decision. Both happen only while the app is open; nothing here drops or touches a
+/// limit, and a merge goes through only when <see cref="Galley.Core.Review.MergeGate"/> lets it.
 /// </summary>
 public sealed partial class MainWindowViewModel
 {
@@ -44,7 +44,7 @@ public sealed partial class MainWindowViewModel
         get
         {
             var d = _config.Delegate;
-            var alone = new[] { d.StartRun ? "start" : null, d.SendBack ? "send back" : null, d.OpenPr ? "pull request" : null, d.DraftTicket ? "tickets" : null, d.StopRun ? "stop" : null }
+            var alone = new[] { d.StartRun ? "start" : null, d.SendBack ? "send back" : null, d.OpenPr ? "pull request" : null, d.Merge ? "merge" : null, d.DraftTicket ? "tickets" : null, d.StopRun ? "stop" : null }
                 .Where(s => s is not null).ToList();
             var text = alone.Count == 0 ? "asks before every action" : "acts alone: " + string.Join(", ", alone);
             return (d.Wake ? "manager on · " : "") + text + (ManagerNote.Length > 0 ? " · " + ManagerNote : "");
@@ -95,7 +95,7 @@ public sealed partial class MainWindowViewModel
 
             try
             {
-                var outcome = await CarryOutAsync(request);
+                var outcome = await CarryOutAsync(request, delegated: true);
                 await _eventLog.AppendAsync(new AssistantRequestDecided { RunId = request.RunId, RequestId = request.RequestId, Approved = true, DecidedBy = "delegated", Outcome = outcome });
             }
             catch (Exception e) when (e is GitException or InvalidOperationException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
@@ -130,20 +130,30 @@ public sealed partial class MainWindowViewModel
         {
             var due = Delegation.Due(project.Items, _assistant.WokenFor)
                 .Where(i => !_wokenNow.Contains(i.LatestRun!.RunId) && now - (i.LatestRun.FinishedAt ?? i.LatestRun.StartedAt) < WakeRunAge).ToList();
-            if (due.Count == 0)
+            // With merging delegated, also once for a pull request whose checks on GitHub finished: to merge it, or to send it back.
+            var ready = !_config.Delegate.Merge ? [] : project.Items
+                .Where(i => i is { State: TicketState.InReview, LatestRun: { } run }
+                    && !_assistant.WokenFor.Contains(Delegation.PullRequestWakeKey(run.RunId)) && !_wokenNow.Contains(Delegation.PullRequestWakeKey(run.RunId))
+                    && now - (run.FinishedAt ?? run.StartedAt) < WakeRunAge)
+                .Select(i => (Item: i, Status: _pullRequestStatus.GetValueOrDefault(Key(project.Path, i.TicketId))))
+                .Where(p => p.Status is { IsOpen: true, ChecksRunning: false } s && (s.HasConflicts || s.Mergeable == "MERGEABLE"))
+                .Select(p => (p.Item, Status: p.Status!))
+                .OrderBy(p => p.Item.TicketId, StringComparer.Ordinal).ToList();
+            if (due.Count == 0 && ready.Count == 0)
             {
                 continue;
             }
 
+            var tickets = string.Join(", ", due.Concat(ready.Select(p => p.Item)).Select(i => i.TicketId));
             if (BudgetRefusal(_config.AssistantBudgetUsd > 0 ? _config.AssistantBudgetUsd : WakePlannedUsd) is not null)
             {
-                ManagerNote = $"not woken for {string.Join(", ", due.Select(i => i.TicketId))}: today's budget is used up";
+                ManagerNote = $"not woken for {tickets}: today's budget is used up";
                 return;
             }
 
             var conversation = Delegation.ManagerConversationId(project.Name, now);
-            var message = Delegation.WakeMessage(project.Name, due, _config);
-            var runs = due.Select(i => i.LatestRun!.RunId).ToList();
+            var message = Delegation.WakeMessage(project.Name, due, _config, ready);
+            var runs = due.Select(i => i.LatestRun!.RunId).Concat(ready.Select(p => Delegation.PullRequestWakeKey(p.Item.LatestRun!.RunId))).ToList();
             _wokenNow.UnionWith(runs);
             await _eventLog.AppendAsync(new AssistantMessage { RunId = conversation, OccurredAt = now, Role = Delegation.GalleyRole, Text = message, WokenFor = runs });
             _launcher.StartAsk(
@@ -157,7 +167,7 @@ public sealed partial class MainWindowViewModel
                     BudgetUsd = _config.AssistantBudgetUsd > 0 ? _config.AssistantBudgetUsd : null,
                 },
                 reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
-            ManagerNote = $"woken {now.ToLocalTime():HH:mm} for {string.Join(", ", due.Select(i => i.TicketId))}";
+            ManagerNote = $"woken {now.ToLocalTime():HH:mm} for {tickets}";
             return;
         }
     }

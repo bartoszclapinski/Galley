@@ -37,12 +37,15 @@ public enum AssistantAction
 
     /// <summary>Save a map of the project for its agents (<c>.galley/map.md</c>); the text is in Body.</summary>
     SaveProjectMap,
+
+    /// <summary>Merge the ticket's pull request. Carried out only when <see cref="Galley.Core.Review.MergeGate"/> lets it through.</summary>
+    Merge,
 }
 
 /// <summary>
 /// The Assistant asked for an action. Nothing happens until the owner approves it in the app, or the app
-/// carries it out itself because he delegated that kind of action (DecidedBy = "delegated"). Merging,
-/// dropping, permissions, budgets and instructions are not actions the Assistant can ask for at all.
+/// carries it out itself because he delegated that kind of action (DecidedBy = "delegated"). Dropping,
+/// permissions, budgets and instructions are not actions the Assistant can ask for at all.
 /// </summary>
 public sealed record AssistantRequested : RunEvent
 {

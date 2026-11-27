@@ -63,8 +63,7 @@ public sealed record ProjectConfig
 }
 
 /// <summary>
-/// Which actions ask "are you sure?" first. Turning a confirmation off only skips the question:
-/// merging still happens only when the owner clicks Merge, never automatically.
+/// Which actions of the owner ask "are you sure?" first. Turning a confirmation off only skips the question.
 /// </summary>
 public sealed record ConfirmSettings
 {
@@ -76,7 +75,7 @@ public sealed record ConfirmSettings
 
 /// <summary>
 /// What the owner handed over to the Assistant. Nothing by default: every request of the Assistant waits for his
-/// approval. A delegated kind of action is carried out as soon as the Assistant asks for it. Merging, dropping,
+/// approval. A delegated kind of action is carried out as soon as the Assistant asks for it. Dropping,
 /// permissions and limits are not here: they stay the owner's.
 /// </summary>
 public sealed record DelegateSettings
@@ -92,6 +91,12 @@ public sealed record DelegateSettings
     public bool SendBack { get; init; }
 
     public bool OpenPr { get; init; }
+
+    /// <summary>
+    /// Merging a pull request, and only one <see cref="Galley.Core.Review.MergeGate"/> lets through: reviewed with no
+    /// open finding, checks passed, no conflict, no protected file changed. Anything else stays the owner's click.
+    /// </summary>
+    public bool Merge { get; init; }
 }
 
 /// <summary>Galley's own settings, kept in <c>~/.galley/projects.json</c>.</summary>

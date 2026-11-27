@@ -6,8 +6,8 @@ namespace Galley.Core.Assistant;
 
 /// <summary>
 /// What the Assistant may do without the owner's approval, and the message Galley wakes it with when a ticket
-/// needs a decision. The owner switches each kind of action on by itself (projects.json, "delegate"); merging,
-/// dropping, permissions and limits cannot be switched on at all.
+/// needs a decision. The owner switches each kind of action on by itself (projects.json, "delegate"); dropping,
+/// permissions and limits cannot be switched on at all, and a merge only goes through <see cref="Galley.Core.Review.MergeGate"/>.
 /// </summary>
 public static class Delegation
 {
@@ -30,6 +30,7 @@ public static class Delegation
         AssistantAction.StopRun => settings.StopRun,
         AssistantAction.SendBack => settings.SendBack,
         AssistantAction.OpenPullRequest => settings.OpenPr,
+        AssistantAction.Merge => settings.Merge, // and then only what MergeGate lets through
         _ => false, // a retro and the project's map stay with the owner
     };
 
@@ -48,18 +49,25 @@ public static class Delegation
             (AssistantAction.StartRun, "starting a run"),
             (AssistantAction.SendBack, $"sending a ticket back (while its latest run is below round {RoundCap(config)})"),
             (AssistantAction.OpenPullRequest, "opening a pull request"),
+            (AssistantAction.Merge, "merging a pull request"),
             (AssistantAction.DraftTicket, "adding a ticket"),
             (AssistantAction.StopRun, "stopping a run"),
         };
         var alone = names.Where(n => Allows(config.Delegate, n.Action)).Select(n => n.Name).ToList();
         var waits = names.Where(n => !Allows(config.Delegate, n.Action)).Select(n => n.Action == AssistantAction.SendBack ? "sending a ticket back" : n.Name)
             .Concat(["a retro", "the project's map", "a plan"]).ToList();
+        const string MergeRule = "\nA merge you ask for is refused, delegated or not, unless the latest run was reviewed with the intent met and no open finding, "
+            + "the checks passed, nothing conflicts and no protected file is changed; merging despite any of these is the owner's own click.";
         return (alone.Count == 0
                 ? "The owner delegated nothing: every request waits for his approval."
                 : $"Delegated to you (these happen at once when you ask, without the owner): {string.Join("; ", alone)}.")
             + $"\nStill waiting for his approval: {string.Join("; ", waits)}."
-            + "\nNever yours: merging, dropping, permissions, limits.";
+            + MergeRule
+            + "\nNever yours: dropping, permissions, limits.";
     }
+
+    /// <summary>The key a wake for a ticket's pull request is remembered under, next to the run ids of ordinary wakes.</summary>
+    public static string PullRequestWakeKey(string runId) => "pr:" + runId;
 
     /// <summary>The tickets of a project the Assistant has not been woken for yet: the latest run finished or failed, and nobody decided.</summary>
     public static IReadOnlyList<PlanItem> Due(IEnumerable<PlanItem> items, IReadOnlySet<string> wokenFor) =>
@@ -76,8 +84,12 @@ public static class Delegation
     public static bool IsManager(string conversationId) => conversationId.StartsWith(ManagerPrefix, StringComparison.Ordinal);
 
     /// <summary>What Galley says when it wakes the Assistant for <paramref name="due"/>.</summary>
-    public static string WakeMessage(string projectName, IReadOnlyList<PlanItem> due, GalleyConfig config)
+    /// <param name="pullRequests">Tickets whose pull request is ready for a decision (its checks finished), with its state on GitHub.</param>
+    public static string WakeMessage(string projectName, IReadOnlyList<PlanItem> due, GalleyConfig config, IReadOnlyList<(PlanItem Item, Git.PullRequestStatus Status)>? pullRequests = null)
     {
+        var ready = (pullRequests ?? []).Select(p =>
+            $"- {p.Item.TicketId} \"{p.Item.Title}\": {p.Status.Describe(p.Item.PullRequestNumber ?? 0)}"
+            + (p.Item.LatestRun is { Review: { Error: null } } run ? $" Review: {run.OpenFindings.Count} open finding(s)." : " No review."));
         var lines = due.Select(item =>
         {
             var run = item.LatestRun!;
@@ -92,9 +104,11 @@ public static class Delegation
         return $"""
             (Galley wrote this by itself, not the owner: he made you the manager of his agents.)
             In {projectName} these tickets need a decision:
-            {string.Join("\n", lines)}
+            {string.Join("\n", lines.Concat(ready))}
 
             Read each with galley_ticket, then take the next step yourself:
+            - a pull request whose checks passed, reviewed with no open finding: merge it with request_merge;
+              one that conflicts or whose check failed: send it back with a note (a conflict: ask to resolve it);
             - the work meets the intent, the check passed and no finding is a real problem: open the pull request;
             - a finding is a real problem, or the check failed: send it back with a note that names exactly what to fix
               (notes of the reviewer do not block and are not a reason to send back);

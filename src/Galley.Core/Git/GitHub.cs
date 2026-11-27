@@ -21,6 +21,7 @@ public sealed record PullRequestStatus(string State, string Mergeable, bool Chec
                 c.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String ? status.GetString() != "COMPLETED"
                 : c.TryGetProperty("state", out var state) && state.GetString() is "PENDING" or "EXPECTED");
         var list = new List<string>();
+        var failed = false;
         if (checks.ValueKind == JsonValueKind.Array)
         {
             foreach (var check in checks.EnumerateArray())
@@ -28,6 +29,8 @@ public sealed record PullRequestStatus(string State, string Mergeable, bool Chec
                 string? Text(string name) => check.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } s ? s : null;
                 var result = Text("status") is { } status ? (status == "COMPLETED" ? Text("conclusion") ?? status : status) : Text("state") ?? "UNKNOWN";
                 list.Add($"{Text("name") ?? Text("context") ?? "check"}: {result.ToLowerInvariant().Replace('_', ' ')}");
+                // Finished, and not well: anything but a success (or a check that was skipped on purpose).
+                failed |= result is not ("SUCCESS" or "NEUTRAL" or "SKIPPED" or "QUEUED" or "IN_PROGRESS" or "WAITING" or "REQUESTED" or "PENDING" or "EXPECTED");
             }
         }
 
@@ -38,8 +41,12 @@ public sealed record PullRequestStatus(string State, string Mergeable, bool Chec
         {
             MergeState = root.TryGetProperty("mergeStateStatus", out var merge) && merge.ValueKind == JsonValueKind.String ? merge.GetString() ?? "UNKNOWN" : "UNKNOWN",
             Checks = list,
+            ChecksFailed = failed,
         };
     }
+
+    /// <summary>A check of the pull request finished and did not pass.</summary>
+    public bool ChecksFailed { get; init; }
 
     /// <summary>GitHub's own word on whether it would merge now: CLEAN, BLOCKED (a rule of the repository is not met), BEHIND, DIRTY, UNSTABLE, UNKNOWN.</summary>
     public string MergeState { get; init; } = "UNKNOWN";

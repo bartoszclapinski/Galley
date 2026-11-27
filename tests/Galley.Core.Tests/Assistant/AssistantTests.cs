@@ -57,7 +57,12 @@ public sealed class AssistantTests
         Assert.False(Delegation.ActsAlone(some, AssistantAction.SendBack, round: 3));
         Assert.True(Delegation.ActsAlone(some with { RoundLimit = 5 }, AssistantAction.SendBack, round: 4));
         Assert.False(Delegation.ActsAlone(some with { RoundLimit = 2 }, AssistantAction.SendBack, round: 2));
-        Assert.Contains("Never yours: merging, dropping, permissions, limits.", Delegation.Describe(some));
+        Assert.Contains("Never yours: dropping, permissions, limits.", Delegation.Describe(some));
+
+        // Merging has a switch of its own, off like the rest; what may be merged is MergeGate's business.
+        Assert.False(Delegation.ActsAlone(some, AssistantAction.Merge));
+        Assert.True(Delegation.ActsAlone(some with { Delegate = some.Delegate with { Merge = true } }, AssistantAction.Merge));
+        Assert.Contains("A merge you ask for is refused, delegated or not, unless", Delegation.Describe(some));
     }
 
     [Fact]

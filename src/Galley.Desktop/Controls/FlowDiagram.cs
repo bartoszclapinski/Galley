@@ -58,7 +58,7 @@ public sealed class FlowDiagram : Control
         new("review", 4, 1000, "Check", "the project's command"),
         new("review", 3, 1000, "Review vs intent", "other model, read-only"),
         new("merge", 1, 1240, "Order merges", "overlaps first"),
-        new("merge", 4, 1240, "Merge PR", "after your click"),
+        new("merge", 4, 1240, "Merge PR", "your click or your rule"),
         new("retro", 2, 1400, "Retro", "proposes with evidence"),
         new("retro", 0, 1400, "Approve change", "with evidence", Count: d => d.Proposals),
     ];

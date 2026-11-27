@@ -14,7 +14,8 @@ namespace Galley.Cli;
 /// <summary>
 /// <c>galley mcp</c>: Galley as an MCP server (stdio), so an agent — the Assistant, or any Claude Code or
 /// Cursor session — can read Galley's state and ask for actions. Asking only records a request: the owner
-/// approves or rejects it in the app. Merging, dropping, permissions, budgets and instructions are not here.
+/// approves or rejects it in the app (or delegated that kind of action). Dropping, permissions, budgets and
+/// instructions are not here; a merge is, but only one that <see cref="Galley.Core.Review.MergeGate"/> lets through.
 /// </summary>
 public static class McpCommand
 {
@@ -351,6 +352,43 @@ public sealed class GalleyTools
         {
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.OpenPullRequest, Project = p.Config.Path,
             TicketId = item.TicketId, Summary = $"Open a pull request for {item.TicketId} \"{item.Title}\"",
+        }, state);
+    }
+
+    [McpServerTool(Name = "request_merge")]
+    [Description("Ask to merge a ticket's open pull request. Galley refuses unless the latest run was reviewed with the intent met and no open finding, the checks passed (the project's check and the pull request's checks on GitHub), nothing conflicts and no protected file is changed; the answer says why. Merging despite any of these is the owner's own decision in the app.")]
+    public static async Task<string> Merge(
+        [Description("Ticket id")] string ticketId,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (p.Items.FirstOrDefault(i => string.Equals(i.TicketId, ticketId, StringComparison.OrdinalIgnoreCase)) is not { State: TicketState.InReview, PullRequestNumber: { } number } item)
+        {
+            return $"{ticketId} has no open pull request to merge.";
+        }
+
+        try
+        {
+            if (await Galley.Core.Review.MergeGate.RefusalAsync(item, p.Config.Protected, new Galley.Core.Git.GitHubPullRequests()) is { } refusal)
+            {
+                return $"Not requested: {item.TicketId} cannot be merged at your request now: {refusal.Reason}"
+                    + (refusal.Later ? " Nothing to do about it now; it can be asked again later." : " Merging it anyway is the owner's decision: tell him what stands in the way.");
+            }
+        }
+        catch (Galley.Core.Git.GitException e)
+        {
+            return $"Not requested: the state of pull request #{number} could not be read ({e.Message.ReplaceLineEndings(" ")}).";
+        }
+
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.Merge, Project = p.Config.Path,
+            TicketId = item.TicketId, Summary = $"Merge pull request #{number} of {item.TicketId} \"{item.Title}\" ({p.Config.MergeMethod})",
         }, state);
     }
 
