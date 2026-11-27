@@ -1811,6 +1811,15 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Assert.False(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"context":"ci","state":"SUCCESS"}]}""").ChecksRunning);
         Assert.True(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"context":"ci","state":"PENDING"}]}""").ChecksRunning);
         Assert.False(PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"UNKNOWN"}""").ChecksRunning);
+
+        // The same state in words, for the Assistant.
+        Assert.Equal("Pull request #5 on GitHub: open; its checks are still running; a repository that requires them refuses a merge until they pass. Checks: test: in progress.",
+            _github.Status.Describe(5));
+        Assert.Equal("Pull request #5 on GitHub: open; GitHub refuses a merge now: a rule of the repository is not met (a required check failed or is missing, or a review is required). Checks: test: failure.",
+            PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"FAILURE"}]}""").Describe(5));
+        Assert.Equal("Pull request #5 on GitHub: open; GitHub would merge it now. It has no checks.",
+            PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[]}""").Describe(5));
+        Assert.Equal("Pull request #5 on GitHub: merged.", PullRequestStatus.FromJson("""{"state":"MERGED","mergeable":"UNKNOWN"}""").Describe(5));
     }
 
     [Fact]
@@ -1921,6 +1930,106 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Assert.Equal("# api\n- src/: handlers", Galley.Core.Tickets.ProjectMap.Read(Api));
         Assert.Equal("Update map", vm.MapButtonText);
         Assert.Contains("Saved to .galley/map.md", _log.Events.Select(e => e.Event).OfType<AssistantRequestDecided>().Single().Outcome);
+    }
+
+    [Fact]
+    public async Task An_at_sign_in_a_message_offers_tickets_by_name_and_a_pasted_image_goes_along_as_a_file()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-001", "T-002", "T-010");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+
+        vm.AssistantInput = "Why did @";
+        Assert.True(vm.IsMentionOpen);
+        Assert.Equal(["T-001", "T-002", "T-010", vm.SelectedProject.Name], vm.Mentions.Select(m => m.Name));
+        Assert.True(vm.Mentions[0].IsMarked);
+
+        vm.AssistantInput = "Why did @t-01";
+        Assert.Equal(["T-010"], vm.Mentions.Select(m => m.Name));
+        vm.AssistantInput = "Why did @T-0";
+        vm.MoveMention(1);
+        Assert.True(vm.PickMarkedMention());
+        Assert.Equal("Why did T-002 ", vm.AssistantInput);
+        Assert.False(vm.IsMentionOpen);
+
+        vm.AssistantInput = "mail me at a@b"; // not a mention: no space before the @
+        Assert.False(vm.IsMentionOpen);
+        vm.AssistantInput = "Why did T-002 fail?";
+
+        // A pasted picture: saved by the window, sent as a path inside the conversation's own folder.
+        var image = vm.NewAttachmentPath();
+        File.WriteAllBytes(image, [1, 2, 3]);
+        vm.AddAttachment(image);
+        Assert.True(vm.HasAttachments);
+
+        vm.SendToAssistantCommand.Execute(null);
+
+        var sent = Assert.Single(_launcher.Asks);
+        Assert.StartsWith("Why did T-002 fail?", sent.Message);
+        var path = sent.Message.Split('\n').Single(l => l.Contains(".png", StringComparison.Ordinal)).TrimEnd(']');
+        Assert.Contains(Path.Combine("assistant", sent.ConversationId, "images"), path);
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(path));
+        Assert.False(File.Exists(image)); // moved, not copied
+        Assert.False(vm.HasAttachments);
+    }
+
+    [Fact]
+    public async Task Every_limit_is_set_the_same_way_tick_type_set_and_none_by_default()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-001", "T-002");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+        LimitViewModel Limit(string title) => vm.LimitSettings.Single(l => l.Title == title);
+
+        Assert.Equal(["Daily budget", "Budget per run", "Assistant, per answer", "Rounds per ticket", "Time per run"], vm.LimitSettings.Select(l => l.Title));
+        Assert.Equal((true, "10.00", false), (Limit("Daily budget").IsOn, Limit("Daily budget").Text, Limit("Daily budget").IsChanged)); // the test's config has $10 a day
+        Assert.Equal((false, "", "no limit"), (Limit("Budget per run").IsOn, Limit("Budget per run").Text, Limit("Budget per run").StateText));
+
+        var run = Limit("Budget per run");
+        run.IsOn = true;
+        run.Text = "abc";
+        Assert.True(run.IsChanged);
+        await run.SetCommand.ExecuteAsync(null);
+        Assert.Contains("type an amount", vm.StatusText);
+        Assert.Equal(0, (await GalleyConfig.LoadAsync(ConfigPath)).RunBudgetUsd);
+
+        run.Text = "3,5";
+        await run.SetCommand.ExecuteAsync(null);
+        Assert.Equal(3.5m, (await GalleyConfig.LoadAsync(ConfigPath)).RunBudgetUsd);
+        Assert.Equal(("3.50", false), (run.Text, run.IsChanged));
+
+        // It is what the start field suggests for the next ticket, without typing it each time.
+        vm.SelectedRow = vm.SelectedProject.Rows.Last(r => r.IsTicket);
+        Assert.Equal("3.50", vm.StartBudget);
+
+        var rounds = Limit("Rounds per ticket");
+        rounds.IsOn = true;
+        rounds.Text = "2.5";
+        await rounds.SetCommand.ExecuteAsync(null);
+        Assert.Contains("whole number", vm.StatusText);
+        rounds.Text = "4";
+        await rounds.SetCommand.ExecuteAsync(null);
+        Assert.Equal(4, (await GalleyConfig.LoadAsync(ConfigPath)).RoundLimit);
+
+        var answer = Limit("Assistant, per answer");
+        answer.IsOn = true;
+        answer.Text = "2";
+        await answer.SetCommand.ExecuteAsync(null);
+        vm.AssistantInput = "What needs me?";
+        vm.SendToAssistantCommand.Execute(null);
+        Assert.Equal(2m, _launcher.Asks.Single().BudgetUsd);
+        Assert.Contains("--budget", _launcher.Asks.Single().Arguments);
+
+        // Unticking and Set takes the limit away again.
+        run.IsOn = false;
+        Assert.True(run.IsChanged);
+        await run.SetCommand.ExecuteAsync(null);
+        Assert.Equal(0, (await GalleyConfig.LoadAsync(ConfigPath)).RunBudgetUsd);
+        Assert.Equal("", run.Text);
     }
 
     [Fact]

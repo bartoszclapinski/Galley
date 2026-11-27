@@ -23,12 +23,35 @@ public partial class MainWindow : Window
         // Enter sends to the Assistant (Ctrl+Enter too); Shift+Enter makes a new line.
         AssistantInputBox.AddHandler(KeyDownEvent, (_, e) =>
         {
+            // While "@" offers a list, the keys belong to it: arrows move, Enter or Tab picks, Escape closes.
+            if (viewModel.IsMentionOpen)
+            {
+                switch (e.Key)
+                {
+                    case Avalonia.Input.Key.Down: viewModel.MoveMention(1); e.Handled = true; return;
+                    case Avalonia.Input.Key.Up: viewModel.MoveMention(-1); e.Handled = true; return;
+                    case Avalonia.Input.Key.Escape: viewModel.CloseMentions(); e.Handled = true; return;
+                    case Avalonia.Input.Key.Enter or Avalonia.Input.Key.Tab: viewModel.PickMarkedMention(); e.Handled = true; return;
+                }
+            }
+
             if (e.Key == Avalonia.Input.Key.Enter && !e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift))
             {
                 viewModel.SendToAssistantCommand.Execute(null);
                 e.Handled = true;
             }
+            else if (e.Key == Avalonia.Input.Key.V && e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control))
+            {
+                // A picture in the clipboard is attached to the message; anything else is pasted as usual.
+                e.Handled = true;
+                _ = PasteIntoAssistantAsync(viewModel);
+            }
         }, RoutingStrategies.Tunnel);
+        viewModel.MentionPicked += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            AssistantInputBox.Focus();
+            AssistantInputBox.CaretIndex = AssistantInputBox.Text?.Length ?? 0;
+        });
 
         // The Assistant panel's left edge is a grip: dragging it resizes the panel, and the width is remembered.
         double? gripAt = null;
@@ -137,5 +160,53 @@ public partial class MainWindow : Window
                 viewModel.StatusText = error;
             }
         }
+    }
+
+    private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"];
+
+    /// <summary>Ctrl+V in the message to the Assistant: a picture (a screenshot, or copied image files) is attached; text is pasted as usual.</summary>
+    private async Task PasteIntoAssistantAsync(MainWindowViewModel viewModel)
+    {
+        try
+        {
+            if (Clipboard is { } clipboard)
+            {
+                if (await Avalonia.Input.Platform.ClipboardExtensions.TryGetFilesAsync(clipboard) is { } files)
+                {
+                    var images = files.Select(f => f.TryGetLocalPath()).OfType<string>()
+                        .Where(p => ImageExtensions.Contains(System.IO.Path.GetExtension(p), StringComparer.OrdinalIgnoreCase) && System.IO.File.Exists(p)).ToList();
+                    foreach (var image in images)
+                    {
+                        var copy = viewModel.NewAttachmentPath(System.IO.Path.GetExtension(image).ToLowerInvariant());
+                        System.IO.File.Copy(image, copy, overwrite: true);
+                        viewModel.AddAttachment(copy);
+                    }
+
+                    if (images.Count > 0)
+                    {
+                        return;
+                    }
+                }
+
+                if (await Avalonia.Input.Platform.ClipboardExtensions.TryGetBitmapAsync(clipboard) is { } bitmap)
+                {
+                    using (bitmap)
+                    {
+                        var path = viewModel.NewAttachmentPath();
+                        bitmap.Save(path);
+                        viewModel.AddAttachment(path);
+                    }
+
+                    return;
+                }
+            }
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
+        {
+            viewModel.StatusText = $"The picture could not be attached: {e.Message}";
+            return;
+        }
+
+        AssistantInputBox.Paste();
     }
 }

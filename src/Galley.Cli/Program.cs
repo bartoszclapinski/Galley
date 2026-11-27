@@ -214,7 +214,7 @@ IAgentAdapter Adapter(string name) => AgentFactory.Create(name, config, options.
 var reviewerModel = IntentReview.ReviewerModel(options.Model, options.ReviewModel ?? project?.ReviewModel, reviewAgent);
 var today = await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config);
 // Limits are the owner's, set once: --budget, else the project's budget_usd, else none ("0").
-(decimal? runBudget, var openBudget) = (options.BudgetUsd ?? project?.BudgetUsd ?? 0, false);
+(decimal? runBudget, var openBudget) = (options.BudgetUsd ?? project?.BudgetUsd ?? config.RunBudgetUsd, false);
 if (runBudget is not > 0)
 {
     // No amount of its own: the run may use what is left of the day, and does not hold it back from other runs.
@@ -250,7 +250,7 @@ Task<int> HoldRunsAsync(string reason, decimal plannedEach, bool open) => HeldCo
         resume is null ? "run" : "round", ticket.Id, resume is null ? ticket.Id : $"{ticket.Id} round {resume.Round}",
         ["run", Path.GetFullPath(options.TicketPaths[i]), "--cwd", options.WorkingDirectory, .. options.Options], plannedEach, open)).ToList());
 
-var timeLimitMinutes = options.TimeLimitMinutes ?? project?.TimeLimitMinutes ?? AgentNames.DefaultTimeLimitMinutes(agent);
+var timeLimitMinutes = options.TimeLimitMinutes ?? project?.TimeLimitMinutes ?? (config.TimeLimitMinutes > 0 ? config.TimeLimitMinutes : AgentNames.DefaultTimeLimitMinutes(agent));
 
 var coordinator = new RunCoordinator(
     eventLog,

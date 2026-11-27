@@ -186,7 +186,7 @@ public sealed partial class MainWindowViewModel
 
     private static string PlanKey(string projectPath, string ticketId) => Galley.Core.Projects.ProjectPaths.Normalize(projectPath) + "|" + ticketId;
 
-    private decimal DefaultTicketBudget(ProjectViewModel project) => project.Config?.BudgetUsd ?? 1.00m;
+    private decimal DefaultTicketBudget(ProjectViewModel project) => RunBudgetOr1(project.Config);
 
     private WorkPlanProgress? ProgressOf(ProjectViewModel project) =>
         _plans.Approved(project.Path) is { } plan

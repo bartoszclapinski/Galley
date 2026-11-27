@@ -80,6 +80,15 @@ public sealed record GalleyConfig
     /// <summary>The owner's limit for a day, in USD; 0 (the default) = no daily limit.</summary>
     public decimal DailyBudgetUsd { get; init; }
 
+    /// <summary>What one run may spend when neither the start nor the project gives an amount, in USD; 0 (the default) = what is left of the day.</summary>
+    public decimal RunBudgetUsd { get; init; }
+
+    /// <summary>What one answer of the Assistant may spend, in USD; 0 (the default) = no limit per answer.</summary>
+    public decimal AssistantBudgetUsd { get; init; }
+
+    /// <summary>How long an agent may work on one run, in minutes, when the project does not say; 0 (the default) = 20 for agents that report no cost, else no limit.</summary>
+    public int TimeLimitMinutes { get; init; }
+
     /// <summary>
     /// How many rounds a ticket usually gets; 0 (the default) = no limit. Past it nothing is sent back without the
     /// owner being asked first: a ticket that keeps going round is a sign to merge, drop or rethink it.

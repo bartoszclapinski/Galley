@@ -418,6 +418,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _config = await GalleyConfig.LoadAsync(_configPath);
         LoadAssistantWidth();
         LoadColumns();
+        SyncLimits();
         SyncProjects();
         foreach (var project in Projects.Where(p => p.IsRegistered))
         {
@@ -593,7 +594,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var earlier = newValue?.Item is { } picked && SelectedProject is { } owner
                 ? _projection.Runs.Where(r => r.TicketId == picked.TicketId && r.EvaluationId is null && Plan.BelongsTo(r, owner.Path)).Max(r => r.BudgetUsd)
                 : null;
-            StartBudget = (earlier ?? SelectedProject?.Config?.BudgetUsd ?? 1.00m).ToString("0.00", CultureInfo.InvariantCulture);
+            StartBudget = (earlier ?? RunBudgetOr1(SelectedProject?.Config)).ToString("0.00", CultureInfo.InvariantCulture);
             StartBranch = "";
             ActionError = null;
             OnPropertyChanged(nameof(StartBranchPlaceholder));

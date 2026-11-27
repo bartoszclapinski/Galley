@@ -114,7 +114,7 @@ public sealed partial class MainWindowViewModel
     public ObservableCollection<ChatMessageViewModel> AssistantMessages { get; } = [];
     public ObservableCollection<AssistantRequestViewModel> AssistantRequests { get; } = [];
 
-    public bool CanSendToAssistant => !IsAssistantThinking && !string.IsNullOrWhiteSpace(AssistantInput);
+    public bool CanSendToAssistant => !IsAssistantThinking && (!string.IsNullOrWhiteSpace(AssistantInput) || HasAttachments);
 
     /// <summary>Raised when the conversation got a new message (the view scrolls to it).</summary>
     public event EventHandler? AssistantChanged;
@@ -147,7 +147,7 @@ public sealed partial class MainWindowViewModel
         }
 
         ConversationId ??= AssistantProjection.NewConversationId();
-        var message = AssistantInput.Trim();
+        var message = MessageWithAttachments(ConversationId);
         _launcher.StartAsk(
             new AskLaunchRequest
             {
@@ -155,6 +155,7 @@ public sealed partial class MainWindowViewModel
                 Message = message,
                 Model = string.IsNullOrWhiteSpace(AssistantModel) ? null : AssistantModel.Trim(),
                 Agent = AssistantAgent == AgentNames.ClaudeCode ? null : AssistantAgent,
+                BudgetUsd = _config.AssistantBudgetUsd > 0 ? _config.AssistantBudgetUsd : null,
             },
             reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
         AssistantInput = "";
@@ -210,11 +211,11 @@ public sealed partial class MainWindowViewModel
                 var model = request.Model ?? p.Config!.Model;
                 var reviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewModel = IntentReview.ReviewerModel(model, p.Config.ReviewModel, reviewAgent) ?? IntentReview.Off;
-                var planned = DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, agent, reviewModel == IntentReview.Off ? null : reviewAgent);
+                var planned = DailyBudget.Planned(RunBudgetOr1(p.Config), agent, reviewModel == IntentReview.Off ? null : reviewAgent);
                 var start = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = reviewModel,
-                    BudgetUsd = p.Config.BudgetUsd ?? 1.00m, Allow = p.Config.Allow,
+                    BudgetUsd = RunBudgetOr1(p.Config), Allow = p.Config.Allow,
                 };
                 if (BudgetRefusal(planned) is { } hold)
                 {
@@ -246,12 +247,12 @@ public sealed partial class MainWindowViewModel
 
                 var sendBackReviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewed = IntentReview.ReviewerModel(run.RequestedModel, p.Config.ReviewModel, sendBackReviewAgent) is not null;
-                var planned = DailyBudget.Planned(p.Config.BudgetUsd ?? 1.00m, run.Agent, reviewed ? sendBackReviewAgent : null);
+                var planned = DailyBudget.Planned(RunBudgetOr1(p.Config), run.Agent, reviewed ? sendBackReviewAgent : null);
                 var conflicts = _pullRequestStatus.GetValueOrDefault(Key(p.Path, item.TicketId))?.HasConflicts == true;
                 var round = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = run.Agent, Model = run.RequestedModel,
-                    BudgetUsd = p.Config!.BudgetUsd ?? 1.00m, Allow = p.Config.Allow,
+                    BudgetUsd = RunBudgetOr1(p.Config), Allow = p.Config.Allow,
                     ContinueRunId = run.RunId, Note = request.Note, MergeBase = conflicts,
                 };
                 if (BudgetRefusal(planned) is { } hold)

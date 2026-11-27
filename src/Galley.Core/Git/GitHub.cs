@@ -20,10 +20,54 @@ public sealed record PullRequestStatus(string State, string Mergeable, bool Chec
             && checks.EnumerateArray().Any(c =>
                 c.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String ? status.GetString() != "COMPLETED"
                 : c.TryGetProperty("state", out var state) && state.GetString() is "PENDING" or "EXPECTED");
+        var list = new List<string>();
+        if (checks.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var check in checks.EnumerateArray())
+            {
+                string? Text(string name) => check.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } s ? s : null;
+                var result = Text("status") is { } status ? (status == "COMPLETED" ? Text("conclusion") ?? status : status) : Text("state") ?? "UNKNOWN";
+                list.Add($"{Text("name") ?? Text("context") ?? "check"}: {result.ToLowerInvariant().Replace('_', ' ')}");
+            }
+        }
+
         return new PullRequestStatus(
             root.GetProperty("state").GetString() ?? "UNKNOWN",
             root.GetProperty("mergeable").GetString() ?? "UNKNOWN",
-            running);
+            running)
+        {
+            MergeState = root.TryGetProperty("mergeStateStatus", out var merge) && merge.ValueKind == JsonValueKind.String ? merge.GetString() ?? "UNKNOWN" : "UNKNOWN",
+            Checks = list,
+        };
+    }
+
+    /// <summary>GitHub's own word on whether it would merge now: CLEAN, BLOCKED (a rule of the repository is not met), BEHIND, DIRTY, UNSTABLE, UNKNOWN.</summary>
+    public string MergeState { get; init; } = "UNKNOWN";
+
+    /// <summary>The pull request's checks, one line each ("test: success").</summary>
+    public IReadOnlyList<string> Checks { get; init; } = [];
+
+    /// <summary>The state in words, for the Assistant: what GitHub would say to a merge now, and why.</summary>
+    public string Describe(int number)
+    {
+        if (!IsOpen)
+        {
+            return $"Pull request #{number} on GitHub: {State.ToLowerInvariant()}.";
+        }
+
+        var merge = HasConflicts ? "it conflicts with the base branch, so it cannot be merged until the branch is updated"
+            : ChecksRunning ? "its checks are still running; a repository that requires them refuses a merge until they pass"
+            : MergeState switch
+            {
+                "CLEAN" or "HAS_HOOKS" => "GitHub would merge it now",
+                "BLOCKED" => "GitHub refuses a merge now: a rule of the repository is not met (a required check failed or is missing, or a review is required)",
+                "BEHIND" => "its branch is behind the base branch and the repository requires it to be up to date",
+                "UNSTABLE" => "it can be merged, but a check that is not required failed",
+                "DRAFT" => "it is a draft",
+                _ => "GitHub has not worked out yet whether it can be merged",
+            };
+        return $"Pull request #{number} on GitHub: open; {merge}."
+            + (Checks.Count > 0 ? " Checks: " + string.Join(", ", Checks) + "." : " It has no checks.");
     }
 
     public bool IsOpen => State == "OPEN";
@@ -96,7 +140,7 @@ public sealed class GitHubPullRequests : IPullRequests
 
     public async Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number)
     {
-        return PullRequestStatus.FromJson(await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "state,mergeable,statusCheckRollup"]));
+        return PullRequestStatus.FromJson(await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "state,mergeable,mergeStateStatus,statusCheckRollup"]));
     }
 
     public async Task<string?> MergeAsync(string repositoryRoot, int number, string method, string? headCommit = null)

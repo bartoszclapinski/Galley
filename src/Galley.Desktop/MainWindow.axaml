@@ -325,6 +325,13 @@
         <!-- assistant -->
         <Style Selector="Button.close"><Setter Property="Background" Value="Transparent" /><Setter Property="Foreground" Value="#6B7078" /><Setter Property="FontSize" Value="16" /><Setter Property="Padding" Value="6,2" /></Style>
         <Style Selector="ToggleButton.speak"><Setter Property="Background" Value="Transparent" /><Setter Property="Padding" Value="6,2" /><Setter Property="CornerRadius" Value="5" /></Style>
+        <Style Selector="Button.mention">
+            <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="8,5" /><Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Button.mention.marked /template/ ContentPresenter#PART_ContentPresenter, Button.mention:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#EEF0F3" />
+        </Style>
         <Style Selector="Button.suggestion">
             <Setter Property="Background" Value="White" /><Setter Property="BorderBrush" Value="#E0E2E6" /><Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="12" /><Setter Property="Padding" Value="9,4" /><Setter Property="FontSize" Value="11.5" />
@@ -1759,18 +1766,33 @@
                         <TextBlock Text="Usage" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
                         <TextBlock Classes="muted" Text="all projects" VerticalAlignment="Center" />
                         <TextBlock Classes="mono small" Text="the daily budget and the limits are shared across projects · last 30 days" Margin="8,0,0,0" VerticalAlignment="Center" />
-                        <TextBlock Classes="caps" Text="DAILY BUDGET $" VerticalAlignment="Center" Margin="18,0,0,0" />
-                        <TextBox Classes="field" Width="80" Text="{Binding DailyBudgetText}" PlaceholderText="{Binding DailyBudgetPlaceholder}"
-                                 ToolTip.Tip="What all agents together may spend in a day, in USD. Nothing starts that could go over it." />
-                        <Button Classes="ghost" Content="Set" Command="{Binding SetDailyBudgetCommand}" VerticalAlignment="Center" />
-                        <TextBlock Classes="caps" Text="ROUND LIMIT" VerticalAlignment="Center" Margin="18,0,0,0" />
-                        <TextBox Classes="field" Width="56" Text="{Binding RoundLimitText}" PlaceholderText="{Binding RoundLimitPlaceholder}"
-                                 ToolTip.Tip="How many rounds a ticket usually gets (0 = no limit). Past it you are asked before a ticket is sent back again." />
-                        <Button Classes="ghost" Content="Set" Command="{Binding SetRoundLimitCommand}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
                 <ScrollViewer>
                     <StackPanel Margin="18,18,18,40" Spacing="18">
+                        <!-- The owner's limits, all set the same way: none by default; tick, type, Set. -->
+                        <Border BorderBrush="#D5D8DC" BorderThickness="1" CornerRadius="8" Padding="16,12,16,6">
+                            <StackPanel Spacing="8">
+                                <TextBlock Classes="caps" Text="YOUR LIMITS · NONE UNLESS TICKED" />
+                                <ItemsControl ItemsSource="{Binding LimitSettings}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:LimitViewModel">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,28,8" ToolTip.Tip="{Binding Hint}">
+                                                <CheckBox IsChecked="{Binding IsOn}" VerticalAlignment="Center" MinWidth="0" Padding="6,0,0,0">
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                                                </CheckBox>
+                                                <TextBox Classes="field" Width="76" Text="{Binding Text}" IsEnabled="{Binding IsOn}" PlaceholderText="{Binding StateText}" VerticalAlignment="Center" />
+                                                <TextBlock Classes="mono small" Text="{Binding Unit}" VerticalAlignment="Center" />
+                                                <Button Classes="ghost" Content="Set" Command="{Binding SetCommand}" IsEnabled="{Binding IsChanged}" VerticalAlignment="Center" Padding="10,4" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
                         <Border BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
                             <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="1" Background="#E4E6E9">
                                 <StackPanel Grid.Column="0" Classes="tile">
@@ -2184,8 +2206,37 @@
                         <!-- The composer, as chat apps have it: the text on top; below it the microphone, the model and Send. -->
                         <Border Classes="composer" Margin="14,10,14,6">
                             <StackPanel>
+                                <!-- "@" offers what is on screen by name: arrows, Enter or a click picks one -->
+                                <ItemsControl ItemsSource="{Binding Mentions}" IsVisible="{Binding IsMentionOpen}" Margin="0,0,0,6">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:MentionViewModel">
+                                            <Button Classes="mention" Classes.marked="{Binding IsMarked}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                    Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).PickMentionCommand}" CommandParameter="{Binding}">
+                                                <TextBlock TextTrimming="CharacterEllipsis">
+                                                    <Run Classes="mono" FontSize="11.5" FontWeight="SemiBold" Text="{Binding Name, Mode=OneWay}" />
+                                                    <Run Text="  " />
+                                                    <Run Foreground="#6B7078" Text="{Binding About, Mode=OneWay}" />
+                                                </TextBlock>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <!-- pictures pasted into the message -->
+                                <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasAttachments}" Margin="0,0,0,4">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:AttachmentViewModel">
+                                            <Button Classes="suggestion" Margin="0,0,6,4" ToolTip.Tip="{Binding Path, StringFormat='{}{0} (click to take it out)'}"
+                                                    Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RemoveAttachmentCommand}" CommandParameter="{Binding}">
+                                                <TextBlock><Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  ✕" Foreground="#6B7078" /></TextBlock>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                                 <TextBox x:Name="AssistantInputBox" Classes="bare" Text="{Binding AssistantInput}" AcceptsReturn="True" TextWrapping="Wrap"
-                                         MinHeight="44" MaxHeight="160" PlaceholderText="Message the Assistant" />
+                                         MinHeight="44" MaxHeight="160" PlaceholderText="Message the Assistant (@ ticket, Ctrl+V picture)" />
                                 <DockPanel Margin="2,2,0,0">
                                     <Button DockPanel.Dock="Right" Classes="sendRound" Content="↑" Command="{Binding SendToAssistantCommand}" IsEnabled="{Binding CanSendToAssistant}"
                                             ToolTip.Tip="Send (Enter). Shift+Enter makes a new line." />

@@ -91,11 +91,15 @@ public sealed record AskLaunchRequest
     /// <summary>The agent the Assistant runs on; null = Claude Code.</summary>
     public string? Agent { get; init; }
 
+    /// <summary>What this answer may spend, in USD; null = no limit per answer.</summary>
+    public decimal? BudgetUsd { get; init; }
+
     public IReadOnlyList<string> Arguments =>
     [
         "ask", "--conversation", ConversationId,
         .. Agent is null ? (string[])[] : ["--agent", Agent],
         .. Model is null ? (string[])[] : ["--model", Model],
+        .. BudgetUsd is { } budget ? ["--budget", budget.ToString(System.Globalization.CultureInfo.InvariantCulture)] : (string[])[],
         "--", Message,
     ];
 }

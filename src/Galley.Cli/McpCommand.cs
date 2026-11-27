@@ -85,13 +85,32 @@ public sealed class GalleyTools
     }
 
     [McpServerTool(Name = "galley_ticket", ReadOnly = true)]
-    [Description("One ticket in detail: intent, every run (agent, model, outcome, cost), the project's check, the reviewer's verdicts and findings, pull request and decision.")]
+    [Description("One ticket in detail: intent, every run (agent, model, outcome, cost), the project's check, the reviewer's verdicts and findings, the decision, and for an open pull request its state on GitHub now (checks, conflicts, whether GitHub would merge it).")]
     public static async Task<string> Ticket(
         [Description("Ticket id, e.g. T-003")] string ticketId,
         [Description("Project name; may be omitted when there is one project")] string? project = null)
     {
         var (_, state) = await LoadAsync();
-        return state.FindProject(project) is { } p ? state.TicketText(p, ticketId) : state.ProjectNotFound(project);
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        var text = state.TicketText(p, ticketId);
+        // An open pull request as GitHub sees it now: why a merge would or would not go through.
+        if (p.Items.FirstOrDefault(i => string.Equals(i.TicketId, ticketId, StringComparison.OrdinalIgnoreCase)) is { PullRequestNumber: { } number, LatestRun.RepositoryRoot: { } root, State: Galley.Core.Runs.TicketState.InReview })
+        {
+            try
+            {
+                text += "\n" + (await new Galley.Core.Git.GitHubPullRequests().StatusAsync(root, number)).Describe(number);
+            }
+            catch (Galley.Core.Git.GitException e)
+            {
+                text += $"\nPull request #{number}: its state on GitHub could not be read ({e.Message.ReplaceLineEndings(" ")}).";
+            }
+        }
+
+        return text;
     }
 
     [McpServerTool(Name = "galley_running", ReadOnly = true)]
