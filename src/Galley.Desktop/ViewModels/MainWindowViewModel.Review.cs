@@ -127,6 +127,9 @@ public sealed partial class MainWindowViewModel
     public string? PullRequestUrl => Ticket?.PullRequestUrl;
 
     public string PullRequestText => Ticket?.PullRequestNumber is not { } number ? ""
+        // Decided: what the log says, not the state read from GitHub before the decision.
+        : Ticket.Decision is { Decision: TicketDecision.Merged } ? $"Pull request #{number} · merged"
+        : Ticket.Decision is { Decision: TicketDecision.Dropped } ? $"Pull request #{number} · closed"
         : SelectedPullRequestStatus switch
         {
             null => $"Pull request #{number}",

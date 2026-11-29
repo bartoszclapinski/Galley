@@ -184,7 +184,7 @@ public sealed class GalleyTools
     [Description("The requests made in this conversation and whether the owner approved them, and what happened.")]
     public static async Task<string> Requests()
     {
-        var (log, _) = await LoadAsync();
+        var (log, state) = await LoadAsync();
         var assistant = new AssistantProjection();
         await foreach (var stored in log.ReadAfterAsync(0))
         {
@@ -193,8 +193,14 @@ public sealed class GalleyTools
 
         var requests = assistant.Find(ConversationId)?.Requests ?? [];
         return requests.Count == 0 ? "No requests in this conversation." : string.Join("\n", requests.Select(r =>
-            $"- {r.Request.RequestId}: {r.Request.Summary} — {(r.Decision is null ? "waiting for the owner" : r.Decision.Approved ? $"{(r.Decision.DecidedBy == "delegated" ? "done without asking" : "approved")}: {r.Decision.Outcome}" : "rejected")}"));
+            $"- {r.Request.RequestId}: {r.Request.Summary} — {(r.Decision is null ? Waiting(r.Request, state) : r.Decision.Approved ? $"{(r.Decision.DecidedBy == "delegated" ? "done without asking" : "approved")}: {r.Decision.Outcome}" : "rejected")}"));
     }
+
+    /// <summary>A request that is not decided yet: the owner's to approve, or delegated and about to be carried out by the app.</summary>
+    private static string Waiting(AssistantRequested request, GalleyState state) =>
+        Delegation.Allows(state.Config.Delegate, request.Action) && DateTimeOffset.UtcNow - request.OccurredAt < TimeSpan.FromMinutes(2)
+            ? "delegated: Galley is carrying it out now, which takes a few seconds (do not report it as waiting for the owner; say you asked and Galley is doing it)"
+            : "waiting for the owner";
 
     [McpServerTool(Name = "request_draft_ticket")]
     [Description("Ask to add a ticket to a project's backlog. Write 3-6 intent lines, each a yes/no checkable condition of done. The owner approves it in Galley.")]
@@ -459,7 +465,7 @@ public sealed class GalleyTools
     {
         await log.AppendAsync(request);
         return Delegation.ActsAlone(state.Config, request.Action, round)
-            ? $"Requested ({request.RequestId}): {request.Summary}. The owner delegated this kind of action: Galley carries it out now, without his approval (when the app is open). galley_requests says how it went."
+            ? $"Requested ({request.RequestId}): {request.Summary}. The owner delegated this kind of action: Galley carries it out within a few seconds, without his approval (when the app is open). Report it as asked for and being carried out, not as waiting for him; galley_requests says how it went once it is done."
             : $"Requested ({request.RequestId}): {request.Summary}. It waits for the owner's approval in Galley; it has not happened yet."
                 + (Delegation.Allows(state.Config.Delegate, request.Action) ? $" (Delegated, but this ticket is at round {round}: from round {Delegation.RoundCap(state.Config)} on a send back is the owner's decision.)" : "");
     }
