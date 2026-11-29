@@ -156,6 +156,21 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void A_ticket_without_an_amount_of_its_own_starts_while_anything_is_left_of_the_plans_budget()
+    {
+        var plan = Approved(Proposal(budget: 5m, tickets: [Ticket("a"), Ticket("b", budget: null)]));
+
+        // Nothing sets a budget per run (0): the ticket is not held to an amount, only to the plan's budget not being used up.
+        var some = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Planned)], Run("T-001", RunStatus.Completed, cost: 4.9m));
+        Assert.Equal(["T-002"], some.Startable(0m).Select(t => t.TicketId));
+        Assert.Null(some.Held(0m));
+
+        var none = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Planned)], Run("T-001", RunStatus.Completed, cost: 5.2m));
+        Assert.Empty(none.Startable(0m));
+        Assert.Contains("the plan's budget ($5.00) is used up", none.Held(0m));
+    }
+
+    [Fact]
     public void A_dropped_ticket_blocks_what_depends_on_it_and_the_plan_ends_when_nothing_is_left_to_start()
     {
         var plan = Approved(Proposal());

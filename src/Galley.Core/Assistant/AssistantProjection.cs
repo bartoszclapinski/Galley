@@ -30,6 +30,7 @@ public sealed class AssistantProjection
 {
     private readonly Dictionary<string, Conversation> _conversations = [];
     private readonly Dictionary<string, (string ConversationId, int Index)> _requests = [];
+    private readonly Dictionary<string, decimal> _sessionCost = [];
 
     public IReadOnlyCollection<Conversation> Conversations => _conversations.Values;
 
@@ -49,6 +50,15 @@ public sealed class AssistantProjection
         switch (stored.Event)
         {
             case AssistantMessage m:
+                // Claude Code reports with every answer what the whole session has cost so far, and a conversation
+                // is one session continued: an answer costs what was added since the answer before it.
+                if (m is { Role: "assistant", CostUsd: { } total, SessionId: { } session })
+                {
+                    var before = _sessionCost.GetValueOrDefault(session);
+                    _sessionCost[session] = total;
+                    m = m with { CostUsd = total >= before ? total - before : total };
+                }
+
                 Get(m.RunId).Messages.Add(m);
                 WokenFor.UnionWith(m.WokenFor);
                 break;

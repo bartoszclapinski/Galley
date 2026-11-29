@@ -110,6 +110,7 @@ public static class AskCommand
             // The Assistant may read the code of the registered projects (to plan work and draft tickets), never change it.
             ReadableDirectories = [.. config.Projects.Select(p => p.Path).Where(Directory.Exists)],
             ResumeSessionId = session,
+            StandingRule = AssistantPrompt.LanguageRule,
         };
 
         using var stop = new CancellationTokenSource();

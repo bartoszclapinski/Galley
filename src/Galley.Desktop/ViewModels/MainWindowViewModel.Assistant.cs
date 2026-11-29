@@ -216,16 +216,17 @@ public sealed partial class MainWindowViewModel
                 var model = request.Model ?? p.Config!.Model;
                 var reviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewModel = IntentReview.ReviewerModel(model, p.Config.ReviewModel, reviewAgent) ?? IntentReview.Off;
-                var planned = DailyBudget.Planned(RunBudgetOr1(p.Config), agent, reviewModel == IntentReview.Off ? null : reviewAgent);
+                var planned = DailyBudget.Planned(RunBudgetOrOpen(p.Config), agent, reviewModel == IntentReview.Off ? null : reviewAgent);
                 var start = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = reviewModel,
-                    BudgetUsd = RunBudgetOr1(p.Config), Allow = p.Config.Allow,
+                    BudgetUsd = RunBudgetOrOpen(p.Config), Allow = p.Config.Allow,
                 };
-                if (BudgetRefusal(planned) is { } hold)
+                var open = start.BudgetUsd == 0; // no amount of its own: it takes what is left of the day
+                if ((BudgetRefusal(planned) ?? (open && DailyBudget.Planned(1m, agent, reviewModel == IntentReview.Off ? null : reviewAgent) > 0 ? NothingLeftToday() : null)) is { } hold)
                 {
                     // Approved, and today's budget does not cover it: it waits like anything else the owner asked for.
-                    return await HoldAsync(p, "run", item.TicketId, item.TicketId, ProcessRunLauncher.BuildArguments(start), planned, openBudget: false, hold, heldBy: "assistant");
+                    return await HoldAsync(p, "run", item.TicketId, item.TicketId, ProcessRunLauncher.BuildArguments(start), planned, openBudget: open, hold, heldBy: "assistant");
                 }
 
                 _launcher.Start(start, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
@@ -252,19 +253,20 @@ public sealed partial class MainWindowViewModel
 
                 var sendBackReviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewed = IntentReview.ReviewerModel(run.RequestedModel, p.Config.ReviewModel, sendBackReviewAgent) is not null;
-                var planned = DailyBudget.Planned(RunBudgetOr1(p.Config), run.Agent, reviewed ? sendBackReviewAgent : null);
+                var planned = DailyBudget.Planned(RunBudgetOrOpen(p.Config), run.Agent, reviewed ? sendBackReviewAgent : null);
                 var conflicts = _pullRequestStatus.GetValueOrDefault(Key(p.Path, item.TicketId))?.HasConflicts == true;
                 var round = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = run.Agent, Model = run.RequestedModel,
-                    BudgetUsd = RunBudgetOr1(p.Config), Allow = p.Config.Allow,
+                    BudgetUsd = RunBudgetOrOpen(p.Config), Allow = p.Config.Allow,
                     ContinueRunId = run.RunId, Note = request.Note, MergeBase = conflicts,
                 };
-                if (BudgetRefusal(planned) is { } hold)
+                var open = round.BudgetUsd == 0;
+                if ((BudgetRefusal(planned) ?? (open && DailyBudget.Planned(1m, run.Agent, reviewed ? sendBackReviewAgent : null) > 0 ? NothingLeftToday() : null)) is { } hold)
                 {
                     // Nothing is recorded as sent back yet: that happens when the round really starts.
                     return await HoldAsync(p, "round", item.TicketId, $"{item.TicketId} round {run.Round + 1}", ProcessRunLauncher.BuildArguments(round),
-                        planned, openBudget: false, hold, sendBack: true, note: request.Note, heldBy: "assistant");
+                        planned, openBudget: open, hold, sendBack: true, note: request.Note, heldBy: "assistant");
                 }
 
                 var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged

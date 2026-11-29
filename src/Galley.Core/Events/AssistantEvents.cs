@@ -18,6 +18,10 @@ public sealed record AssistantMessage : RunEvent
 
     public string? Agent { get; init; }
     public string? Model { get; init; }
+    /// <summary>
+    /// As the agent reported it: for Claude Code the cost of the whole session up to this answer. What this answer
+    /// alone cost is worked out by <see cref="Galley.Core.Assistant.AssistantProjection"/>, which is what everything reads.
+    /// </summary>
     public decimal? CostUsd { get; init; }
     public long Tokens { get; init; }
 

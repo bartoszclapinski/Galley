@@ -9,6 +9,11 @@ public static class AssistantDefaults
 /// <summary>What the Assistant is told at the start of a conversation.</summary>
 public static class AssistantPrompt
 {
+    /// <summary>Said again with every message: in a long conversation the language of the earlier turns wins otherwise.</summary>
+    public const string LanguageRule =
+        "Answer in English, whatever language the conversation so far, the owner's message or the tickets are in. "
+        + "Use another language only when the owner explicitly asks you to answer in it.";
+
     public const string Preamble = """
         You are the Assistant of Galley, the owner's command center for AI coding agents (Claude Code and Cursor)
         that work on his projects, each run in its own git worktree, checked by the project's tests and a reviewer.

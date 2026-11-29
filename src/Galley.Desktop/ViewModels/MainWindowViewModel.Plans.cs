@@ -186,7 +186,11 @@ public sealed partial class MainWindowViewModel
 
     private static string PlanKey(string projectPath, string ticketId) => Galley.Core.Projects.ProjectPaths.Normalize(projectPath) + "|" + ticketId;
 
-    private decimal DefaultTicketBudget(ProjectViewModel project) => RunBudgetOr1(project.Config);
+    /// <summary>
+    /// What a ticket of a plan may spend when the plan gives it no amount: the project's budget, else the owner's
+    /// budget per run, else 0 = no amount of its own. Such a ticket starts while anything is left of the plan's budget.
+    /// </summary>
+    private decimal DefaultTicketBudget(ProjectViewModel project) => RunBudgetOrOpen(project.Config);
 
     private WorkPlanProgress? ProgressOf(ProjectViewModel project) =>
         _plans.Approved(project.Path) is { } plan
@@ -364,13 +368,14 @@ public sealed partial class MainWindowViewModel
             TicketPath = path, ProjectPath = project.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = review,
             BudgetUsd = budget, Allow = config.Allow, BaseRef = MergedBase(project, ticket), Branch = ticket.Ticket.Branch,
         };
-        if (DailyBudget.Refusal(_config.DailyBudgetUsd, spent, reserved + _planStarting.Values.Sum(s => s.BudgetUsd), planned) is { } refusal)
+        var open = budget == 0 && DailyBudget.Planned(1m, agent, review == IntentReview.Off ? null : reviewAgent) > 0;
+        if ((DailyBudget.Refusal(_config.DailyBudgetUsd, spent, reserved + _planStarting.Values.Sum(s => s.BudgetUsd), planned) ?? (open ? NothingLeftToday() : null)) is { } refusal)
         {
             _planHeldByDay = refusal + " Resume paused goes on.";
             _planQueue.Add(new WorkHeld
             {
                 RunId = HeldWorkProjection.NewId(), ProjectPath = project.Path, Kind = "run", TicketId = ticket.TicketId, Summary = $"{ticket.TicketId} (plan)",
-                Arguments = ProcessRunLauncher.BuildArguments(request), PlannedUsd = planned, Reason = refusal, HeldBy = HeldByPlan,
+                Arguments = ProcessRunLauncher.BuildArguments(request), PlannedUsd = planned, OpenBudget = open, Reason = refusal, HeldBy = HeldByPlan,
             });
             return false;
         }

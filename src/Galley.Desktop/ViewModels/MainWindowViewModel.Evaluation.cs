@@ -73,14 +73,14 @@ public sealed partial class MainWindowViewModel
             : originals.Count == 0 ? "None of the proposal's evidence runs can be repeated."
             : running ? "An evaluation is running."
             : !repeatOk ? "Repeat must be a number from 1 to 10."
-            : !TryParseBudget(StartBudget, out _) ? "Budget must be a positive amount in USD, e.g. 1.00."
+            : !TryParseBudget(RunBudgetText, out _) ? "An evaluation needs a budget of its own: tick Budget and type an amount in USD, e.g. 1.00."
             : null; // today's budget does not block: an evaluation it does not cover waits
 
         if (EvaluationBlockedReason is null)
         {
             _evaluationAction = async () =>
             {
-                TryParseBudget(StartBudget, out var budget);
+                TryParseBudget(RunBudgetText, out var budget);
                 var request = new EvaluationLaunchRequest { ProjectPath = project.Path, TicketId = item.TicketId, Repeat = repeat, BudgetUsd = budget };
                 var planned = originals.Sum(o => DailyBudget.Planned(budget, o.Agent, project.Config?.ReviewAgent ?? Galley.Core.Agents.AgentNames.ClaudeCode)) * repeat;
                 if (BudgetRefusal(planned) is { } hold)

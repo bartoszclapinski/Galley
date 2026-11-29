@@ -66,6 +66,20 @@ public sealed class AssistantTests
     }
 
     [Fact]
+    public void An_answer_costs_what_its_session_added_not_what_the_session_cost_so_far()
+    {
+        var projection = new AssistantProjection();
+        Apply(projection,
+            new AssistantMessage { RunId = "chat-1", Role = "assistant", Text = "One", SessionId = "s-1", Agent = "claude-code", CostUsd = 0.20m },
+            new AssistantMessage { RunId = "chat-1", Role = "assistant", Text = "Two", SessionId = "s-1", Agent = "claude-code", CostUsd = 0.45m },
+            new AssistantMessage { RunId = "chat-1", Role = "assistant", Text = "Three", SessionId = "s-2", Agent = "claude-code", CostUsd = 0.10m }, // a new session starts from nothing
+            new AssistantMessage { RunId = "chat-2", Role = "assistant", Text = "Other", SessionId = "s-9", Agent = "claude-code", CostUsd = 0.30m });
+
+        Assert.Equal([0.20m, 0.25m, 0.10m], projection.Find("chat-1")!.Messages.Select(m => m.CostUsd!.Value));
+        Assert.Equal(0.30m, projection.Find("chat-2")!.Messages.Single().CostUsd);
+    }
+
+    [Fact]
     public void A_wake_by_galley_waits_for_an_answer_and_is_not_the_owners_latest_conversation()
     {
         var projection = new AssistantProjection();

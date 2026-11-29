@@ -86,6 +86,9 @@ public sealed class ClaudeCodeAdapterTests
     public void Runs_are_isolated_from_the_owners_personal_setup_unless_turned_off()
     {
         var isolated = new ClaudeCodeAdapter(new ClaudeCodeOptions()).BuildStartInfo(Request("."), Guid.Empty).ArgumentList.ToList();
+        Assert.DoesNotContain("--append-system-prompt", isolated);
+        var ruled = new ClaudeCodeAdapter(new ClaudeCodeOptions()).BuildStartInfo(Request(".") with { StandingRule = "Answer in English." }, Guid.Empty).ArgumentList.ToList();
+        Assert.Equal("Answer in English.", ruled[ruled.IndexOf("--append-system-prompt") + 1]); // said on every call, also when a session is continued
 
         Assert.Equal("project,local", isolated[isolated.IndexOf("--setting-sources") + 1]); // no user settings: language, plugins, permissions
         Assert.Contains("--strict-mcp-config", isolated); // no user MCP servers, e.g. mail or drive connectors

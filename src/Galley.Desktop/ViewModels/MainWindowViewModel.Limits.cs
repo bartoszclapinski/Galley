@@ -73,8 +73,12 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>What a run started by the Assistant or a plan may spend when neither the ticket nor the project says: the owner's budget per run, else $1.</summary>
-    private decimal RunBudgetOr1(ProjectConfig? project) => project?.BudgetUsd ?? (_config.RunBudgetUsd > 0 ? _config.RunBudgetUsd : 1.00m);
+    /// <summary>
+    /// What a single run may spend when nothing more specific says: the project's budget, else the owner's budget per
+    /// run, else 0 = no amount of its own (what is left of the day; nothing at all limits it without a daily budget).
+    /// "No limit" on the Usage screen means exactly that, not a dollar Galley made up.
+    /// </summary>
+    private decimal RunBudgetOrOpen(ProjectConfig? project) => project?.BudgetUsd ?? Math.Max(_config.RunBudgetUsd, 0);
 }
 
 /// <summary>One limit on the Usage screen: a tick (is there a limit at all), the amount, and Set.</summary>

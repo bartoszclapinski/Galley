@@ -167,10 +167,50 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private static string? Trimmed(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    /// <summary>Spending limit for the next run, in USD. Prefilled from the project.</summary>
+    /// <summary>Spending limit for the next run, in USD; counts only while <see cref="HasStartBudget"/> is ticked. Prefilled from the owner's settings.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason))]
-    public partial string StartBudget { get; set; } = "1.00";
+    public partial string StartBudget { get; set; } = "";
+
+    /// <summary>
+    /// The tick at the budget field: the next run gets an amount of its own. Off unless the owner set a budget for
+    /// the project or per run: the run then takes what is left of the day, and without a daily budget nothing limits it.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStart), nameof(StartBlockedReason))]
+    public partial bool HasStartBudget { get; set; }
+
+    private bool _prefillingBudget;
+
+    /// <summary>The budget as the rest of the app reads it: what is typed, or "0" (no amount of its own) without the tick.</summary>
+    private string RunBudgetText => HasStartBudget ? StartBudget : "0";
+
+    partial void OnStartBudgetChanged(string value)
+    {
+        if (!_prefillingBudget && !string.IsNullOrWhiteSpace(value))
+        {
+            HasStartBudget = true; // an amount was typed: it is meant
+        }
+    }
+
+    partial void OnHasStartBudgetChanged(bool value)
+    {
+        if (value && string.IsNullOrWhiteSpace(StartBudget))
+        {
+            StartBudget = "1.00"; // somewhere to start from; the owner types his own
+        }
+    }
+
+    /// <summary>The budget field as a ticket's selection leaves it: the owner's own setting ticked, else no limit.</summary>
+    private void PrefillBudget(decimal? earlier)
+    {
+        var set = SelectedProject?.Config?.BudgetUsd ?? (_config.RunBudgetUsd > 0 ? _config.RunBudgetUsd : null);
+        _prefillingBudget = true;
+        // A ticket that ran before keeps the budget its runs had when that was more (a plan may have given it more than usual).
+        StartBudget = set is { } amount ? Math.Max(amount, earlier ?? 0).ToString("0.00", CultureInfo.InvariantCulture) : "";
+        HasStartBudget = set is not null;
+        _prefillingBudget = false;
+    }
 
     /// <summary>Why the selected ticket cannot be started now, or null when it can.</summary>
     public string? StartBlockedReason => SelectedRow?.Item switch
@@ -593,11 +633,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             StartModel = SelectedProject?.Config?.Model ?? "";
             StartReviewAgent = KnownAgent(SelectedProject?.Config?.ReviewAgent);
             StartReviewModel = SelectedProject?.Config?.ReviewModel ?? "";
-            // A ticket that ran before keeps the budget its runs had (a plan may have given it more than the project's usual).
             var earlier = newValue?.Item is { } picked && SelectedProject is { } owner
                 ? _projection.Runs.Where(r => r.TicketId == picked.TicketId && r.EvaluationId is null && Plan.BelongsTo(r, owner.Path)).Max(r => r.BudgetUsd)
                 : null;
-            StartBudget = (earlier ?? RunBudgetOr1(SelectedProject?.Config)).ToString("0.00", CultureInfo.InvariantCulture);
+            PrefillBudget(earlier);
             StartBranch = "";
             ActionError = null;
             OnPropertyChanged(nameof(StartBranchPlaceholder));

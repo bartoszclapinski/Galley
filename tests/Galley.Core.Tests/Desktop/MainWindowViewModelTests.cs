@@ -348,6 +348,7 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         // An evaluation repeats runs, with reviews: it waits too.
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "R-001");
+        vm.StartBudget = "1.00"; // an evaluation needs an amount of its own
         await vm.RefreshAsync();
         Assert.True(vm.CanEvaluate);
         await vm.EvaluateCommand.ExecuteAsync(null);
@@ -716,7 +717,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.RefreshAsync();
 
         Assert.Contains("ran out of budget after $0.29", vm.ReviewText);
-        Assert.Equal("4.00", vm.StartBudget); // the ticket's own budget, not the project's $1.00
+        Assert.Equal(("", false), (vm.StartBudget, vm.HasStartBudget)); // the owner set no budget per run: the next round has none, whatever earlier runs had
         Assert.True(vm.CanReviewAgain);
 
         // 0 is "whatever is left of today's budget" (10 here, 1.01 spent): a limit all the same, never "no limit".
@@ -1227,6 +1228,9 @@ public sealed class MainWindowViewModelTests : IDisposable
         var vm = await CreateAsync(Api);
         vm.SelectedProject = vm.Projects[0];
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+        Assert.False(vm.HasStartBudget); // no budget per run is set: the field is off, the run has no amount of its own
+        vm.StartBudget = "1.00"; // typing one ticks it
+        Assert.True(vm.HasStartBudget);
 
         Assert.True(vm.CanStart); // not refused
         Assert.Contains("budget", vm.StartHoldNote);
@@ -1401,6 +1405,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         var vm = await CreateAsync(new ProjectConfig { Path = Api });
         vm.SelectedProject = vm.Projects[0];
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "R-001");
+        vm.StartBudget = "1.00";
         await vm.RefreshAsync();
 
         Assert.True(vm.IsEvaluable);
@@ -1929,6 +1934,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
 
         // The waiting start is carried out on its own, and recorded as such.
         Assert.EndsWith("T-2.md", Assert.Single(_launcher.Started).TicketPath);
+        Assert.Equal(0, _launcher.Started[0].BudgetUsd); // no budget per run is set anywhere: none is made up, the run takes what is left of the day
         var decided = _log.Events.Select(e => e.Event).OfType<AssistantRequestDecided>().Single();
         Assert.Equal((true, "delegated", "Started T-2."), (decided.Approved, decided.DecidedBy, decided.Outcome));
 

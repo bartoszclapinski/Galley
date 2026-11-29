@@ -92,17 +92,17 @@ public sealed partial class MainWindowViewModel
     private bool TryRunBudget(out decimal budget) => RunBudget(out budget) is null;
 
     /// <summary>The budget to start a run with: the amount typed, or 0 for "what is left of the day" (the run then holds nothing back from others).</summary>
-    private decimal RunBudgetToLaunch => TryParseBudget(StartBudget, out var own) ? own : 0;
+    private decimal RunBudgetToLaunch => TryParseBudget(RunBudgetText, out var own) ? own : 0;
 
     /// <summary>Why the budget field cannot be used as it stands, or null.</summary>
     private string? RunBudget(out decimal budget)
     {
-        if (TryParseBudget(StartBudget, out budget))
+        if (TryParseBudget(RunBudgetText, out budget))
         {
             return null;
         }
 
-        if (!IsZero(StartBudget))
+        if (!IsZero(RunBudgetText))
         {
             return "Budget must be an amount in USD, e.g. 1.00, or 0 for what is left of today's budget (no limit when there is no daily budget).";
         }
@@ -120,7 +120,7 @@ public sealed partial class MainWindowViewModel
     }
 
     /// <summary>The start fields ask for a run without a budget of its own, which takes what is left of the day.</summary>
-    private bool RunBudgetIsOpen => !TryParseBudget(StartBudget, out _) && IsZero(StartBudget);
+    private bool RunBudgetIsOpen => !TryParseBudget(RunBudgetText, out _) && IsZero(RunBudgetText);
 
     private bool RunSpendsUsd => DailyBudget.Planned(1m, StartAgent, ReviewModelForLaunch == IntentReview.Off ? null : StartReviewAgent) > 0;
 

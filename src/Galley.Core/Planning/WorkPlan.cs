@@ -169,7 +169,8 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
         foreach (var ticket in Tickets.Where(t => t.Status == PlanTicketStatus.Ready && !starting.Contains(t.TicketId)))
         {
             var budget = ticket.Ticket.BudgetUsd ?? defaultTicketBudget;
-            if (picked.Count >= slots || budget > left)
+            // A ticket without an amount of its own (0) needs something left of the plan's budget; it is not held to an amount.
+            if (picked.Count >= slots || budget > left || (budget == 0 && left <= 0))
             {
                 break; // in order: a later ticket does not jump ahead of one the budget cannot cover
             }
@@ -191,6 +192,13 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
         }
 
         var budget = ready.Ticket.BudgetUsd ?? defaultTicketBudget;
+        if (budget == 0)
+        {
+            return Plan.Proposed.BudgetUsd - SpentUsd - ReservedUsd <= 0
+                ? FormattableString.Invariant($"the plan's budget (${Plan.Proposed.BudgetUsd:0.00}) is used up: ${SpentUsd:0.00} spent, ${ReservedUsd:0.00} held by running work")
+                : null;
+        }
+
         return budget > Plan.Proposed.BudgetUsd - SpentUsd - ReservedUsd
             ? FormattableString.Invariant($"the plan's budget (${Plan.Proposed.BudgetUsd:0.00}) does not cover {ready.TicketId}: ${SpentUsd:0.00} spent, ${ReservedUsd:0.00} held by running work, and it may spend ${budget:0.00}")
             : null;

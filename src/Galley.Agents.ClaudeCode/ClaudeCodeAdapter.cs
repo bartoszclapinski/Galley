@@ -140,6 +140,12 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
             info.ArgumentList.Add("--disable-slash-commands");
         }
 
+        if (!string.IsNullOrWhiteSpace(request.StandingRule))
+        {
+            info.ArgumentList.Add("--append-system-prompt");
+            info.ArgumentList.Add(request.StandingRule);
+        }
+
         if (options.Isolated || request.McpConfigPath is not null)
         {
             info.ArgumentList.Add("--strict-mcp-config"); // only the MCP servers Galley passes, if any

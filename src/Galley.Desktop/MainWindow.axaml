@@ -505,8 +505,11 @@
                         <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                             <TextBlock Classes="caps" Text="AUTHOR" VerticalAlignment="Center" />
                             <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" Grid.Column="1" Grid.ColumnSpan="3" VerticalAlignment="Center" DataContext="{Binding AuthorModel}" />
-                            <TextBlock Grid.Column="4" Classes="caps" Text="BUDGET $" VerticalAlignment="Center" IsVisible="{Binding BudgetApplies}" Margin="6,0,0,0" />
-                            <TextBox Grid.Column="5" Classes="field" Width="70" Text="{Binding StartBudget}" IsVisible="{Binding BudgetApplies}" ToolTip.Tip="What the run may spend, author and reviewer together. 0 = no amount of its own: it may use what is left of today's budget, and does not hold it back from other runs." />
+                            <CheckBox Grid.Column="4" IsChecked="{Binding HasStartBudget}" IsVisible="{Binding BudgetApplies}" VerticalAlignment="Center" MinWidth="0" Padding="6,0,0,0" Margin="6,0,0,0"
+                                      ToolTip.Tip="Give this run a budget of its own. Not ticked: no limit for the run (it may use what is left of today's budget, when you set one)">
+                                <TextBlock Classes="caps" Text="BUDGET $" VerticalAlignment="Center" />
+                            </CheckBox>
+                            <TextBox Grid.Column="5" Classes="field" Width="70" Text="{Binding StartBudget}" IsVisible="{Binding BudgetApplies}" IsEnabled="{Binding HasStartBudget}" PlaceholderText="no limit" ToolTip.Tip="What the run may spend, author and reviewer together. 0 = no amount of its own: it may use what is left of today's budget, and does not hold it back from other runs." />
                             <Button Grid.Column="6" Grid.RowSpan="2" Classes="send" Content="Start run" Command="{Binding StartRunCommand}" IsEnabled="{Binding CanStart}" VerticalAlignment="Center" Margin="6,0,0,0" />
                             <TextBlock Grid.Row="1" Classes="caps" Text="REVIEWER" VerticalAlignment="Center" />
                             <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" VerticalAlignment="Center" DataContext="{Binding ReviewerModel}" />
@@ -813,8 +816,11 @@
                                     <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding ReviewerModel}" ToolTip.Tip="The reviewer for the next round, and for Review again" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <TextBlock Classes="caps" Text="BUDGET $" VerticalAlignment="Center" Width="62" />
-                                    <TextBox Classes="field" Width="70" Text="{Binding StartBudget}"
+                                    <CheckBox IsChecked="{Binding HasStartBudget}" VerticalAlignment="Center" MinWidth="0" Padding="6,0,0,0"
+                                              ToolTip.Tip="Give the next round a budget of its own. Not ticked: no limit for the round (it may use what is left of today's budget, when you set one)">
+                                        <TextBlock Classes="caps" Text="BUDGET $" VerticalAlignment="Center" />
+                                    </CheckBox>
+                                    <TextBox Classes="field" Width="70" Text="{Binding StartBudget}" IsEnabled="{Binding HasStartBudget}" PlaceholderText="no limit"
                                              ToolTip.Tip="What the next round may spend, author and reviewer together; for Review again, what that review may spend. 0 = no amount of its own: it may use what is left of today's budget, and does not hold it back from other runs." />
                                 </StackPanel>
                             </StackPanel>

@@ -52,6 +52,12 @@ public sealed record AgentRunRequest
 
     /// <summary>Continue this earlier session of the agent (a conversation), instead of starting a new one.</summary>
     public string? ResumeSessionId { get; init; }
+
+    /// <summary>
+    /// A standing rule added to the agent's own instructions on every call, also when a session is continued
+    /// (what the prompt said at the start of a long conversation fades). Claude Code only.
+    /// </summary>
+    public string? StandingRule { get; init; }
 }
 
 /// <summary>
