@@ -569,6 +569,8 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <Button Classes="ghost wide" Content="Open run →" Command="{Binding OpenRunDetailCommand}" Margin="0,8,0,0" />
+                            <Button Classes="ghost wide" Content="Files in editor" Command="{Binding OpenWorktreeInEditorCommand}"
+                                    ToolTip.Tip="Open this run's worktree in your editor: the files as the agent is leaving them, on the run's branch" />
                             <Button Classes="ghost wide" Content="Redirect via the Assistant…" Command="{Binding RedirectRunCommand}" />
                             <Button Classes="ghost wide" Content="Stop" Command="{Binding StopRunCommand}" IsVisible="{Binding CanStop}" />
                         </StackPanel>
@@ -618,7 +620,12 @@
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
                                 <TextBlock Classes="mono small" Text="{Binding SelectedRun.Branch}" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" />
-                                <Button Classes="link" Content="Open run →" Command="{Binding OpenRunDetailCommand}" Padding="0" Margin="0,8,0,0" />
+                                <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
+                                    <Button Classes="link" Content="Open run →" Command="{Binding OpenRunDetailCommand}" Padding="0" />
+                                    <Button Classes="link" Content="Files in editor" Command="{Binding OpenWorktreeInEditorCommand}" Padding="0"
+                                            ToolTip.Tip="Open this run's worktree in your editor: the files as the agent left them, on the run's branch" />
+                                    <Button Classes="link" Content="Folder" Command="{Binding OpenWorktreeFolderCommand}" Padding="0" ToolTip.Tip="Open this run's worktree in the file manager" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -696,12 +703,12 @@
                                 </TabItem>
                                 <TabItem Header="{Binding ChangesSummary, StringFormat='Changes · {0}'}">
                                     <Grid ColumnDefinitions="230,*" ColumnSpacing="10" Margin="0,8,0,0" MaxHeight="420">
-                                        <ListBox ItemsSource="{Binding Changes}" SelectedItem="{Binding SelectedChange}" Background="Transparent">
+                                        <ListBox ItemsSource="{Binding ChangeRows}" SelectedItem="{Binding SelectedChangeRow}" Background="Transparent">
                                             <ListBox.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:FileChangeViewModel">
-                                                    <DockPanel>
+                                                <DataTemplate x:DataType="vm:ChangeTreeRow">
+                                                    <DockPanel Margin="{Binding Indent}" ToolTip.Tip="{Binding Path}">
                                                         <TextBlock DockPanel.Dock="Right" Classes="mono small" Text="{Binding Stats}" Margin="8,0,0,0" />
-                                                        <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Label}" TextTrimming="CharacterEllipsis" Classes.muted="{Binding IsDirectory}" />
                                                     </DockPanel>
                                                 </DataTemplate>
                                             </ListBox.ItemTemplate>
@@ -1211,6 +1218,9 @@
                             <Button Classes="ghost" Content="{Binding DiscardHeldText}" Command="{Binding DiscardHeldCommand}" IsVisible="{Binding HasHeld}"
                                     ToolTip.Tip="Take what waits for the budget out of the queue without starting it (paused runs stay)" />
                             <Button Classes="ghost" Content="{Binding MapButtonText}" Command="{Binding LearnProjectCommand}" ToolTip.Tip="{Binding MapButtonTip}" />
+                            <Button Classes="ghost" Content="Open in editor" Command="{Binding OpenProjectInEditorCommand}"
+                                    ToolTip.Tip="Open the project's folder in your editor (VS Code or Cursor, whichever is found; or &quot;editor&quot; in projects.json). A run's own files are in its worktree: open that from the ticket" />
+                            <Button Classes="ghost" Content="Folder" Command="{Binding OpenProjectFolderCommand}" ToolTip.Tip="Open the project's folder in the file manager" />
                             <Button Classes="ghost" Content="Clean up" Command="{Binding CleanUpCommand}"
                                     ToolTip.Tip="Remove worktrees of finished tickets and evaluations, and merged branches (asks first)" />
                             <Button Classes="send" Content="+ New ticket" Command="{Binding NewTicketCommand}" Margin="6,0,0,0"
@@ -1562,14 +1572,14 @@
                             </TabItem>
                             <TabItem Header="{Binding ChangesSummary, StringFormat='Changes · {0}'}">
                                 <Grid ColumnDefinitions="220,*" ColumnSpacing="10" Margin="0,8,0,12">
-                                    <ListBox ItemsSource="{Binding Changes}" SelectedItem="{Binding SelectedChange}" Background="Transparent">
+                                    <ListBox ItemsSource="{Binding ChangeRows}" SelectedItem="{Binding SelectedChangeRow}" Background="Transparent">
                                         <ListBox.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:FileChangeViewModel">
-                                                <DockPanel>
-                                                    <TextBlock DockPanel.Dock="Right" Classes="mono small" Text="{Binding Stats}" Margin="8,0,0,0" />
-                                                    <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
-                                                </DockPanel>
-                                            </DataTemplate>
+                                            <DataTemplate x:DataType="vm:ChangeTreeRow">
+                                                    <DockPanel Margin="{Binding Indent}" ToolTip.Tip="{Binding Path}">
+                                                        <TextBlock DockPanel.Dock="Right" Classes="mono small" Text="{Binding Stats}" Margin="8,0,0,0" />
+                                                        <TextBlock Classes="mono" FontSize="11.5" Text="{Binding Label}" TextTrimming="CharacterEllipsis" Classes.muted="{Binding IsDirectory}" />
+                                                    </DockPanel>
+                                                </DataTemplate>
                                         </ListBox.ItemTemplate>
                                     </ListBox>
                                     <Border Grid.Column="1" Classes="code">

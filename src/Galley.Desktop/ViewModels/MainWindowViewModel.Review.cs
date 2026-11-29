@@ -571,6 +571,7 @@ public sealed partial class MainWindowViewModel
 
         _changesKey = key;
         Changes.Clear();
+        ChangeRows.Clear();
         DiffLines.Clear();
         ChangesSummary = "";
         if (key is null)
@@ -595,6 +596,7 @@ public sealed partial class MainWindowViewModel
 
             ChangesSummary = $"{Changes.Count} file{(Changes.Count == 1 ? "" : "s")}, +{Changes.Sum(c => c.Added ?? 0)} −{Changes.Sum(c => c.Deleted ?? 0)}";
             SelectedChange = Changes.FirstOrDefault();
+            RebuildChangeRows();
         }
         catch (GitException e) when (_changesKey == key)
         {

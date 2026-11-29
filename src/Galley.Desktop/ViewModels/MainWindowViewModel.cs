@@ -59,8 +59,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IPullRequests? pullRequests = null,
         Action<string>? openUrl = null,
         Galley.Speech.IVoice? voice = null,
-        Func<int?, DateTimeOffset, bool>? isProcessAlive = null)
+        Func<int?, DateTimeOffset, bool>? isProcessAlive = null,
+        Action<string, string>? openWith = null)
     {
+        _openWith = openWith ?? StartEditor;
         _isProcessAlive = isProcessAlive ?? HostProcess.IsAlive;
         _voice = voice;
         _launcher = launcher ?? new ProcessRunLauncher();

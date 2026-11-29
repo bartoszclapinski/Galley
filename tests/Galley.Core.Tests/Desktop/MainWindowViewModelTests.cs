@@ -51,9 +51,53 @@ public sealed class MainWindowViewModelTests : IDisposable
             now: () => _now,
             launcher: _launcher,
             pullRequests: _github,
-            openUrl: _opened.Add);
+            openUrl: _opened.Add,
+            openWith: (editor, path) => _edited.Add((editor, path)));
         await vm.RefreshAsync();
         return vm;
+    }
+
+    private readonly List<(string Editor, string Path)> _edited = [];
+
+    [Fact]
+    public async Task Changed_files_are_shown_as_a_tree_and_the_project_or_a_runs_worktree_opens_in_the_editor()
+    {
+        Finished();
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main",
+            [new FileChange("src/app/ui/panel.js", 3, 1), new FileChange("README.md", 1, 0), new FileChange("src/app/ui/list.js", 9, 0), new FileChange("src/main.js", 2, 2)]));
+        vm.SelectedProject = vm.Projects[0];
+        vm.SelectedRow = vm.SelectedProject!.Rows.Single(r => r.TicketId == "T-1");
+        await vm.RefreshAsync();
+
+        // Directories first, a chain with nothing else in it on one line, files by name; the list of files itself is unchanged.
+        Assert.Equal(
+            [("src/", 0, false), ("app/ui/", 1, false), ("list.js", 2, true), ("panel.js", 2, true), ("main.js", 1, true), ("README.md", 0, true)],
+            vm.ChangeRows.Select(r => (r.Label, r.Depth, r.IsFile)));
+        Assert.Equal(4, vm.Changes.Count);
+        Assert.Equal("src/app/ui/panel.js", vm.SelectedChangeRow!.Path); // the first file, as before
+
+        // A file line picks the diff; a directory line leaves it where it was.
+        vm.SelectedChangeRow = vm.ChangeRows.Single(r => r.Label == "main.js");
+        Assert.Equal("src/main.js", vm.SelectedChange!.Path);
+        vm.SelectedChangeRow = vm.ChangeRows[0];
+        Assert.Equal("src/main.js", vm.SelectedChange!.Path);
+
+        // The editor gets the run's worktree (the files as the agent left them), or the project itself.
+        vm.OpenWorktreeInEditorCommand.Execute(null);
+        vm.OpenProjectInEditorCommand.Execute(null);
+        Assert.Equal([("", "/wt/r1"), ("", Api)], _edited); // no editor named: Galley finds VS Code or Cursor itself
+        vm.OpenWorktreeFolderCommand.Execute(null);
+        Assert.Equal(["/wt/r1"], _opened);
+
+        // Another editor is one line in projects.json.
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Editor = "cursor" }).SaveAsync(ConfigPath);
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        vm.OpenProjectInEditorCommand.Execute(null);
+        Assert.Equal(("cursor", Api), _edited[^1]);
     }
 
     private void Tickets(string project, params string[] ids) =>

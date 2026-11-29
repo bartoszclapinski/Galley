@@ -122,6 +122,9 @@ public sealed record GalleyConfig
 
     /// <summary>The Cursor CLI: "agent" on PATH (default), its launcher or its install directory.</summary>
     public string? CursorCli { get; init; }
+
+    /// <summary>The owner's editor, for opening a project or a worktree: a command on PATH ("code", "cursor") or a full path; null = VS Code or Cursor, whichever is found.</summary>
+    public string? Editor { get; init; }
     public ConfirmSettings Confirm { get; init; } = new();
     public DelegateSettings Delegate { get; init; } = new();
 
