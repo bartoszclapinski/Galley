@@ -23,6 +23,9 @@ public sealed record PlanTicket
     /// <summary>"claude-code" or "cursor"; null = the project's agent.</summary>
     public string? Agent { get; init; }
 
+    /// <summary>The agent profile its run is started with, if any.</summary>
+    public string? Profile { get; init; }
+
     /// <summary>The model, with the effort where the agent takes one (e.g. "claude-opus-5-5@high"); null = the project's model.</summary>
     public string? Model { get; init; }
 

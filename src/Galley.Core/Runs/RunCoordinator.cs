@@ -60,6 +60,9 @@ public sealed record RunSettings
     /// <summary>Instructions to use instead of the worktree's .galley/instructions.md (evaluating a change of them).</summary>
     public string? InstructionsOverride { get; init; }
 
+    /// <summary>The agent profile the run is started with; its instruction goes into the prompt.</summary>
+    public Projects.AgentProfile? Profile { get; init; }
+
     /// <summary>Marks the run as part of an evaluation (see <see cref="RunStarted.EvaluationId"/>).</summary>
     public string? EvaluationId { get; init; }
 
@@ -230,6 +233,7 @@ public sealed class RunCoordinator(
             Round = resume?.Round ?? 1,
             ContinuesRunId = resume?.PreviousRunId,
             EvaluationId = settings.EvaluationId,
+            Profile = settings.Profile?.Name,
             BudgetUsd = !settings.OpenBudget && DailyBudget.Planned(settings.MaxBudgetUsd, adapter.Name, settings.ReviewModel is null ? null : (reviewer ?? adapter).Name) is > 0 and var planned ? planned : null,
         });
         progress.RunId = runId;
@@ -302,7 +306,7 @@ public sealed class RunCoordinator(
             var request = new AgentRunRequest
             {
                 RunId = runId,
-                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions, ProjectMap.Read(workspace.RepositoryRoot)),
+                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions, ProjectMap.Read(workspace.RepositoryRoot), settings.Profile?.Instruction),
                 WorkingDirectory = workspace.Path,
                 Model = settings.Model,
                 MaxBudgetUsd = settings.MaxBudgetUsd,
@@ -487,7 +491,7 @@ public sealed class RunCoordinator(
     }
 
     public static string BuildPrompt(
-        Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null, string? instructions = null, string? map = null)
+        Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null, string? instructions = null, string? map = null, string? profileInstruction = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are working on ticket {ticket.Id}: {ticket.Title}")
@@ -501,6 +505,13 @@ public sealed class RunCoordinator(
             prompt.AppendLine()
                 .AppendLine($"The project's instructions for agents (from {ProjectInstructions.RelativePath}, given here in full; no need to open the file); follow them:")
                 .AppendLine(instructions.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(profileInstruction))
+        {
+            prompt.AppendLine()
+                .AppendLine("The owner's instructions for how you work on this ticket (where they differ from the project's, the project's hold):")
+                .AppendLine(profileInstruction.Trim());
         }
 
         if (resume is { Resume: true })

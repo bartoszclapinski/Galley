@@ -24,7 +24,7 @@ public sealed record WeekBarViewModel(double Height, bool Worst, string Tip);
 
 /// <summary>
 /// An agent on the project (concept 3e: Stations): a role (author, reviewer, retro) played by an agent and
-/// model, with its results. Galley has no named agent profiles yet; this shows what the project really uses.
+/// model, with its results: what the project really used, next to the profiles the owner set up.
 /// </summary>
 public sealed partial class AgentRowViewModel : ObservableObject
 {
@@ -101,6 +101,7 @@ public sealed partial class MainWindowViewModel
 
     private void RefreshAgents()
     {
+        RefreshProfileCards();
         if (!IsAgentsScreen || SelectedProject is not { } project)
         {
             return;

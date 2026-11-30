@@ -87,6 +87,9 @@ public sealed record RunStarted : RunEvent
     /// compared with the original run and never becomes part of the ticket's plan or pull request.
     /// </summary>
     public string? EvaluationId { get; init; }
+
+    /// <summary>The agent profile the run was started with (its name then), if any.</summary>
+    public string? Profile { get; init; }
 }
 
 /// <summary>The run got its own git worktree on its own branch.</summary>

@@ -144,6 +144,15 @@ public sealed class GalleyState
         }
 
         text.AppendLine(Delegation.Describe(Config));
+        if (Config.Profiles.Count > 0)
+        {
+            text.AppendLine("Agent profiles (pick one by name when you start a run or plan a ticket):");
+            foreach (var p in Config.Profiles)
+            {
+                text.AppendLine($"  - {p.Name}: {p.Agent}{(p.Model is null ? "" : " " + p.Model)}{(p.BudgetUsd is { } usd ? Invariant($", ${usd:0.00} per run") : "")}{(string.IsNullOrWhiteSpace(p.UseFor) ? "" : $"; for: {p.UseFor.Trim().ReplaceLineEndings(" ")}")}");
+            }
+        }
+
         foreach (var project in Projects)
         {
             var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");
@@ -228,7 +237,7 @@ public sealed class GalleyState
 
         foreach (var run in Runs.Runs.Where(r => r.TicketId == item.TicketId && r.EvaluationId is null && Plan.BelongsTo(r, project.Config.Path)).OrderBy(r => r.StartedAt))
         {
-            text.AppendLine(Invariant($"Run {run.RunId} (round {run.Round}, {run.Agent} {run.Model}): {run.Status.ToString().ToLowerInvariant()}{(run.Error is null ? "" : $" — {run.Error}")}, {Cost(run)}"));
+            text.AppendLine(Invariant($"Run {run.RunId} (round {run.Round}, {run.Agent} {run.Model}{(run.Profile is null ? "" : $", profile {run.Profile}")}): {run.Status.ToString().ToLowerInvariant()}{(run.Error is null ? "" : $" — {run.Error}")}, {Cost(run)}"));
             if (run.Check is { } check)
             {
                 text.AppendLine($"  check `{check.Command}`: {(check.Passed ? "passed" : "FAILED")}");

@@ -99,6 +99,36 @@ public sealed record DelegateSettings
     public bool Merge { get; init; }
 }
 
+/// <summary>
+/// An agent profile: a named way of doing a ticket. Shared by all projects; only the owner adds, changes or deletes
+/// one. A run started with it takes its agent, model and budget (unless it was given its own) and its instruction.
+/// What agents may do (allowed commands, protected files) stays the project's: a profile gives no permissions.
+/// </summary>
+public sealed record AgentProfile
+{
+    /// <summary>Said for "no profile" on the command line, so no profile may be called that.</summary>
+    public const string None = "none";
+
+    public required string Name { get; init; }
+
+    /// <summary>What tickets it is for, in a sentence: what the Assistant picks by.</summary>
+    public string? UseFor { get; init; }
+
+    public string Agent { get; init; } = "claude-code";
+
+    /// <summary>The model, with its effort (e.g. "claude-opus-5-5@high"); null = the agent's default.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>Added to the prompt of every run with this profile, after the project's own instructions.</summary>
+    public string? Instruction { get; init; }
+
+    /// <summary>What a run may spend, in USD; null = as without a profile.</summary>
+    public decimal? BudgetUsd { get; init; }
+
+    /// <summary>The model to use on <paramref name="agent"/>: another agent's model means nothing to it.</summary>
+    public string? ModelFor(string agent) => agent == Agent ? Model : null;
+}
+
 /// <summary>Galley's own settings, kept in <c>~/.galley/projects.json</c>.</summary>
 public sealed record GalleyConfig
 {
@@ -140,6 +170,12 @@ public sealed record GalleyConfig
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Models { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
     public IReadOnlyList<ProjectConfig> Projects { get; init; } = [];
+
+    /// <summary>The owner's agent profiles.</summary>
+    public IReadOnlyList<AgentProfile> Profiles { get; init; } = [];
+
+    public AgentProfile? FindProfile(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : Profiles.FirstOrDefault(p => string.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private static readonly JsonSerializerOptions Json = new()
     {

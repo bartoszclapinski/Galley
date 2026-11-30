@@ -67,6 +67,9 @@ public sealed record AssistantRequested : RunEvent
     public string? Agent { get; init; }
     public string? Model { get; init; }
 
+    /// <summary>Start run: the agent profile, if any.</summary>
+    public string? Profile { get; init; }
+
     /// <summary>Send back: the note for the agent.</summary>
     public string? Note { get; init; }
 

@@ -212,15 +212,22 @@ public sealed partial class MainWindowViewModel
                     throw new InvalidOperationException($"{item.TicketId} cannot start now.");
                 }
 
+                var profile = _config.FindProfile(request.Profile);
+                if (profile is null && request.Profile is { } gone)
+                {
+                    throw new InvalidOperationException($"The agent profile \"{gone}\" does not exist any more.");
+                }
+
+                var budget = profile?.BudgetUsd ?? RunBudgetOrOpen(p.Config);
                 var agent = request.Agent ?? p.Config!.Agent ?? AgentNames.ClaudeCode;
                 var model = request.Model ?? p.Config!.Model;
                 var reviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewModel = IntentReview.ReviewerModel(model, p.Config.ReviewModel, reviewAgent) ?? IntentReview.Off;
-                var planned = DailyBudget.Planned(RunBudgetOrOpen(p.Config), agent, reviewModel == IntentReview.Off ? null : reviewAgent);
+                var planned = DailyBudget.Planned(budget, agent, reviewModel == IntentReview.Off ? null : reviewAgent);
                 var start = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = reviewModel,
-                    BudgetUsd = RunBudgetOrOpen(p.Config), Allow = p.Config.Allow,
+                    BudgetUsd = budget, Allow = p.Config.Allow, Profile = profile?.Name,
                 };
                 var open = start.BudgetUsd == 0; // no amount of its own: it takes what is left of the day
                 if ((BudgetRefusal(planned) ?? (open && DailyBudget.Planned(1m, agent, reviewModel == IntentReview.Off ? null : reviewAgent) > 0 ? NothingLeftToday() : null)) is { } hold)
@@ -253,12 +260,13 @@ public sealed partial class MainWindowViewModel
 
                 var sendBackReviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
                 var reviewed = IntentReview.ReviewerModel(run.RequestedModel, p.Config.ReviewModel, sendBackReviewAgent) is not null;
-                var planned = DailyBudget.Planned(RunBudgetOrOpen(p.Config), run.Agent, reviewed ? sendBackReviewAgent : null);
+                var budget = _config.FindProfile(run.Profile)?.BudgetUsd ?? RunBudgetOrOpen(p.Config);
+                var planned = DailyBudget.Planned(budget, run.Agent, reviewed ? sendBackReviewAgent : null);
                 var conflicts = _pullRequestStatus.GetValueOrDefault(Key(p.Path, item.TicketId))?.HasConflicts == true;
                 var round = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = run.Agent, Model = run.RequestedModel,
-                    BudgetUsd = RunBudgetOrOpen(p.Config), Allow = p.Config.Allow,
+                    BudgetUsd = budget, Allow = p.Config.Allow,
                     ContinueRunId = run.RunId, Note = request.Note, MergeBase = conflicts,
                 };
                 var open = round.BudgetUsd == 0;

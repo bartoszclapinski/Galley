@@ -77,6 +77,9 @@ if (args.Length < 2 || args[0] != "run")
                             holding it back from other runs; without a daily budget, nothing limits it
           --base <ref>      where run branches start (default: the project's base branch as it is on origin now,
                             see "base_branch" in projects.json; without an origin, the current HEAD)
+          --profile <name>  an agent profile (Agents screen): its agent, model, budget and instruction; --model and
+                            --budget still win, and --agent replaces both its agent and its model. A later round keeps the profile of the round it continues;
+                            "none" starts it without one
           --agent <name>    claude-code or cursor (default: the project's agent, else claude-code)
           --model <name>    model, e.g. haiku, sonnet, opus; composer-2.5 for cursor (default: the agent's default)
           --budget <usd>    spending limit per run (default: the project's budget_usd, else 0; Cursor reports no cost, see --time-limit)
@@ -122,6 +125,7 @@ var pullRequests = new GitHubPullRequests();
 
 ContinueRun? resume = null;
 string? previousAgent = null;
+string? previousProfile = null;
 if (options.ContinueRunId is { } previousRunId)
 {
     if (tickets.Count != 1)
@@ -162,6 +166,7 @@ if (options.ContinueRunId is { } previousRunId)
     }
 
     previousAgent = previous.Agent;
+    previousProfile = previous.Profile;
     var sameBranch = projection.Runs.Where(r => r.Branch == branch).ToList();
     if (sameBranch.FirstOrDefault(r => r.Status == RunStatus.Running && HostProcess.IsAlive(r)) is { } live)
     {
@@ -191,8 +196,21 @@ var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
 var projectPath = resume?.Workspace.RepositoryRoot ?? options.WorkingDirectory;
 var project = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, projectPath));
 
+// A profile that was asked for must exist; one a later round only inherits may have been deleted since.
+var profile = config.FindProfile(options.Profile ?? previousProfile);
+if (profile is null && options.Profile is { } wanted && wanted != AgentProfile.None)
+{
+    Console.Error.WriteLine($"error: there is no agent profile '{wanted}'{(config.Profiles.Count > 0 ? $" (profiles: {string.Join(", ", config.Profiles.Select(p => p.Name))})" : "")}");
+    return 2;
+}
+
+if (profile is null && options.Profile is null && previousProfile is not null)
+{
+    Console.Error.WriteLine($"note: the profile '{previousProfile}' of the earlier round is gone; this round goes on without it.");
+}
+
 // A later round keeps the agent of the round it continues, unless told otherwise.
-var agent = options.Agent ?? previousAgent ?? project?.Agent ?? AgentNames.ClaudeCode;
+var agent = options.Agent ?? (options.Profile is null ? previousAgent : null) ?? profile?.Agent ?? previousAgent ?? project?.Agent ?? AgentNames.ClaudeCode;
 if (resume is { SessionId: not null } && agent != previousAgent)
 {
     resume = resume with { SessionId = null }; // another agent cannot go on in this one's session
@@ -208,13 +226,16 @@ foreach (var name in (string[])[agent, reviewAgent])
     }
 }
 
+// With --agent given, no --model means that agent's default: the app passes exactly what stands in its fields.
+var model = options.Model ?? (options.Agent is null ? profile?.ModelFor(agent) : null);
+
 IAgentAdapter Adapter(string name) => AgentFactory.Create(name, config, options.ExtraTools);
 
 // The daily budget: going over it is the owner's decision, so no run starts past it, whoever asked for the run.
-var reviewerModel = IntentReview.ReviewerModel(options.Model, options.ReviewModel ?? project?.ReviewModel, reviewAgent);
+var reviewerModel = IntentReview.ReviewerModel(model, options.ReviewModel ?? project?.ReviewModel, reviewAgent);
 var today = await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config);
 // Limits are the owner's, set once: --budget, else the project's budget_usd, else none ("0").
-(decimal? runBudget, var openBudget) = (options.BudgetUsd ?? project?.BudgetUsd ?? config.RunBudgetUsd, false);
+(decimal? runBudget, var openBudget) = (options.BudgetUsd ?? profile?.BudgetUsd ?? project?.BudgetUsd ?? config.RunBudgetUsd, false);
 if (runBudget is not > 0)
 {
     // No amount of its own: the run may use what is left of the day, and does not hold it back from other runs.
@@ -297,7 +318,8 @@ var settings = new RunSettings
     BaseRef = startFrom,
     Branch = options.Branch,
     BranchPattern = project?.BranchPattern,
-    Model = options.Model,
+    Model = model,
+    Profile = profile,
     MaxBudgetUsd = runBudget,
     OpenBudget = openBudget,
     Continue = resume,
@@ -377,14 +399,15 @@ internal sealed record RunArguments(
     string? ReviewAgent,
     int? TimeLimitMinutes,
     string? Branch = null,
-    bool Resume = false)
+    bool Resume = false,
+    string? Profile = null)
 {
     /// <summary>The options as given, without the tickets and --cwd: what a held run is started with later.</summary>
     public IReadOnlyList<string> Options { get; init; } = [];
 
     public static RunArguments Parse(string[] args)
     {
-        string? branch = null;
+        string? branch = null, profile = null;
         string? model = null, baseRef = null, continueRunId = null, note = null, reviewModel = null, agent = null, reviewAgent = null;
         int? timeLimit = null;
         var mergeBase = false;
@@ -419,6 +442,7 @@ internal sealed record RunArguments(
                 case "--resume": resumePaused = true; break;
                 case "--review-model": reviewModel = Value(); break;
                 case "--agent": agent = Value(); break;
+                case "--profile": profile = Value(); break;
                 case "--review-agent": reviewAgent = Value(); break;
                 case "--time-limit":
                     timeLimit = int.TryParse(Value(), NumberStyles.None, CultureInfo.InvariantCulture, out var t) && t > 0
@@ -451,6 +475,6 @@ internal sealed record RunArguments(
         }
 
         return new RunArguments(tickets, workingDirectory, baseRef, model, budget, tools, continueRunId, note, mergeBase, reviewModel, agent, reviewAgent, timeLimit, branch,
-            resumePaused && continueRunId is null ? throw new ArgumentException("--resume needs --continue <run-id>") : resumePaused) { Options = given };
+            resumePaused && continueRunId is null ? throw new ArgumentException("--resume needs --continue <run-id>") : resumePaused, profile) { Options = given };
     }
 }

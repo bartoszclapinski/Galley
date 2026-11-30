@@ -13,6 +13,9 @@ public sealed record LaunchRequest
 
     public string? Model { get; init; }
 
+    /// <summary>The agent profile by name, or "none"; null = galley run decides (a later round keeps its own).</summary>
+    public string? Profile { get; init; }
+
     public string? ReviewAgent { get; init; }
 
     /// <summary>The reviewer's model, or "off"; null = galley run decides (project setting, else automatic).</summary>
@@ -215,6 +218,11 @@ public sealed class ProcessRunLauncher : IRunLauncher
         if (!string.IsNullOrWhiteSpace(request.Branch) && request.ContinueRunId is null)
         {
             args.AddRange(["--branch", request.Branch]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Profile))
+        {
+            args.AddRange(["--profile", request.Profile]);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Agent))

@@ -502,6 +502,11 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasProfiles}">
+                            <TextBlock Classes="caps" Text="PROFILE" VerticalAlignment="Center" />
+                            <ComboBox Classes="field" ItemsSource="{Binding ProfileNames}" SelectedItem="{Binding StartProfile}" MinWidth="150" Padding="8,3"
+                                          ToolTip.Tip="Agent profile: fills in its agent, model and budget (you can still change them) and adds its instruction to the prompt. Profiles are set up on the Agents screen" />
+                        </StackPanel>
                         <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                             <TextBlock Classes="caps" Text="AUTHOR" VerticalAlignment="Center" />
                             <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" Grid.Column="1" Grid.ColumnSpan="3" VerticalAlignment="Center" DataContext="{Binding AuthorModel}" />
@@ -818,6 +823,11 @@
                             <Grid ColumnDefinitions="4*,3*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6" Margin="0,8,0,0" IsVisible="{Binding HasDecisions}">
                                 <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" Grid.ColumnSpan="2" DataContext="{Binding AuthorModel}" ToolTip.Tip="Agent, model and effort for the next round" />
                             <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasProfiles}">
+                                    <TextBlock Classes="caps" Text="PROFILE" VerticalAlignment="Center" Width="62" />
+                                    <ComboBox Classes="field" ItemsSource="{Binding ProfileNames}" SelectedItem="{Binding StartProfile}" MinWidth="150" Padding="8,3"
+                                          ToolTip.Tip="Agent profile: fills in its agent, model and budget (you can still change them) and adds its instruction to the prompt. Profiles are set up on the Agents screen" />
+                                </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <TextBlock Classes="caps" Text="REVIEWER" VerticalAlignment="Center" Width="62" />
                                     <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding ReviewerModel}" ToolTip.Tip="The reviewer for the next round, and for Review again" />
@@ -868,7 +878,8 @@
                                         </Grid>
                                         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,0,0">
                                             <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="budget $" VerticalAlignment="Center" />
-                                            <TextBox Width="76" MinHeight="26" Padding="6,3" FontSize="12" Text="{Binding BudgetText}" ToolTip.Tip="What this run may spend, in USD" />
+                                            <TextBox Width="76" MinHeight="26" Padding="6,3" FontSize="12" Text="{Binding BudgetText}" PlaceholderText="no limit" ToolTip.Tip="What this run may spend, in USD; empty = no limit of its own" />
+                                            <TextBlock Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding ProfileText}" IsVisible="{Binding HasProfile}" VerticalAlignment="Center" Margin="6,0,0,0" />
                                         </StackPanel>
                                         <TextBlock Classes="mono" FontSize="11.5" Foreground="#1D5FA3" Text="{Binding After}" TextWrapping="Wrap" />
                                     </StackPanel>
@@ -1662,6 +1673,67 @@
                         <TextBlock Classes="mono small" Text="who works on this project, with what, and how it went · last 30 days" Margin="8,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
+                <!-- agent profiles: the owner's own, shared by all projects -->
+                <Border DockPanel.Dock="Top" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,12">
+                    <ScrollViewer MaxHeight="430">
+                    <StackPanel Spacing="8">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Classes="send" Content="+ New profile" Command="{Binding NewProfileCommand}" IsVisible="{Binding !IsEditingProfile}" />
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <TextBlock Classes="caps" Text="AGENT PROFILES" VerticalAlignment="Center" />
+                                <TextBlock Classes="muted small" Text="named ways of doing a ticket, for all projects; you pick one at the start, the Assistant by what it is for" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding ProfileCards}" IsVisible="{Binding !IsEditingProfile}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ProfileCardViewModel">
+                                    <Border BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,6">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Classes="ghost" Content="Edit" VerticalAlignment="Center" Margin="12,0,0,0"
+                                                    Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).EditProfileCommand}" CommandParameter="{Binding}" />
+                                            <TextBlock DockPanel.Dock="Right" Classes="mono" FontSize="11.5" Text="{Binding Record}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                            <StackPanel Spacing="2">
+                                                <TextBlock><Run FontWeight="SemiBold" Text="{Binding Name, Mode=OneWay}" /><Run Text="   " /><Run Foreground="#6B7078" Text="{Binding Settings, Mode=OneWay}" /></TextBlock>
+                                                <TextBlock Classes="muted" FontSize="11.5" Text="{Binding UseFor}" IsVisible="{Binding HasUseFor}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding UseFor}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Border IsVisible="{Binding IsEditingProfile}" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="14,12">
+                            <StackPanel Spacing="8">
+                                <TextBlock Classes="caps" Text="{Binding ProfileFormTitle}" />
+                                <Grid ColumnDefinitions="90,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+                                    <TextBlock Text="Name" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Classes="field" Text="{Binding ProfileName}" PlaceholderText="e.g. Small fixes" MaxWidth="320" HorizontalAlignment="Left" Width="320" />
+                                    <TextBlock Grid.Row="1" Text="Use for" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="1" Grid.Column="1" Classes="field" Text="{Binding ProfileUseFor}" PlaceholderText="Which tickets it is for: the Assistant picks by this, e.g. small mechanical changes in one or two files" />
+                                    <TextBlock Grid.Row="2" Text="Agent" VerticalAlignment="Center" />
+                                    <ctl:ModelMenu Grid.Row="2" Grid.Column="1" Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding ProfileModelPick}" />
+                                    <TextBlock Grid.Row="3" Text="Instruction" Margin="0,6,0,0" />
+                                    <TextBox Grid.Row="3" Grid.Column="1" Classes="note" Text="{Binding ProfileInstruction}" AcceptsReturn="True" TextWrapping="Wrap" Height="110"
+                                             PlaceholderText="Added to the prompt of every run with this profile, e.g. write the test first" />
+                                    <CheckBox Grid.Row="4" IsChecked="{Binding HasProfileBudget}" MinWidth="0" Padding="6,0,0,0" Content="Budget $" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="4" Grid.Column="1" Classes="field" Width="90" HorizontalAlignment="Left" Text="{Binding ProfileBudget}" IsEnabled="{Binding HasProfileBudget}" PlaceholderText="no limit"
+                                             ToolTip.Tip="What one run with this profile may spend, author and reviewer together. Not ticked: as without a profile" />
+                                </Grid>
+                                <TextBlock Foreground="#A32D1F" Text="{Binding ProfileError}" TextWrapping="Wrap" IsVisible="{Binding ProfileError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="send" Content="Save" Command="{Binding SaveProfileCommand}" />
+                                    <Button Classes="ghost" Content="Cancel" Command="{Binding CancelProfileCommand}" />
+                                    <Button Classes="ghost" Content="Delete…" Command="{Binding AskDeleteProfileCommand}" IsVisible="{Binding CanDeleteProfile}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsDeletingProfile}">
+                                        <TextBlock Text="Delete this profile? Past runs keep its name." VerticalAlignment="Center" />
+                                        <Button Classes="ghost" Content="Yes, delete" Command="{Binding DeleteProfileCommand}" />
+                                        <Button Classes="ghost" Content="Keep" Command="{Binding KeepProfileCommand}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    </ScrollViewer>
+                </Border>
                 <Border DockPanel.Dock="Top" Height="30" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,0">
                     <Grid ColumnDefinitions="100,200,150,*,90,80,80,90" VerticalAlignment="Center">
                         <TextBlock Grid.Column="0" Classes="colHead" Text="Role" />
@@ -1770,7 +1842,7 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                         <TextBlock Classes="muted" TextWrapping="Wrap" Margin="18,14" FontSize="11.5"
-                                   Text="Galley has no named agent profiles yet: a run uses the agent and model you pick, with the project's permissions and budget. This shows which ones the project really uses and how they did." />
+                                   Text="The table shows which agents and models this project really used and how they did. What they may do (allowed commands, protected files) is the project's setting; a profile gives no permissions." />
                     </StackPanel>
                 </ScrollViewer>
             </DockPanel>

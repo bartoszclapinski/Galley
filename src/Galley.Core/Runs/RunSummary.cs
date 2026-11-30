@@ -60,6 +60,9 @@ public sealed record RunSummary
 
     /// <summary>Set for runs that only evaluate an instructions change; they are not part of the plan.</summary>
     public string? EvaluationId { get; init; }
+
+    /// <summary>The agent profile the run was started with, if any.</summary>
+    public string? Profile { get; init; }
     public string? ContinuesRunId { get; init; }
     public string? BaseRef { get; init; }
     public string? BaseCommit { get; init; }
@@ -153,6 +156,7 @@ public sealed class RunsProjection
                 RequestedModel = started.Model,
                 BudgetUsd = started.BudgetUsd,
                 EvaluationId = started.EvaluationId,
+                Profile = started.Profile,
                 StartedAt = e.OccurredAt,
                 LastEventAt = e.OccurredAt,
             };

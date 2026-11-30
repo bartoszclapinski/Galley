@@ -260,6 +260,8 @@ public sealed class ProjectInstructionsTests
         Assert.Contains("report breaches of them as findings:\n- One command per call.",
             Core.Review.IntentReview.BuildPrompt(ticket, "diff", null, "- One command per call.").Replace("\r\n", "\n"));
         Assert.DoesNotContain("instructions for agents", RunCoordinator.BuildPrompt(ticket));
+        Assert.Contains("the project's hold):\nTest first.", RunCoordinator.BuildPrompt(ticket, profileInstruction: "Test first.").Replace("\r\n", "\n"));
+        Assert.DoesNotContain("how you work on this ticket", RunCoordinator.BuildPrompt(ticket));
     }
 
     [Fact]

@@ -24,11 +24,11 @@ public sealed partial class PlanTicketLineViewModel : ObservableObject
     private string _model;
     private string _review;
 
-    public PlanTicketLineViewModel(PlanTicket ticket, string agent, string model, string reviewAgent, string review, decimal budget,
+    public PlanTicketLineViewModel(PlanTicket ticket, string agent, string model, string reviewAgent, string review, decimal? budget,
         Func<string, IReadOnlyList<ModelChoice>> catalog, Action changed)
     {
         (Ticket, _agent, _model, _review, _changed) = (ticket, agent, model, review, changed);
-        BudgetText = budget.ToString("0.00", CultureInfo.InvariantCulture);
+        BudgetText = budget?.ToString("0.00", CultureInfo.InvariantCulture) ?? "";
         Model = new ModelPickViewModel(() => _agent, () => _model, v => { _model = v; Changed(); }, catalog) { SetAgent = a => { _agent = a; Changed(); } };
         Review = new ModelPickViewModel(() => reviewAgent, () => _review, v => { _review = v; Changed(); }, catalog, IntentReview.Off) { DefaultName = "automatic" };
         _ready = true;
@@ -49,7 +49,7 @@ public sealed partial class PlanTicketLineViewModel : ObservableObject
     /// <summary>The reviewer's model and effort, or "off".</summary>
     public ModelPickViewModel Review { get; }
 
-    /// <summary>What the run may spend, in USD.</summary>
+    /// <summary>What the run may spend, in USD; empty (or 0) = no amount of its own.</summary>
     [ObservableProperty] public partial string BudgetText { get; set; } = "";
 
     /// <summary>The name for the ticket's branch; empty = named by the project's pattern when the plan is approved.</summary>
@@ -59,11 +59,16 @@ public sealed partial class PlanTicketLineViewModel : ObservableObject
 
     public decimal? Budget => Amount(BudgetText);
 
+    private bool HasNoBudget => BudgetText.Trim().TrimStart('$').Replace(',', '.').Trim('0', '.').Length == 0;
+
+    public string ProfileText => Ticket.Profile is { } profile ? "profile " + profile : "";
+    public bool HasProfile => Ticket.Profile is not null;
+
     /// <summary>The settings in one line, for the short card in the Assistant panel.</summary>
     public string Settings => string.Join(" · ",
-        Agent + (_model.Length == 0 ? "" : " · " + _model),
+        (Ticket.Profile is { } profile ? profile + ": " : "") + Agent + (_model.Length == 0 ? "" : " · " + _model),
         _review == IntentReview.Off ? "no review" : "review: " + (_review.Length == 0 ? "automatic" : _review),
-        "$" + (Budget?.ToString("0.00", CultureInfo.InvariantCulture) ?? "?"));
+        HasNoBudget ? "no limit" : "$" + (Budget?.ToString("0.00", CultureInfo.InvariantCulture) ?? "?"));
 
     /// <summary>The ticket with the settings as they stand now.</summary>
     public PlanTicket Edited() => Ticket with
@@ -72,7 +77,7 @@ public sealed partial class PlanTicketLineViewModel : ObservableObject
         Branch = Galley.Core.Git.BranchNames.Clean(BranchText) is { Length: > 0 } branch ? branch : null,
         Model = _model.Length == 0 ? null : _model,
         Review = _review.Length == 0 ? null : _review,
-        BudgetUsd = Budget ?? throw new InvalidOperationException($"The budget of \"{Title}\" is not a positive amount in USD."),
+        BudgetUsd = HasNoBudget ? null : Budget ?? throw new InvalidOperationException($"The budget of \"{Title}\" is not an amount in USD (empty = no limit)."),
     };
 
     /// <summary>A positive amount typed by the owner ("3", "3.50", "3,50", "$3"), or null.</summary>
@@ -102,10 +107,10 @@ public sealed partial class PlanProposalViewModel : ObservableObject
         Tickets = state.Proposed.Tickets.Select(t =>
         {
             var agent = t.Agent ?? project?.Config?.Agent ?? AgentNames.ClaudeCode;
-            var model = t.Model ?? project?.Config?.Model;
+            var model = t.Model ?? (t.Profile is null ? project?.Config?.Model : null); // a profile without a model means the agent's default
             var reviewAgent = project?.Config?.ReviewAgent ?? AgentNames.ClaudeCode;
             var review = t.Review ?? IntentReview.ReviewerModel(model, project?.Config?.ReviewModel, reviewAgent) ?? IntentReview.Off;
-            return new PlanTicketLineViewModel(t, agent, model ?? "", reviewAgent, review, t.BudgetUsd ?? project?.Config?.BudgetUsd ?? 1.00m, catalog, TotalsChanged);
+            return new PlanTicketLineViewModel(t, agent, model ?? "", reviewAgent, review, t.BudgetUsd ?? project?.Config?.BudgetUsd, catalog, TotalsChanged);
         }).ToList();
     }
 
@@ -355,7 +360,7 @@ public sealed partial class MainWindowViewModel
 
         var config = project.Config!;
         var agent = ticket.Ticket.Agent ?? config.Agent ?? AgentNames.ClaudeCode;
-        var model = ticket.Ticket.Model ?? config.Model;
+        var model = ticket.Ticket.Model ?? (ticket.Ticket.Profile is null ? config.Model : null);
         var reviewAgent = config.ReviewAgent ?? AgentNames.ClaudeCode;
         var review = ticket.Ticket.Review ?? IntentReview.ReviewerModel(model, config.ReviewModel, reviewAgent) ?? IntentReview.Off;
         var budget = ticket.Ticket.BudgetUsd ?? DefaultTicketBudget(project);
@@ -365,6 +370,7 @@ public sealed partial class MainWindowViewModel
         var (spent, reserved) = DailyBudget.Today(_projection.Runs, CostSummary.Other(_retros, _assistant), now, TimeZoneInfo.Local, _isHostAlive);
         var request = new LaunchRequest
         {
+            Profile = _config.FindProfile(ticket.Ticket.Profile)?.Name, // deleted since: the agent and model written in the plan still hold
             TicketPath = path, ProjectPath = project.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = review,
             BudgetUsd = budget, Allow = config.Allow, BaseRef = MergedBase(project, ticket), Branch = ticket.Ticket.Branch,
         };

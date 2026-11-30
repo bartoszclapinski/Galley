@@ -1,0 +1,268 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Galley.Core.Agents;
+using Galley.Core.Events;
+using Galley.Core.Projects;
+
+namespace Galley.Desktop.ViewModels;
+
+/// <summary>One agent profile on the Agents screen, with how its runs went (all projects, last 30 days).</summary>
+public sealed record ProfileCardViewModel(AgentProfile Profile, string Record)
+{
+    public string Name => Profile.Name;
+    public string UseFor => Profile.UseFor ?? "";
+    public bool HasUseFor => UseFor.Length > 0;
+
+    private string ModelName => Profile.Model is not { } spec ? "default model"
+        : spec.Split('@') is [var model, var effort] ? $"{ModelText.NameOf(model)} · {effort}" : ModelText.NameOf(spec);
+
+    public string Settings => string.Join(" · ", new[]
+    {
+        Profile.Agent,
+        ModelName,
+        Profile.BudgetUsd is { } budget ? "$" + budget.ToString("0.00", CultureInfo.InvariantCulture) + " per run" : "no limit of its own",
+        string.IsNullOrWhiteSpace(Profile.Instruction) ? "no instruction" : "with an instruction",
+    });
+}
+
+/// <summary>
+/// Agent profiles: the owner adds, changes and deletes them on the Agents screen (projects.json, "profiles"), and
+/// picks one when starting a run. Picking one fills in its agent, model and budget, which can still be changed;
+/// what stands in the fields is what runs.
+/// </summary>
+public sealed partial class MainWindowViewModel
+{
+    public const string NoProfile = "no profile";
+
+    private bool _syncingProfiles;
+    private decimal? _earlierBudget;
+    private string? _editedProfile;
+
+    // ── Picking one for a run ─────────────────────────────────────────────────
+
+    public ObservableCollection<string> ProfileNames { get; } = [];
+    public bool HasProfiles => _config.Profiles.Count > 0;
+
+    /// <summary>The profile for the next run or round (null only while the list is refilled).</summary>
+    [ObservableProperty] public partial string? StartProfile { get; set; } = NoProfile;
+
+    private string? ProfileForLaunch => _config.FindProfile(StartProfile)?.Name;
+
+    partial void OnStartProfileChanged(string? oldValue, string? newValue)
+    {
+        if (_syncingProfiles || newValue is null)
+        {
+            return;
+        }
+
+        if (_config.FindProfile(newValue) is { } profile)
+        {
+            (StartAgent, StartModel) = (KnownAgent(profile.Agent), profile.Model ?? "");
+            PrefillBudget(_earlierBudget);
+            if (profile.BudgetUsd is { } budget)
+            {
+                StartBudget = budget.ToString("0.00", CultureInfo.InvariantCulture); // typing an amount ticks it
+            }
+        }
+        else if (_config.FindProfile(oldValue) is not null)
+        {
+            // Back to no profile: the project's own settings again.
+            (StartAgent, StartModel) = (KnownAgent(SelectedProject?.Config?.Agent), SelectedProject?.Config?.Model ?? "");
+            PrefillBudget(_earlierBudget);
+        }
+    }
+
+    /// <summary>The lists, again from the config. A pick stays as it is, unless its profile is gone.</summary>
+    private void SyncProfiles()
+    {
+        string[] names = [NoProfile, .. _config.Profiles.Select(p => p.Name)];
+        if (!ProfileNames.SequenceEqual(names))
+        {
+            var picked = StartProfile;
+            _syncingProfiles = true;
+            ProfileNames.Clear();
+            foreach (var name in names)
+            {
+                ProfileNames.Add(name);
+            }
+
+            StartProfile = names.Contains(picked) ? picked : NoProfile;
+            _syncingProfiles = false;
+            OnPropertyChanged(nameof(StartProfile));
+            OnPropertyChanged(nameof(HasProfiles));
+        }
+
+        RefreshProfileCards();
+    }
+
+    // ── The Agents screen ─────────────────────────────────────────────────────
+
+    public ObservableCollection<ProfileCardViewModel> ProfileCards { get; } = [];
+
+    private void RefreshProfileCards()
+    {
+        var since = _now().AddDays(-RecordDays);
+        var cards = _config.Profiles.Select(profile =>
+        {
+            var runs = _projection.Runs.Where(r => r.EvaluationId is null && r.StartedAt >= since && string.Equals(r.Profile, profile.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+            var first = runs.Where(r => r.Round == 1 && r.Decision is not null).ToList();
+            return new ProfileCardViewModel(profile, runs.Count == 0 ? "no runs yet" : string.Join(" · ", new[]
+            {
+                $"{runs.Count} run{(runs.Count == 1 ? "" : "s")}",
+                first.Count == 0 ? null : Percent(first.Count(r => r.Decision!.Decision == TicketDecision.Merged), first.Count) + " accepted 1st round",
+                "avg " + Average(runs.Select(r => (r.CostUsd, r.Tokens))),
+            }.Where(s => s is not null)));
+        }).ToList();
+        if (!ProfileCards.SequenceEqual(cards))
+        {
+            ProfileCards.Clear();
+            foreach (var card in cards)
+            {
+                ProfileCards.Add(card);
+            }
+        }
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProfileFormTitle), nameof(CanDeleteProfile))]
+    public partial bool IsEditingProfile { get; set; }
+
+    /// <summary>Delete was clicked once: the form asks before it deletes.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanDeleteProfile))]
+    public partial bool IsDeletingProfile { get; set; }
+
+    [ObservableProperty] public partial string ProfileName { get; set; } = "";
+    [ObservableProperty] public partial string ProfileUseFor { get; set; } = "";
+    [ObservableProperty] public partial string ProfileInstruction { get; set; } = "";
+    [ObservableProperty] public partial string ProfileAgent { get; set; } = AgentNames.ClaudeCode;
+    [ObservableProperty] public partial string ProfileModel { get; set; } = "";
+    [ObservableProperty] public partial string ProfileBudget { get; set; } = "";
+    [ObservableProperty] public partial bool HasProfileBudget { get; set; }
+    [ObservableProperty] public partial string ProfileError { get; set; } = "";
+
+    public string ProfileFormTitle => _editedProfile is null ? "NEW PROFILE" : "EDIT PROFILE";
+    public bool CanDeleteProfile => _editedProfile is not null && !IsDeletingProfile;
+
+    public ModelPickViewModel ProfileModelPick => field ??= With(
+        Pick(() => ProfileAgent, () => ProfileModel, v => ProfileModel = v, nameof(ProfileAgent), nameof(ProfileModel)),
+        agent => ProfileAgent = agent);
+
+    [RelayCommand]
+    private void NewProfile() => EditForm(null);
+
+    [RelayCommand]
+    private void EditProfile(ProfileCardViewModel? card)
+    {
+        if (card is not null)
+        {
+            EditForm(card.Profile);
+        }
+    }
+
+    private void EditForm(AgentProfile? profile)
+    {
+        _editedProfile = profile?.Name;
+        ProfileName = profile?.Name ?? "";
+        ProfileUseFor = profile?.UseFor ?? "";
+        ProfileInstruction = profile?.Instruction ?? "";
+        ProfileAgent = KnownAgent(profile?.Agent);
+        ProfileModel = profile?.Model ?? "";
+        ProfileBudget = profile?.BudgetUsd?.ToString("0.00", CultureInfo.InvariantCulture) ?? "";
+        HasProfileBudget = profile?.BudgetUsd is not null;
+        (ProfileError, IsDeletingProfile, IsEditingProfile) = ("", false, true);
+        OnPropertyChanged(nameof(ProfileFormTitle));
+        OnPropertyChanged(nameof(CanDeleteProfile));
+    }
+
+    [RelayCommand]
+    private void CancelProfile() => (IsEditingProfile, IsDeletingProfile, ProfileError) = (false, false, "");
+
+    [RelayCommand]
+    private async Task SaveProfile()
+    {
+        var name = ProfileName.Trim();
+        decimal budget = 0;
+        if (name.Length is 0 or > 40 || name.Any(char.IsControl) || name.StartsWith('-'))
+        {
+            ProfileError = "Give the profile a name of at most 40 characters that does not start with a dash.";
+        }
+        else if (string.Equals(name, NoProfile, StringComparison.OrdinalIgnoreCase) || string.Equals(name, AgentProfile.None, StringComparison.OrdinalIgnoreCase))
+        {
+            ProfileError = $"\"{name}\" means running without a profile; choose another name.";
+        }
+        else if (HasProfileBudget && !TryParseBudget(ProfileBudget, out budget))
+        {
+            ProfileError = "The budget must be a positive amount in USD, e.g. 2.00; untick it for no limit.";
+        }
+        else
+        {
+            var saved = new AgentProfile
+            {
+                Name = name, UseFor = Trimmed(ProfileUseFor), Instruction = Trimmed(ProfileInstruction),
+                Agent = ProfileAgent, Model = Trimmed(ProfileModel), BudgetUsd = HasProfileBudget ? budget : null,
+            };
+            await ChangeProfilesAsync(profiles =>
+            {
+                var at = profiles.FindIndex(p => string.Equals(p.Name, _editedProfile, StringComparison.OrdinalIgnoreCase));
+                if (profiles.Where((_, i) => i != at).Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return $"There is already a profile called \"{name}\".";
+                }
+
+                if (at >= 0)
+                {
+                    profiles[at] = saved;
+                }
+                else
+                {
+                    profiles.Add(saved);
+                }
+
+                return null;
+            }, $"Profile {name} saved.");
+        }
+    }
+
+    [RelayCommand]
+    private void AskDeleteProfile() => IsDeletingProfile = true;
+
+    [RelayCommand]
+    private void KeepProfile() => IsDeletingProfile = false;
+
+    /// <summary>Runs that had it keep its name in their history; nothing else is touched.</summary>
+    [RelayCommand]
+    private Task DeleteProfile() => ChangeProfilesAsync(profiles =>
+    {
+        profiles.RemoveAll(p => string.Equals(p.Name, _editedProfile, StringComparison.OrdinalIgnoreCase));
+        return null;
+    }, $"Profile {_editedProfile} deleted.");
+
+    /// <param name="change">Changes the list; returns why it cannot, or null.</param>
+    private async Task ChangeProfilesAsync(Func<List<AgentProfile>, string?> change, string done)
+    {
+        try
+        {
+            var config = await GalleyConfig.LoadAsync(_configPath); // what else changed in the file since stays
+            var profiles = config.Profiles.ToList();
+            if (change(profiles) is { } problem)
+            {
+                ProfileError = problem;
+                return;
+            }
+
+            config = config with { Profiles = profiles };
+            await config.SaveAsync(_configPath);
+            _config = config;
+            CancelProfile();
+            SyncProfiles();
+            StatusText = done;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            ProfileError = $"projects.json could not be saved: {e.Message}";
+        }
+    }
+}

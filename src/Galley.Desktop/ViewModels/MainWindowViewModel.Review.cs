@@ -187,6 +187,13 @@ public sealed partial class MainWindowViewModel
             var chosen = Trimmed(StartReviewModel) is { } model && model != IntentReview.Off ? model : null;
             var request = new ReviewLaunchRequest { RunId = run.RunId, ProjectPath = project.Path, Agent = StartReviewAgent, Model = chosen, BudgetUsd = budget };
             var planned = DailyBudget.Planned(budget, StartReviewAgent, null);
+            if (RunBudgetIsOpen && Galley.Core.Agents.AgentNames.ReportsCost(StartReviewAgent) && NothingLeftToday() is not null)
+            {
+                // Nothing is left of the day: 0 would mean "no limit" to the review, so it waits with an amount of its own.
+                request = request with { BudgetUsd = 1.00m };
+                planned = DailyBudget.Planned(1.00m, StartReviewAgent, null);
+            }
+
             if (BudgetRefusal(planned) is { } hold)
             {
                 await HoldAsync(project, "review", Ticket.TicketId, $"Review of {Ticket.TicketId}", request.Arguments, planned, openBudget: false, hold);
@@ -350,6 +357,7 @@ public sealed partial class MainWindowViewModel
             {
                 TicketPath = item.SourcePath!,
                 ProjectPath = SelectedProject!.Path,
+                Profile = ProfileForLaunch ?? (run.Profile is null ? null : Galley.Core.Projects.AgentProfile.None),
                 Agent = StartAgent,
                 Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
                 ReviewAgent = StartReviewAgent,

@@ -266,6 +266,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 {
                     TicketPath = ticketPath,
                     ProjectPath = SelectedProject.Path,
+                    Profile = ProfileForLaunch,
                     Agent = StartAgent,
                     Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
                     ReviewAgent = StartReviewAgent,
@@ -463,6 +464,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         LoadAssistantWidth();
         LoadColumns();
         SyncLimits();
+        SyncProfiles();
         OnPropertyChanged(nameof(AssistantModeText));
         SyncProjects();
         foreach (var project in Projects.Where(p => p.IsRegistered))
@@ -638,7 +640,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var earlier = newValue?.Item is { } picked && SelectedProject is { } owner
                 ? _projection.Runs.Where(r => r.TicketId == picked.TicketId && r.EvaluationId is null && Plan.BelongsTo(r, owner.Path)).Max(r => r.BudgetUsd)
                 : null;
+            _earlierBudget = earlier;
             PrefillBudget(earlier);
+            StartProfile = NoProfile;
+            StartProfile = _config.FindProfile(newValue?.Item?.LatestRun?.Profile)?.Name ?? NoProfile; // a later round keeps its profile
             StartBranch = "";
             ActionError = null;
             OnPropertyChanged(nameof(StartBranchPlaceholder));

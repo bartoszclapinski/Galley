@@ -48,7 +48,10 @@ public sealed class PlanTicketInput
     [Description("Keys of the tickets that must be merged before this one starts; empty when it can start at once")]
     public string[]? DependsOn { get; set; }
 
-    [Description("claude-code or cursor (optional; default the project's agent)")]
+    [Description("Agent profile by name, from galley_overview (optional): fills in the agent, model and budget you do not give")]
+    public string? Profile { get; set; }
+
+    [Description("claude-code or cursor (optional; default the profile's, else the project's agent)")]
     public string? Agent { get; set; }
 
     [Description("Model, e.g. claude-sonnet-5-5 or claude-opus-5-5@high for claude-code (effort after @), composer-2.5 for cursor (optional)")]
@@ -198,9 +201,12 @@ public sealed class GalleyTools
 
     /// <summary>A request that is not decided yet: the owner's to approve, or delegated and about to be carried out by the app.</summary>
     private static string Waiting(AssistantRequested request, GalleyState state) =>
-        Delegation.Allows(state.Config.Delegate, request.Action) && DateTimeOffset.UtcNow - request.OccurredAt < TimeSpan.FromMinutes(2)
+        Delegation.ActsAlone(state.Config, request.Action, RoundOf(request, state)) && DateTimeOffset.UtcNow - request.OccurredAt < TimeSpan.FromMinutes(2)
             ? "delegated: Galley is carrying it out now, which takes a few seconds (do not report it as waiting for the owner; say you asked and Galley is doing it)"
             : "waiting for the owner";
+
+    private static int? RoundOf(AssistantRequested request, GalleyState state) =>
+        request.Project is { } path ? state.FindProject(path)?.Items.FirstOrDefault(i => i.TicketId == request.TicketId)?.LatestRun?.Round : null;
 
     [McpServerTool(Name = "request_draft_ticket")]
     [Description("Ask to add a ticket to a project's backlog. Write 3-6 intent lines, each a yes/no checkable condition of done. The owner approves it in Galley.")]
@@ -261,7 +267,8 @@ public sealed class GalleyTools
         [Description("Ticket id")] string ticketId,
         [Description("Project name; may be omitted when there is one project")] string? project = null,
         [Description("claude-code or cursor (optional)")] string? agent = null,
-        [Description("Model (optional)")] string? model = null)
+        [Description("Model (optional)")] string? model = null,
+        [Description("Agent profile by name, from galley_overview (optional): its agent, model, budget and instruction are used")] string? profile = null)
     {
         var (log, state) = await LoadAsync();
         if (state.FindProject(project) is not { } p)
@@ -284,13 +291,19 @@ public sealed class GalleyTools
             return $"Unknown agent {agent}; use {string.Join(" or ", AgentNames.All)}.";
         }
 
-        agent ??= p.Config.Agent ?? AgentNames.ClaudeCode;
-        model ??= p.Config.Model;
+        var picked = state.Config.FindProfile(profile);
+        if (picked is null && !string.IsNullOrWhiteSpace(profile))
+        {
+            return NoProfile(profile, state);
+        }
+
+        agent ??= picked?.Agent ?? p.Config.Agent ?? AgentNames.ClaudeCode;
+        model ??= picked is null ? p.Config.Model : picked.ModelFor(agent);
         return await RequestAsync(log, new AssistantRequested
         {
             RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.StartRun, Project = p.Config.Path,
-            TicketId = item.TicketId, Agent = agent, Model = model,
-            Summary = $"Start {item.TicketId} \"{item.Title}\" in {p.Name} on {agent}{(model is null ? "" : $" ({model})")}",
+            TicketId = item.TicketId, Agent = agent, Model = model, Profile = picked?.Name,
+            Summary = $"Start {item.TicketId} \"{item.Title}\" in {p.Name} on {agent}{(model is null ? "" : $" ({model})")}{(picked is null ? "" : $", profile {picked.Name}")}",
         }, state);
     }
 
@@ -419,18 +432,23 @@ public sealed class GalleyTools
             return $"{p.Name} already has a plan in progress (\"{active.Plan.Proposed.Goal}\", {active.Merged} of {active.Tickets.Count} merged). One plan at a time: the owner can cancel it in Galley, or it ends when its tickets are merged or dropped.";
         }
 
+        if ((tickets ?? []).FirstOrDefault(t => Blank(t.Profile) is { } name && state.Config.FindProfile(name) is null) is { } unknown)
+        {
+            return "The plan was not recorded. " + NoProfile(unknown.Profile!, state);
+        }
+
         var plan = new WorkPlanProposed
         {
             RunId = $"plan-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..4]}",
             ProjectPath = p.Config.Path, Goal = goal.Trim(), Rationale = rationale?.Trim(), BudgetUsd = budgetUsd, MaxParallel = maxParallel,
             ConversationId = ConversationId,
-            Tickets = [.. (tickets ?? []).Select(t => new PlanTicket
+            Tickets = [.. (tickets ?? []).Select(t => WithProfile(new PlanTicket
             {
                 Key = (t.Key ?? "").Trim(), Title = (t.Title ?? "").Trim(), Intent = [.. (t.Intent ?? []).Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim())],
                 Description = string.IsNullOrWhiteSpace(t.Description) ? null : t.Description.Trim(),
                 DependsOn = [.. (t.DependsOn ?? []).Select(d => d.Trim())],
                 Agent = Blank(t.Agent), Model = Blank(t.Model), Review = Blank(t.Review), BudgetUsd = t.BudgetUsd,
-            })],
+            }, state.Config.FindProfile(t.Profile)))],
         };
         if (Galley.Core.Planning.WorkPlanRules.Problems(plan) is { Count: > 0 } problems)
         {
@@ -440,6 +458,18 @@ public sealed class GalleyTools
         await log.AppendAsync(plan);
         return $"Proposed plan {plan.RunId} for {p.Name}: {plan.Tickets.Count} tickets, budget ${plan.BudgetUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}. It waits for the owner's approval in Galley; nothing has started.";
     }
+
+    /// <summary>What the profile says is written into the ticket, so the owner sees (and can change) it before he approves the plan.</summary>
+    private static PlanTicket WithProfile(PlanTicket ticket, Galley.Core.Projects.AgentProfile? profile) => profile is null ? ticket : ticket with
+    {
+        Profile = profile.Name,
+        Agent = ticket.Agent ?? profile.Agent,
+        Model = ticket.Model ?? profile.ModelFor(ticket.Agent ?? profile.Agent),
+        BudgetUsd = ticket.BudgetUsd ?? profile.BudgetUsd,
+    };
+
+    private static string NoProfile(string name, GalleyState state) =>
+        $"There is no agent profile \"{name.Trim()}\"; " + (state.Config.Profiles.Count == 0 ? "the owner has none." : $"use one of: {string.Join(", ", state.Config.Profiles.Select(p => p.Name))}.");
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

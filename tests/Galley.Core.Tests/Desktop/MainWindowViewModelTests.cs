@@ -60,6 +60,145 @@ public sealed class MainWindowViewModelTests : IDisposable
     private readonly List<(string Editor, string Path)> _edited = [];
 
     [Fact]
+    public async Task The_owner_adds_changes_and_deletes_an_agent_profile()
+    {
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        Assert.False(vm.HasProfiles);
+
+        vm.NewProfileCommand.Execute(null);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Contains("Give the profile a name", vm.ProfileError);
+        vm.ProfileName = "None";
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Contains("choose another name", vm.ProfileError);
+        (vm.ProfileName, vm.ProfileUseFor, vm.ProfileInstruction, vm.ProfileModel) = (" Small fixes ", "one file", "Write the test first.", "claude-haiku-5-5");
+        (vm.HasProfileBudget, vm.ProfileBudget) = (true, "lots");
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Contains("positive amount", vm.ProfileError);
+        vm.ProfileBudget = "1,50";
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+
+        Assert.False(vm.IsEditingProfile);
+        var saved = Assert.Single((await GalleyConfig.LoadAsync(ConfigPath)).Profiles);
+        Assert.Equal(new AgentProfile { Name = "Small fixes", UseFor = "one file", Instruction = "Write the test first.", Model = "claude-haiku-5-5", BudgetUsd = 1.5m }, saved);
+        Assert.Equal([MainWindowViewModel.NoProfile, "Small fixes"], vm.ProfileNames);
+        Assert.Equal("no runs yet", Assert.Single(vm.ProfileCards).Record);
+
+        // Two profiles cannot share a name, in any case.
+        vm.NewProfileCommand.Execute(null);
+        vm.ProfileName = "SMALL FIXES";
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Contains("already a profile", vm.ProfileError);
+        vm.CancelProfileCommand.Execute(null);
+
+        vm.EditProfileCommand.Execute(vm.ProfileCards[0]);
+        Assert.Equal(("1.50", true), (vm.ProfileBudget, vm.HasProfileBudget));
+        (vm.ProfileName, vm.HasProfileBudget) = ("Small", false);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Equal(("Small", (decimal?)null), (vm.ProfileCards.Single().Name, vm.ProfileCards.Single().Profile.BudgetUsd));
+
+        vm.EditProfileCommand.Execute(vm.ProfileCards[0]);
+        vm.AskDeleteProfileCommand.Execute(null);
+        Assert.Single((await GalleyConfig.LoadAsync(ConfigPath)).Profiles); // asked first
+        await vm.DeleteProfileCommand.ExecuteAsync(null);
+        Assert.Empty((await GalleyConfig.LoadAsync(ConfigPath)).Profiles);
+        Assert.False(vm.HasProfiles);
+    }
+
+    private async Task<MainWindowViewModel> WithProfileAsync(params string[] tickets)
+    {
+        Tickets(Api, tickets);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "opus" });
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Profiles = [new AgentProfile { Name = "Small", Model = "claude-haiku-5-5", BudgetUsd = 2m }] }).SaveAsync(ConfigPath);
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        vm.SelectedProject = vm.Projects[0];
+        return vm;
+    }
+
+    [Fact]
+    public async Task A_picked_profile_fills_the_start_fields_and_a_later_round_keeps_it_until_the_owner_takes_it_off()
+    {
+        var vm = await WithProfileAsync("T-1", "T-2");
+        vm.SelectedRow = vm.SelectedProject!.Rows.Single(r => r.TicketId == "T-1");
+        Assert.Equal((MainWindowViewModel.NoProfile, "opus", false), (vm.StartProfile, vm.StartModel, vm.HasStartBudget));
+
+        vm.StartProfile = "Small";
+        Assert.Equal(("claude-haiku-5-5", "2.00", true), (vm.StartModel, vm.StartBudget, vm.HasStartBudget));
+        vm.StartProfile = MainWindowViewModel.NoProfile;
+        Assert.Equal(("opus", false), (vm.StartModel, vm.HasStartBudget));
+        vm.StartProfile = "Small";
+        await vm.StartRunCommand.ExecuteAsync(null);
+        var started = Assert.Single(_launcher.Started);
+        Assert.Equal(("Small", "claude-haiku-5-5", 2m), (started.Profile, started.Model, started.BudgetUsd));
+
+        _log.Add(new RunStarted { RunId = "r1", OccurredAt = _now, TicketId = "T-2", TicketTitle = "t", Agent = "claude-code", WorkingDirectory = Api, Profile = "Small" });
+        _log.Add(new WorktreeCreated { RunId = "r1", OccurredAt = _now, RepositoryRoot = Api, Path = "/wt/r1", Branch = "galley/r1", BaseRef = "HEAD", BaseCommit = "b" });
+        _log.Add(new RunFinished { RunId = "r1", OccurredAt = _now, Outcome = RunOutcome.Completed });
+        await vm.RefreshAsync();
+        vm.SelectedRow = vm.SelectedProject!.Rows.Single(r => r.TicketId == "T-2");
+        Assert.Equal(("Small", "claude-haiku-5-5"), (vm.StartProfile, vm.StartModel));
+        vm.StartProfile = MainWindowViewModel.NoProfile;
+        vm.DecisionNote = "again";
+        await vm.SendBackCommand.ExecuteAsync(null);
+        if (vm.IsConfirming)
+        {
+            await vm.ConfirmCommand.ExecuteAsync(null);
+        }
+
+        Assert.Equal("none", _launcher.Started[1].Profile); // said, or the round would inherit it
+    }
+
+    [Fact]
+    public async Task A_run_the_assistant_asked_for_gets_the_profiles_budget_and_not_one_of_a_deleted_profile()
+    {
+        var vm = await WithProfileAsync("T-1", "T-2");
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "q1", Action = AssistantAction.StartRun, Project = Api, TicketId = "T-1", Agent = "claude-code", Model = "claude-haiku-5-5", Profile = "Small", Summary = "Start T-1" });
+        await vm.RefreshAsync();
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests.Single());
+        Assert.Equal(("Small", 2m), (_launcher.Started.Single().Profile, _launcher.Started.Single().BudgetUsd));
+
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "q2", Action = AssistantAction.StartRun, Project = Api, TicketId = "T-2", Profile = "Gone", Summary = "Start T-2" });
+        await vm.RefreshAsync();
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests.Single(r => r.State.IsPending));
+        Assert.Single(_launcher.Started);
+        Assert.Contains("\"Gone\" does not exist any more", vm.ActionError);
+    }
+
+    [Fact]
+    public void A_plan_ticket_without_an_amount_is_approved_without_one()
+    {
+        PlanTicketLineViewModel Line(decimal? budget) => new(new PlanTicket { Key = "a", Title = "A", Intent = ["works"] }, "claude-code", "", "claude-code", "off", budget, _ => [], () => { });
+
+        Assert.Null(Line(null).Edited().BudgetUsd);
+        Assert.Contains("no limit", Line(null).Settings);
+        Assert.Equal(2m, Line(2m).Edited().BudgetUsd);
+        var bad = Line(null);
+        bad.BudgetText = "lots";
+        Assert.Throws<InvalidOperationException>(() => bad.Edited());
+        bad.BudgetText = "0";
+        Assert.Null(bad.Edited().BudgetUsd);
+    }
+
+    [Fact]
+    public async Task With_nothing_left_of_the_day_a_review_without_an_amount_waits_instead_of_running_without_a_limit()
+    {
+        Finished();
+        Run("spent", Api, "T-9", RunOutcome.Completed, cost: 10m);
+        var vm = await OnTicketAsync();
+        vm.SelectedRow = vm.SelectedProject!.Rows.Single(r => r.TicketId == "T-1");
+        await vm.RefreshAsync();
+        Assert.False(vm.HasStartBudget);
+
+        await vm.ReviewAgainCommand.ExecuteAsync(null);
+
+        Assert.Empty(_launcher.Reviews);
+        var held = Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkHeld>());
+        Assert.DoesNotContain("0", held.Arguments); // 0 would mean no limit
+    }
+
+    [Fact]
     public async Task Changed_files_are_shown_as_a_tree_and_the_project_or_a_runs_worktree_opens_in_the_editor()
     {
         Finished();
