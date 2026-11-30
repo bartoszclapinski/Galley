@@ -16,6 +16,9 @@ public interface IRunWorkspaces
     Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, BranchChoice? branch, CancellationToken cancellationToken = default) =>
         CreateAsync(runId, repositoryPath, baseRef, cancellationToken);
 
+    /// <summary>The commit the workspace's branch stands at now, or null when it cannot be told.</summary>
+    Task<string?> HeadAsync(RunWorkspace workspace) => Task.FromResult<string?>(null);
+
     /// <summary>
     /// Commits every change in the workspace (also completing a merge in progress). Returns null when
     /// there is nothing to commit. Refuses to commit files that still contain conflict markers.

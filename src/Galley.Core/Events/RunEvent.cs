@@ -17,6 +17,7 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(LimitsReported), "limits_reported")]
 [JsonDerivedType(typeof(StopRequested), "stop_requested")]
 [JsonDerivedType(typeof(ChangesCommitted), "changes_committed")]
+[JsonDerivedType(typeof(BranchHeadRecorded), "branch_head")]
 [JsonDerivedType(typeof(WorkspaceRemoved), "workspace_removed")]
 [JsonDerivedType(typeof(BaseBranchMerged), "base_branch_merged")]
 [JsonDerivedType(typeof(BranchPushed), "branch_pushed")]
@@ -204,6 +205,17 @@ public sealed record ChangesCommitted : RunEvent
     public int FilesChanged { get; init; }
     public int Insertions { get; init; }
     public int Deletions { get; init; }
+}
+
+/// <summary>
+/// Where the run's branch stood when the run ended, for a run in which Galley committed nothing (the agent
+/// changed nothing, or git made the commit itself: a clean merge of the base). It is what the check and the
+/// review looked at, so it is what a merge must be held to.
+/// </summary>
+public sealed record BranchHeadRecorded : RunEvent
+{
+    public required string Branch { get; init; }
+    public required string Commit { get; init; }
 }
 
 /// <summary>The latest base branch was merged into the run's branch before the agent started (send back after a conflict).</summary>

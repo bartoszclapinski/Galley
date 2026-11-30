@@ -10,7 +10,10 @@ public sealed class ReviewActionsTests
     private readonly ListLog _log = new();
     private readonly FakeGitHub _github = new();
 
-    private ReviewActions Actions => new(_log, _github);
+    /// <summary>Where the run's branch stands in the project folder, as far as these tests are concerned (null = the branch is gone).</summary>
+    private string? _localHead;
+
+    private ReviewActions Actions => new(_log, _github, _ => Task.FromResult(_localHead));
 
     private static RunSummary Finished(string? baseBranch = "main") => new()
     {
@@ -105,6 +108,32 @@ public sealed class ReviewActionsTests
     }
 
     [Fact]
+    public async Task A_merge_is_held_to_what_was_judged_also_when_the_last_round_committed_nothing()
+    {
+        // The round committed nothing itself (the agent had nothing to change, or git merged the base cleanly):
+        // the head recorded at its end is what was checked and reviewed.
+        await Actions.MergeAsync(Item(Finished() with { Commit = null, Head = "h3ad" }, pr: 12, TicketState.InReview), "merge");
+        Assert.Equal("h3ad", _github.MergedHead);
+
+        // A run from before heads were recorded: the branch in the project folder is what its check and review saw.
+        _localHead = "l0cal";
+        await Actions.MergeAsync(Item(Finished(), pr: 13, TicketState.InReview), "merge");
+        Assert.Equal("l0cal", _github.MergedHead);
+    }
+
+    [Fact]
+    public async Task Without_a_known_commit_nothing_is_merged()
+    {
+        _localHead = null; // no head recorded, no commit, and the branch is not in the project folder any more
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Actions.MergeAsync(Item(Finished(), pr: 12, TicketState.InReview), "merge"));
+
+        Assert.Contains("cannot tell which commit", error.Message);
+        Assert.Empty(_github.Merged);
+        Assert.Empty(_log.Events);
+    }
+
+    [Fact]
     public async Task A_ticket_with_a_pull_request_cannot_get_a_second_one()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() => Actions.OpenPullRequestAsync(Item(Finished(), pr: 3)));
@@ -113,11 +142,11 @@ public sealed class ReviewActionsTests
     [Fact]
     public async Task Merging_uses_the_chosen_method_and_records_the_merge_commit()
     {
-        var item = Item(Finished(), pr: 12, TicketState.InReview);
+        var item = Item(Finished() with { Commit = "c0mm1t", Head = "c0mm1t" }, pr: 12, TicketState.InReview);
         await Actions.MergeAsync(item, "merge");
 
         Assert.Equal((12, "merge"), _github.Merged.Single());
-        Assert.Equal(item.LatestRun!.Commit, _github.MergedHead); // GitHub is asked to merge the commit that was judged
+        Assert.Equal("c0mm1t", _github.MergedHead); // GitHub is asked to merge the commit that was judged
         var decided = Assert.IsType<TicketDecided>(_log.Events.Single());
         Assert.Equal((TicketDecision.Merged, "abc123", 12), (decided.Decision, decided.MergeCommit, decided.PullRequestNumber));
     }

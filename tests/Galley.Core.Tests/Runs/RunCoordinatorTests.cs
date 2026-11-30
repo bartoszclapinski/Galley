@@ -175,6 +175,44 @@ public sealed class RunCoordinatorTests
     };
 
     [Fact]
+    public async Task A_round_in_which_galley_commits_nothing_still_records_where_the_branch_stands_and_pushes_a_clean_base_merge()
+    {
+        var existing = Directory.CreateTempSubdirectory("galley-round").FullName;
+        var adapter = new FakeAdapter(id => [new RunFinished { RunId = id, Outcome = RunOutcome.Completed }]);
+        var pushes = new FakePullRequests();
+        var coordinator = new RunCoordinator(_log, adapter, _workspaces, "home", pullRequests: pushes);
+
+        // The base merges cleanly (git makes that commit itself) and the agent changes nothing: Galley has nothing to commit.
+        _workspaces.NextCommit = null;
+        _workspaces.Head = "before1";
+        _workspaces.HeadAfterBaseMerge = "merged2";
+        var events = (await coordinator.RunAsync(Ticket, Settings with { Continue = Round2(existing, mergeBase: true, push: true) }).ToListAsync()).Select(s => s.Event).ToList();
+
+        Assert.DoesNotContain(events, e => e is ChangesCommitted);
+        Assert.Equal("merged2", Assert.Single(events.OfType<BranchHeadRecorded>()).Commit); // what the check and the review saw
+        Assert.Equal(["galley/T-001-prev"], pushes.Pushed); // the pull request gets the merge of the base
+        Assert.Single(events.OfType<BranchPushed>());
+
+        // The run's summary carries it, so a merge can be held to it.
+        var projection = new RunsProjection();
+        long sequence = 0;
+        foreach (var e in events)
+        {
+            projection.Apply(new StoredEvent(++sequence, e));
+        }
+
+        var run = projection.Runs.Single();
+        Assert.Equal((null, "merged2"), (run.Commit, run.Head));
+
+        // A round that moves nothing (no base merge, nothing changed) records the head too and pushes nothing new.
+        pushes.Pushed.Clear();
+        _workspaces.HeadAfterBaseMerge = null;
+        var quiet = (await coordinator.RunAsync(Ticket, Settings with { Continue = Round2(existing, push: true) }).ToListAsync()).Select(s => s.Event).ToList();
+        Assert.Equal("merged2", Assert.Single(quiet.OfType<BranchHeadRecorded>()).Commit);
+        Assert.Empty(pushes.Pushed);
+    }
+
+    [Fact]
     public async Task A_later_round_continues_in_the_same_worktree_with_the_owners_note()
     {
         var existing = Directory.CreateTempSubdirectory("galley-round").FullName;
@@ -691,9 +729,16 @@ public sealed class RunCoordinatorTests
         public List<string> MergedBaseBranches { get; } = [];
         public IReadOnlyList<string> NextConflicts { get; set; } = [];
 
+        /// <summary>Where the branch stands; a merge of the base moves it to <see cref="HeadAfterBaseMerge"/> when that is set.</summary>
+        public string? Head { get; set; }
+        public string? HeadAfterBaseMerge { get; set; }
+
+        public Task<string?> HeadAsync(RunWorkspace workspace) => Task.FromResult(Head);
+
         public Task<IReadOnlyList<string>> MergeBaseBranchAsync(RunWorkspace workspace, string baseBranch, CancellationToken cancellationToken = default)
         {
             MergedBaseBranches.Add(baseBranch);
+            Head = HeadAfterBaseMerge ?? Head;
             return Task.FromResult(NextConflicts);
         }
     }

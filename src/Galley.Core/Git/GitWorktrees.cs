@@ -44,6 +44,17 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
         return new RunWorkspace(root, path, branch, baseName, baseCommit, await BranchNameAsync(root, baseRef));
     }
 
+    public async Task<string?> HeadAsync(RunWorkspace workspace)
+    {
+        if (!Directory.Exists(workspace.Path))
+        {
+            return null;
+        }
+
+        var (exitCode, head, _) = await GitCli.TryRunAsync(workspace.Path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
+        return exitCode == 0 && head.Trim().Length > 0 ? head.Trim() : null;
+    }
+
     public async Task<CommitInfo?> CommitAllAsync(RunWorkspace workspace, string message, CancellationToken cancellationToken = default)
     {
         var conflicted = await UnmergedFilesAsync(workspace.Path);

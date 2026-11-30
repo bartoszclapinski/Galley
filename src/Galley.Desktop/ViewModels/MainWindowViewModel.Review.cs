@@ -319,12 +319,60 @@ public sealed partial class MainWindowViewModel
         });
 
     /// <summary>A failed check never stops the owner, but merging over it always takes a confirmation.</summary>
+    /// <summary>For tests: where a run's branch stands locally (default: git), for merging runs that recorded no head.</summary>
+    public Func<RunSummary, Task<string?>>? ReadBranchHead { get; set; }
+
+    private static async Task<string?> DefaultBranchHeadAsync(RunSummary run)
+    {
+        if (run is not { RepositoryRoot: { } root, Branch: { } branch } || !Directory.Exists(root))
+        {
+            return null;
+        }
+
+        var (exitCode, head, _) = await GitCli.TryRunAsync(root, "rev-parse", "--verify", "--quiet", $"refs/heads/{branch}^{{commit}}");
+        return exitCode == 0 && head.Trim().Length > 0 ? head.Trim() : null;
+    }
+
+    /// <summary>
+    /// The protected files this merge would change, read now and for this very run. The list on screen may be
+    /// empty because it is still loading or could not be read, and "not read" must never pass for "none".
+    /// </summary>
+    /// <returns>Null when the changed files cannot be read.</returns>
+    private async Task<IReadOnlyList<string>?> ReadProtectedChangesAsync()
+    {
+        if (Ticket?.LatestRun is not { RepositoryRoot: not null, Branch: not null, BaseCommit: not null } run)
+        {
+            return null;
+        }
+
+        try
+        {
+            var (_, files) = await ReadChanges(run);
+            return ProtectedPaths.Changed(files.Select(f => f.Path), SelectedProject?.Config?.Protected);
+        }
+        catch (Exception e) when (e is GitException or IOException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
     [RelayCommand]
-    private Task Merge() => RequestAsync(() => CanMerge, _config.Confirm.Merge || CheckFailed || HasProtectedChanges,
+    private async Task Merge()
+    {
+        if (!CanMerge)
+        {
+            return;
+        }
+
+        var touched = await ReadProtectedChangesAsync();
+        var unread = touched is null;
+        var named = touched is { Count: > 0 } ? string.Join(", ", touched) : null;
+        await RequestAsync(() => CanMerge, _config.Confirm.Merge || CheckFailed || unread || named is not null,
         () => (CheckFailed ? $"The check {LatestCheck!.Command} FAILED. " : "")
             + (IsEvaluable && _evaluations.Latest(SelectedProject!.Path, Ticket!.TicketId) is not { Finished: not null }
                 ? "This instructions change was not tried on earlier tickets (Evaluate). " : "")
-            + (HasProtectedChanges ? $"This changes protected files ({ProtectedText}): make sure the ticket asked for that. " : "")
+            + (unread ? "The changed files could not be read, so Galley cannot tell whether protected files are among them: look at the pull request first. " : "")
+            + (named is not null ? $"This changes protected files ({named}): make sure the ticket asked for that. " : "")
             + $"Merge pull request #{Ticket?.PullRequestNumber} into {Ticket?.LatestRun?.BaseBranch ?? "the base branch"} ({MergeMethod})? {ChangesSummary}. {AfterMergeWarning}This cannot be undone.",
         async () =>
         {
@@ -332,6 +380,7 @@ public sealed partial class MainWindowViewModel
             await _review.MergeAsync(Ticket!, MergeMethod, note: note);
             StatusText = $"Merged {Ticket?.TicketId}.";
         });
+    }
 
     private static string Join(string first, string? second) => second is null ? first : $"{first} {second}";
 

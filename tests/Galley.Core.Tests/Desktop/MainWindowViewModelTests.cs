@@ -52,7 +52,13 @@ public sealed class MainWindowViewModelTests : IDisposable
             launcher: _launcher,
             pullRequests: _github,
             openUrl: _opened.Add,
-            openWith: (editor, path) => _edited.Add((editor, path)));
+            openWith: (editor, path) => _edited.Add((editor, path)))
+        {
+            // These tests have no git repositories: a run's branch stands somewhere, and it changed nothing protected,
+            // unless a test says otherwise.
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
+        };
         await vm.RefreshAsync();
         return vm;
     }
@@ -1878,7 +1884,11 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Tickets(Api, "T-1");
         await new GalleyConfig { Confirm = new ConfirmSettings { Merge = false, Drop = false } }.WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
-            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add);
+            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
+        {
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
+        };
         await vm.RefreshAsync();
         vm.SelectedProject = vm.Projects[0];
 
@@ -2094,13 +2104,51 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     }
 
     [Fact]
+    public async Task Merge_asks_when_the_changed_files_cannot_be_read_and_names_protected_files_it_read_itself()
+    {
+        Finished(pullRequest: 5);
+        Tickets(Api, "T-1");
+        await new GalleyConfig { Confirm = new ConfirmSettings { Merge = false } }
+            .WithProject(new ProjectConfig { Path = Api, Protected = ["tests/conftest.py"] }).SaveAsync(ConfigPath);
+        var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
+            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
+        {
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadChanges = _ => throw new GitException("fatal: bad revision 'origin/main...galley/r1'"),
+        };
+        await vm.RefreshAsync();
+        vm.SelectedProject = vm.Projects[0];
+
+        // The changes cannot be read: that is not "nothing protected". Asked although merge confirmations are off.
+        Assert.False(vm.HasProtectedChanges); // what the screen holds says nothing
+        await vm.MergeCommand.ExecuteAsync(null);
+        Assert.Contains("could not be read", vm.ConfirmText);
+        Assert.Empty(_github.Merged);
+        vm.CancelConfirmCommand.Execute(null);
+
+        // Readable now, and a protected file is among them: named from this read, not from the list on screen.
+        vm.ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [new FileChange("tests/conftest.py", 1, 1), new FileChange("calc.py", 2, 0)]));
+        await vm.MergeCommand.ExecuteAsync(null);
+        Assert.Contains("changes protected files (tests/conftest.py)", vm.ConfirmText);
+        Assert.Empty(_github.Merged);
+
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.Single(_github.Merged);
+        Assert.Equal("h3ad", _github.MergedHead); // held to the commit that was judged
+    }
+
+    [Fact]
     public async Task Confirmations_follow_the_settings()
     {
         Finished(pullRequest: 5);
         Tickets(Api, "T-1");
         await new GalleyConfig { Confirm = new ConfirmSettings { Merge = false } }.WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
-            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add);
+            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
+        {
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
+        };
         await vm.RefreshAsync();
         vm.SelectedProject = vm.Projects[0];
 
@@ -2475,7 +2523,11 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Tickets(Api, "T-1");
         await new GalleyConfig { Confirm = new ConfirmSettings { Merge = false } }.WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
-            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add);
+            path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
+        {
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
+        };
         await vm.RefreshAsync();
         vm.SelectedProject = vm.Projects[0];
 
@@ -2556,9 +2608,13 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
 
         public Task<PullRequestStatus> StatusAsync(string repositoryRoot, int number) => Task.FromResult(Status);
 
+        /// <summary>The commit the last merge was held to.</summary>
+        public string? MergedHead { get; private set; }
+
         public Task<string?> MergeAsync(string repositoryRoot, int number, string method, string? headCommit = null)
         {
             Merged.Add((number, method));
+            MergedHead = headCommit;
             return Task.FromResult<string?>("m3rge");
         }
 

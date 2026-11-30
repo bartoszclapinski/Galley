@@ -24,6 +24,12 @@ public sealed record RunSummary
     public string? Branch { get; init; }
     public string? WorktreePath { get; init; }
     public string? Commit { get; init; }
+
+    /// <summary>
+    /// The commit the run's branch stood at when the run ended: what was checked and reviewed. Set also when the
+    /// run committed nothing itself (<see cref="Commit"/> is then null). Null for runs recorded before this was kept.
+    /// </summary>
+    public string? Head { get; init; }
     public int FilesChanged { get; init; }
     public int Insertions { get; init; }
     public int Deletions { get; init; }
@@ -210,9 +216,11 @@ public sealed class RunsProjection
                     : [.. run.DismissedFindings.Where(f => f != d.Finding)],
             },
             AgentSessionStarted s => run with { Model = s.Model ?? run.Model, AgentVersion = s.AgentVersion ?? run.AgentVersion, SessionId = s.SessionId.Length > 0 ? s.SessionId : run.SessionId },
+            BranchHeadRecorded h => run with { Head = h.Commit },
             ChangesCommitted c => run with
             {
                 Commit = c.Commit,
+                Head = c.Commit,
                 FilesChanged = c.FilesChanged,
                 Insertions = c.Insertions,
                 Deletions = c.Deletions,

@@ -67,7 +67,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _voice = voice;
         _launcher = launcher ?? new ProcessRunLauncher();
         _pullRequests = pullRequests ?? new GitHubPullRequests();
-        _review = new ReviewActions(eventLog, _pullRequests);
+        _review = new ReviewActions(eventLog, _pullRequests, run => ReadBranchHead is { } read ? read(run) : DefaultBranchHeadAsync(run));
         _openUrl = openUrl ?? (url => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }));
         _eventLog = eventLog;
         _configPath = configPath;

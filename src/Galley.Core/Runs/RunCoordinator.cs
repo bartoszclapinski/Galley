@@ -297,6 +297,8 @@ public sealed class RunCoordinator(
             yield break;
         }
 
+        // Where the branch stands before this round touches it: a clean merge of the base moves it without Galley committing anything.
+        var headBefore = resume is null ? null : await workspaces.HeadAsync(workspace);
         IReadOnlyList<string> conflicts = [];
         if (resume is { MergeBaseBranch: true } && workspace.BaseBranch is { } baseBranch)
         {
@@ -443,8 +445,17 @@ public sealed class RunCoordinator(
                 };
             }
 
-            // A branch with an open pull request gets the new round pushed, so the PR shows it.
-            if (commit is not null && resume is { PushWhenDone: true } && pullRequests is not null)
+            // What the check and the reviewer are about to look at, also when Galley committed nothing: a merge is held to it.
+            var head = commit?.Commit ?? await workspaces.HeadAsync(workspace);
+            if (commit is null && head is not null)
+            {
+                yield return await RecordAsync(new BranchHeadRecorded { RunId = runId, Branch = workspace.Branch, Commit = head });
+            }
+
+            // A branch with an open pull request gets the new round pushed, so the PR shows it: what Galley committed,
+            // and equally a merge of the base that git committed by itself.
+            var moved = commit is not null || head is not null && headBefore is not null && head != headBefore;
+            if (moved && resume is { PushWhenDone: true } && pullRequests is not null)
             {
                 string? pushed = null, pushError = null;
                 try

@@ -12,8 +12,24 @@ namespace Galley.Core.Review;
 /// already did on GitHub, or carries out a request of the Assistant that he approved or delegated (a merge
 /// then only past <see cref="MergeGate"/>).
 /// </summary>
-public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests)
+/// <param name="branchHead">
+/// Where a run's branch stands locally, for runs recorded before a run's head was kept (default: asks git).
+/// </param>
+public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests, Func<RunSummary, Task<string?>>? branchHead = null)
 {
+    private readonly Func<RunSummary, Task<string?>> _branchHead = branchHead ?? LocalBranchHeadAsync;
+
+    private static async Task<string?> LocalBranchHeadAsync(RunSummary run)
+    {
+        if (run is not { RepositoryRoot: { } root, Branch: { } branch } || !Directory.Exists(root))
+        {
+            return null;
+        }
+
+        var (exitCode, head, _) = await GitCli.TryRunAsync(root, "rev-parse", "--verify", "--quiet", $"refs/heads/{branch}^{{commit}}");
+        return exitCode == 0 && head.Trim().Length > 0 ? head.Trim() : null;
+    }
+
     /// <summary>
     /// Pushes the ticket's branch and opens a pull request against the branch the run started from, or against
     /// the repository's default branch when that branch is gone from GitHub (it was merged and deleted there).
@@ -50,7 +66,13 @@ public sealed class ReviewActions(IEventLog eventLog, IPullRequests pullRequests
     {
         var run = LatestFinishedRun(item);
         var number = item.PullRequestNumber ?? throw new InvalidOperationException($"{item.TicketId} has no pull request to merge.");
-        var mergeCommit = await pullRequests.MergeAsync(run.RepositoryRoot!, number, method, run.Commit); // what was judged, not whatever is on the branch now
+        // What was judged, not whatever is on the branch now. A round that committed nothing still has a head; a run
+        // from before heads were kept falls back to the local branch (what its check and review saw). Without any of
+        // them there is nothing to hold the merge to, and an unpinned merge is not done.
+        var judged = run.Head ?? run.Commit ?? await _branchHead(run)
+            ?? throw new InvalidOperationException(
+                $"Galley cannot tell which commit of {item.TicketId} was checked and reviewed (its branch is not in the project folder any more), so it does not merge it. Merge the pull request on GitHub yourself, or send the ticket back for one more round.");
+        var mergeCommit = await pullRequests.MergeAsync(run.RepositoryRoot!, number, method, judged);
         await GitChanges.FetchBaseAsync(run.RepositoryRoot!, run.BaseBranch); // the base just moved: the other tickets are compared with the new one
         await eventLog.AppendAsync(new TicketDecided
         {
