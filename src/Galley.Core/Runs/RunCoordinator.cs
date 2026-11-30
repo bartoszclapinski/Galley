@@ -4,6 +4,7 @@ using Galley.Core.Agents;
 using Galley.Core.Events;
 using Galley.Core.Git;
 using Galley.Core.Review;
+using Galley.Core.Skills;
 using Galley.Core.Tickets;
 
 namespace Galley.Core.Runs;
@@ -62,6 +63,9 @@ public sealed record RunSettings
 
     /// <summary>The agent profile the run is started with; its instruction goes into the prompt.</summary>
     public Projects.AgentProfile? Profile { get; init; }
+
+    /// <summary>The profile's skills: copied into the worktree while the agent works.</summary>
+    public IReadOnlyList<Skill> Skills { get; init; } = [];
 
     /// <summary>Marks the run as part of an evaluation (see <see cref="RunStarted.EvaluationId"/>).</summary>
     public string? EvaluationId { get; init; }
@@ -136,6 +140,7 @@ public sealed class RunCoordinator(
         public string? RunId;
         public RunWorkspace? Workspace;
         public bool Finished;
+        public bool HasSkills;
     }
 
     /// <summary>
@@ -192,6 +197,11 @@ public sealed class RunCoordinator(
         {
             try
             {
+                if (progress.HasSkills)
+                {
+                    RunSkills.Remove(workspace.Path);
+                }
+
                 if (await workspaces.CommitAllAsync(workspace, CommitMessage(ticket, runId, RunOutcome.Failed, settings.Continue), CancellationToken.None) is { } commit)
                 {
                     events.Add(await RecordAsync(new ChangesCommitted
@@ -254,8 +264,22 @@ public sealed class RunCoordinator(
         var (instructions, instructionsVersion) = settings.InstructionsOverride is { } overridden
             ? (overridden, ProjectInstructions.VersionOf(overridden))
             : ProjectInstructions.Read(workspace.Path);
+        // Put in before anything else happens in the worktree. A copy that fails ends the run as failed.
+        IReadOnlyList<SkillGiven> skills = [];
+        string? skillsError = null;
+        try
+        {
+            skills = RunSkills.Put(workspace.Path, settings.Skills);
+            progress.HasSkills = skills.Count > 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            skillsError = $"The profile's skills could not be put in the worktree: {e.Message}";
+        }
+
         yield return await RecordAsync(new WorktreeCreated
         {
+            Skills = skills,
             InstructionsVersion = instructionsVersion,
             RunId = runId,
             RepositoryRoot = workspace.RepositoryRoot,
@@ -266,6 +290,12 @@ public sealed class RunCoordinator(
             BaseBranch = workspace.BaseBranch,
             Reused = resume is not null,
         });
+
+        if (skillsError is not null)
+        {
+            yield return await RecordAsync(new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = skillsError });
+            yield break;
+        }
 
         IReadOnlyList<string> conflicts = [];
         if (resume is { MergeBaseBranch: true } && workspace.BaseBranch is { } baseBranch)
@@ -282,6 +312,11 @@ public sealed class RunCoordinator(
 
             if (mergeError is not null)
             {
+                if (progress.HasSkills)
+                {
+                    RunSkills.Remove(workspace.Path);
+                }
+
                 yield return await RecordAsync(new RunFinished { RunId = runId, Outcome = RunOutcome.Failed, Error = mergeError });
                 yield break;
             }
@@ -306,7 +341,7 @@ public sealed class RunCoordinator(
             var request = new AgentRunRequest
             {
                 RunId = runId,
-                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions, ProjectMap.Read(workspace.RepositoryRoot), settings.Profile?.Instruction),
+                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions, ProjectMap.Read(workspace.RepositoryRoot), settings.Profile?.Instruction, settings.Skills),
                 WorkingDirectory = workspace.Path,
                 Model = settings.Model,
                 MaxBudgetUsd = settings.MaxBudgetUsd,
@@ -369,6 +404,11 @@ public sealed class RunCoordinator(
             // The time limit is for the agent: from here on only a stop request can interrupt (the check has its own timeout).
             var agentStopped = stop.IsCancellationRequested;
             timeLimit.CancelAfter(Timeout.InfiniteTimeSpan);
+
+            if (progress.HasSkills)
+            {
+                RunSkills.Remove(workspace.Path); // before the commit, the check and the review: they are no part of the work
+            }
 
             CommitInfo? commit = null;
             string? commitError = null;
@@ -491,7 +531,8 @@ public sealed class RunCoordinator(
     }
 
     public static string BuildPrompt(
-        Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null, string? instructions = null, string? map = null, string? profileInstruction = null)
+        Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null, string? instructions = null, string? map = null, string? profileInstruction = null,
+        IReadOnlyList<Skill>? skills = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are working on ticket {ticket.Id}: {ticket.Title}")
@@ -513,6 +554,8 @@ public sealed class RunCoordinator(
                 .AppendLine("The owner's instructions for how you work on this ticket (where they differ from the project's, the project's hold):")
                 .AppendLine(profileInstruction.Trim());
         }
+
+        RunSkills.AppendTo(prompt, skills ?? []);
 
         if (resume is { Resume: true })
         {

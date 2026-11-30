@@ -149,7 +149,7 @@ public sealed class GalleyState
             text.AppendLine("Agent profiles (pick one by name when you start a run or plan a ticket):");
             foreach (var p in Config.Profiles)
             {
-                text.AppendLine($"  - {p.Name}: {p.Agent}{(p.Model is null ? "" : " " + p.Model)}{(p.BudgetUsd is { } usd ? Invariant($", ${usd:0.00} per run") : "")}{(string.IsNullOrWhiteSpace(p.UseFor) ? "" : $"; for: {p.UseFor.Trim().ReplaceLineEndings(" ")}")}");
+                text.AppendLine($"  - {p.Name}: {p.Agent}{(p.Model is null ? "" : " " + p.Model)}{(p.BudgetUsd is { } usd ? Invariant($", ${usd:0.00} per run") : "")}{(p.Skills.Count == 0 ? "" : $"; skills: {string.Join(", ", p.Skills)}")}{(string.IsNullOrWhiteSpace(p.UseFor) ? "" : $"; for: {p.UseFor.Trim().ReplaceLineEndings(" ")}")}");
             }
         }
 

@@ -5,12 +5,15 @@ using CommunityToolkit.Mvvm.Input;
 using Galley.Core.Agents;
 using Galley.Core.Events;
 using Galley.Core.Projects;
+using Galley.Core.Skills;
 
 namespace Galley.Desktop.ViewModels;
 
 /// <summary>One agent profile on the Agents screen, with how its runs went (all projects, last 30 days).</summary>
-public sealed record ProfileCardViewModel(AgentProfile Profile, string Record)
+public sealed record ProfileCardViewModel(AgentProfile Profile, string Record, string SkillsText = "", string SkillsMissing = "")
 {
+    public bool HasSkills => SkillsText.Length > 0;
+    public bool HasSkillsMissing => SkillsMissing.Length > 0;
     public string Name => Profile.Name;
     public string UseFor => Profile.UseFor ?? "";
     public bool HasUseFor => UseFor.Length > 0;
@@ -25,6 +28,22 @@ public sealed record ProfileCardViewModel(AgentProfile Profile, string Record)
         Profile.BudgetUsd is { } budget ? "$" + budget.ToString("0.00", CultureInfo.InvariantCulture) + " per run" : "no limit of its own",
         string.IsNullOrWhiteSpace(Profile.Instruction) ? "no instruction" : "with an instruction",
     });
+}
+
+/// <summary>A skill in the profile form, to tick or not.</summary>
+public sealed partial class SkillChoiceViewModel(string name, string description, string problem) : ObservableObject
+{
+    public string Name => name;
+    public string Description => description;
+    public string Problem => problem;
+    public bool HasProblem => problem.Length > 0;
+
+    /// <summary>One with a problem cannot be given to a profile, only taken from it.</summary>
+    public bool CanChange => !HasProblem || IsChecked;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChange))]
+    public partial bool IsChecked { get; set; }
 }
 
 /// <summary>
@@ -103,6 +122,7 @@ public sealed partial class MainWindowViewModel
 
     private void RefreshProfileCards()
     {
+        var skills = SkillLibrary.Load(GalleyHome);
         var since = _now().AddDays(-RecordDays);
         var cards = _config.Profiles.Select(profile =>
         {
@@ -113,7 +133,7 @@ public sealed partial class MainWindowViewModel
                 $"{runs.Count} run{(runs.Count == 1 ? "" : "s")}",
                 first.Count == 0 ? null : Percent(first.Count(r => r.Decision!.Decision == TicketDecision.Merged), first.Count) + " accepted 1st round",
                 "avg " + Average(runs.Select(r => (r.CostUsd, r.Tokens))),
-            }.Where(s => s is not null)));
+            }.Where(s => s is not null)), SkillsText(profile, runs), MissingText(SkillLibrary.Pick(skills, profile.Skills).Missing));
         }).ToList();
         if (!ProfileCards.SequenceEqual(cards))
         {
@@ -122,6 +142,60 @@ public sealed partial class MainWindowViewModel
             {
                 ProfileCards.Add(card);
             }
+        }
+    }
+
+    /// <summary>The profile's skills, each with how many of the runs that got it opened it: one nobody opens does nothing.</summary>
+    private static string SkillsText(AgentProfile profile, IReadOnlyList<Galley.Core.Runs.RunSummary> runs) => string.Join(" · ", profile.Skills.Select(name =>
+    {
+        var got = runs.Where(r => r.Skills.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase))).ToList();
+        return got.Count == 0 ? name : $"{name} (opened in {got.Count(r => r.SkillsOpened.Contains(name, StringComparer.OrdinalIgnoreCase))} of {got.Count})";
+    }));
+
+    private static string MissingText(IReadOnlyList<string> missing) =>
+        missing.Count == 0 ? "" : $"Runs go without: {string.Join(", ", missing)} (not in the skills folder, or has a problem)";
+
+    private string GalleyHome => Path.GetDirectoryName(Path.GetFullPath(_configPath))!;
+
+    /// <summary>The skills to choose from in the form.</summary>
+    public ObservableCollection<SkillChoiceViewModel> SkillChoices { get; } = [];
+
+    public bool HasSkillChoices => SkillChoices.Count > 0;
+
+    private void FillSkillChoices(IReadOnlyCollection<string> picked)
+    {
+        var skills = SkillLibrary.Load(GalleyHome);
+        SkillChoices.Clear();
+        foreach (var skill in skills)
+        {
+            SkillChoices.Add(new SkillChoiceViewModel(skill.Name, skill.Description, skill.Problem ?? "") { IsChecked = picked.Contains(skill.Name, StringComparer.OrdinalIgnoreCase) });
+        }
+
+        // One the profile names and the folder has not: shown, so that saving the form does not drop it unnoticed.
+        foreach (var gone in picked.Where(name => !skills.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase))))
+        {
+            SkillChoices.Add(new SkillChoiceViewModel(gone, "", "not in the skills folder") { IsChecked = true });
+        }
+
+        OnPropertyChanged(nameof(HasSkillChoices));
+    }
+
+    /// <summary>The folder was changed while the form was open.</summary>
+    [RelayCommand]
+    private void ReloadSkills() => FillSkillChoices(PickedSkills());
+
+    private List<string> PickedSkills() => SkillChoices.Where(s => s.IsChecked).Select(s => s.Name).ToList();
+
+    [RelayCommand]
+    private void OpenSkillsFolder()
+    {
+        try
+        {
+            _openUrl(Directory.CreateDirectory(SkillLibrary.FolderFor(GalleyHome)).FullName);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            StatusText = $"The skills folder could not be opened: {e.Message}";
         }
     }
 
@@ -172,6 +246,7 @@ public sealed partial class MainWindowViewModel
         ProfileModel = profile?.Model ?? "";
         ProfileBudget = profile?.BudgetUsd?.ToString("0.00", CultureInfo.InvariantCulture) ?? "";
         HasProfileBudget = profile?.BudgetUsd is not null;
+        FillSkillChoices(profile?.Skills ?? []);
         (ProfileError, IsDeletingProfile, IsEditingProfile) = ("", false, true);
         OnPropertyChanged(nameof(ProfileFormTitle));
         OnPropertyChanged(nameof(CanDeleteProfile));
@@ -203,6 +278,7 @@ public sealed partial class MainWindowViewModel
             {
                 Name = name, UseFor = Trimmed(ProfileUseFor), Instruction = Trimmed(ProfileInstruction),
                 Agent = ProfileAgent, Model = Trimmed(ProfileModel), BudgetUsd = HasProfileBudget ? budget : null,
+                Skills = PickedSkills(),
             };
             await ChangeProfilesAsync(profiles =>
             {

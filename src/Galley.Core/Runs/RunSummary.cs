@@ -63,6 +63,11 @@ public sealed record RunSummary
 
     /// <summary>The agent profile the run was started with, if any.</summary>
     public string? Profile { get; init; }
+
+    /// <summary>The skills the agent got, and the names of those whose file it opened.</summary>
+    public IReadOnlyList<SkillGiven> Skills { get; init; } = [];
+    public IReadOnlyList<string> SkillsOpened { get; init; } = [];
+
     public string? ContinuesRunId { get; init; }
     public string? BaseRef { get; init; }
     public string? BaseCommit { get; init; }
@@ -185,6 +190,7 @@ public sealed class RunsProjection
                 BaseCommit = w.BaseCommit,
                 BaseBranch = w.BaseBranch,
                 InstructionsVersion = w.InstructionsVersion,
+                Skills = w.Skills,
             },
             BaseBranchMerged m => run with { BaseMergeConflicts = m.Conflicts },
             WorkspaceRemoved => run with { WorktreePath = null, WorktreeRemoved = true },
@@ -211,7 +217,13 @@ public sealed class RunsProjection
                 Insertions = c.Insertions,
                 Deletions = c.Deletions,
             },
-            ToolCall => run with { ToolCalls = run.ToolCalls + 1 },
+            ToolCall t => run with
+            {
+                ToolCalls = run.ToolCalls + 1,
+                SkillsOpened = run.Skills.Where(s => !run.SkillsOpened.Contains(s.Name) && Skills.RunSkills.Opens(t.InputJson, s.Name)).Select(s => s.Name).ToList() is { Count: > 0 } opened
+                    ? [.. run.SkillsOpened, .. opened]
+                    : run.SkillsOpened,
+            },
             ToolResult { IsError: true } r => run with
             {
                 ToolErrorCount = run.ToolErrorCount + 1,

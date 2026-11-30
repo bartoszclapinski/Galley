@@ -125,6 +125,16 @@ public sealed record AgentProfile
     /// <summary>What a run may spend, in USD; null = as without a profile.</summary>
     public decimal? BudgetUsd { get; init; }
 
+    /// <summary>The skills its runs get, by name (see <see cref="Galley.Core.Skills.SkillLibrary"/>).</summary>
+    public IReadOnlyList<string> Skills { get; init; } = [];
+
+    // By content, the list too: the config is read again and again, and an unchanged profile is the same profile.
+    public bool Equals(AgentProfile? other) => other is not null
+        && (Name, UseFor, Agent, Model, Instruction, BudgetUsd) == (other.Name, other.UseFor, other.Agent, other.Model, other.Instruction, other.BudgetUsd)
+        && Skills.SequenceEqual(other.Skills);
+
+    public override int GetHashCode() => HashCode.Combine(Name, UseFor, Agent, Model, Instruction, BudgetUsd, Skills.Count);
+
     /// <summary>The model to use on <paramref name="agent"/>: another agent's model means nothing to it.</summary>
     public string? ModelFor(string agent) => agent == Agent ? Model : null;
 }

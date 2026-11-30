@@ -109,7 +109,13 @@ public sealed record WorktreeCreated : RunEvent
 
     /// <summary>Version (content hash) of the project's .galley/instructions.md the agent got; null = none.</summary>
     public string? InstructionsVersion { get; init; }
+
+    /// <summary>The skills the agent got (its profile's), as they were then.</summary>
+    public IReadOnlyList<SkillGiven> Skills { get; init; } = [];
 }
+
+/// <summary>A skill an agent got, with its version (a hash of its files).</summary>
+public sealed record SkillGiven(string Name, string Version);
 
 /// <summary>The agent process is up and reported its session details.</summary>
 public sealed record AgentSessionStarted : RunEvent

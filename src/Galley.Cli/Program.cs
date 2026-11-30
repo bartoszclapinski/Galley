@@ -77,7 +77,7 @@ if (args.Length < 2 || args[0] != "run")
                             holding it back from other runs; without a daily budget, nothing limits it
           --base <ref>      where run branches start (default: the project's base branch as it is on origin now,
                             see "base_branch" in projects.json; without an origin, the current HEAD)
-          --profile <name>  an agent profile (Agents screen): its agent, model, budget and instruction; --model and
+          --profile <name>  an agent profile (Agents screen): its agent, model, budget, instruction and skills; --model and
                             --budget still win, and --agent replaces both its agent and its model. A later round keeps the profile of the round it continues;
                             "none" starts it without one
           --agent <name>    claude-code or cursor (default: the project's agent, else claude-code)
@@ -209,6 +209,13 @@ if (profile is null && options.Profile is null && previousProfile is not null)
     Console.Error.WriteLine($"note: the profile '{previousProfile}' of the earlier round is gone; this round goes on without it.");
 }
 
+// A skill that is gone does not stop the work; the log records the ones the agent really got.
+var (skills, missingSkills) = Galley.Core.Skills.SkillLibrary.Pick(Galley.Core.Skills.SkillLibrary.Load(GalleyPaths.Home), profile?.Skills ?? []);
+if (missingSkills.Count > 0)
+{
+    Console.Error.WriteLine($"note: the run goes without skills the profile '{profile!.Name}' names but the skills folder does not have (or cannot use): {string.Join(", ", missingSkills)}");
+}
+
 // A later round keeps the agent of the round it continues, unless told otherwise.
 var agent = options.Agent ?? (options.Profile is null ? previousAgent : null) ?? profile?.Agent ?? previousAgent ?? project?.Agent ?? AgentNames.ClaudeCode;
 if (resume is { SessionId: not null } && agent != previousAgent)
@@ -320,6 +327,7 @@ var settings = new RunSettings
     BranchPattern = project?.BranchPattern,
     Model = model,
     Profile = profile,
+    Skills = skills,
     MaxBudgetUsd = runBudget,
     OpenBudget = openBudget,
     Continue = resume,

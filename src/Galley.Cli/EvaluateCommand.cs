@@ -158,6 +158,7 @@ public static class EvaluateCommand
                 GalleyPaths.Home,
                 reviewer: AgentFactory.Create(reviewAgent, config, []));
             var minutes = project?.TimeLimitMinutes ?? AgentNames.DefaultTimeLimitMinutes(agent);
+            var profile = config.FindProfile(original.Profile); // as the original had it, or the two could not be compared
             var settings = new RunSettings
             {
                 WorkingDirectory = projectPath,
@@ -168,6 +169,8 @@ public static class EvaluateCommand
                 ReviewModel = IntentReview.ReviewerModel(original.RequestedModel, project?.ReviewModel, reviewAgent),
                 TimeLimit = minutes is { } m ? TimeSpan.FromMinutes(m) : null,
                 InstructionsOverride = instructions,
+                Profile = profile,
+                Skills = Galley.Core.Skills.SkillLibrary.Pick(Galley.Core.Skills.SkillLibrary.Load(GalleyPaths.Home), profile?.Skills ?? []).Found,
                 EvaluationId = started.RunId,
             };
 

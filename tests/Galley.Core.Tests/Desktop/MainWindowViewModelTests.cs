@@ -105,6 +105,49 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.False(vm.HasProfiles);
     }
 
+    [Fact]
+    public async Task Skills_are_ticked_in_the_profile_and_its_card_says_which_were_opened_and_which_are_missing()
+    {
+        var skills = Path.Combine(_dir, "skills");
+        Directory.CreateDirectory(Path.Combine(skills, "tdd"));
+        File.WriteAllText(Path.Combine(skills, "tdd", "SKILL.md"), "---\nname: tdd\ndescription: For changes of behavior\n---\nTest first.");
+        Directory.CreateDirectory(Path.Combine(skills, "empty"));
+        var vm = await CreateAsync(Api);
+        vm.NewProfileCommand.Execute(null);
+        Assert.Equal([("empty", false), ("tdd", true)], vm.SkillChoices.Select(s => (s.Name, s.CanChange)));
+
+        vm.ProfileName = "Careful";
+        vm.SkillChoices[1].IsChecked = true;
+        vm.ReloadSkillsCommand.Execute(null); // keeps the ticks
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Equal(["tdd"], Assert.Single((await GalleyConfig.LoadAsync(ConfigPath)).Profiles).Skills);
+        Assert.Equal(("tdd", ""), (vm.ProfileCards[0].SkillsText, vm.ProfileCards[0].SkillsMissing));
+        var card = vm.ProfileCards[0];
+
+        foreach (var (run, file) in new[] { ("r1", @".galley-skills\\tdd\\SKILL.md"), ("r2", "calc.py") })
+        {
+            _log.Add(new RunStarted { RunId = run, OccurredAt = _now, TicketId = "T-1", TicketTitle = "t", Agent = "claude-code", WorkingDirectory = Api, Profile = "Careful" });
+            _log.Add(new WorktreeCreated { RunId = run, OccurredAt = _now, RepositoryRoot = Api, Path = "w", Branch = "b", BaseRef = "main", BaseCommit = "c", Skills = [new("tdd", "v1")] });
+            _log.Add(new ToolCall { RunId = run, OccurredAt = _now, ToolCallId = "1", ToolName = "Read", InputJson = $$"""{"file_path":"C:\\w\\{{file}}"}""" });
+        }
+
+        Directory.Delete(Path.Combine(skills, "tdd"), recursive: true);
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        Assert.Equal("tdd (opened in 1 of 2)", vm.ProfileCards[0].SkillsText);
+        Assert.Contains("Runs go without: tdd", vm.ProfileCards[0].SkillsMissing);
+        vm.EditProfileCommand.Execute(vm.ProfileCards[0]);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Equal(["tdd"], vm.ProfileCards[0].Profile.Skills); // a missing one is dropped only by unticking it
+        vm.OpenSkillsFolderCommand.Execute(null);
+        Assert.Equal(skills, _opened.Last());
+        Assert.NotEqual(card, vm.ProfileCards[0]);
+        var same = vm.ProfileCards[0];
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        Assert.Same(same, vm.ProfileCards[0]); // an unchanged list is not rebuilt under the owner's mouse
+    }
+
     private async Task<MainWindowViewModel> WithProfileAsync(params string[] tickets)
     {
         Tickets(Api, tickets);

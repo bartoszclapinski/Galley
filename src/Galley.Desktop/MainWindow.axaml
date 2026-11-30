@@ -1675,9 +1675,11 @@
                 </Border>
                 <!-- agent profiles: the owner's own, shared by all projects -->
                 <Border DockPanel.Dock="Top" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,12">
-                    <ScrollViewer MaxHeight="430">
+                    <ScrollViewer MaxHeight="620">
                     <StackPanel Spacing="8">
                         <DockPanel>
+                            <Button DockPanel.Dock="Right" Classes="ghost" Content="Skills folder" Command="{Binding OpenSkillsFolderCommand}" Margin="8,0,0,0" IsVisible="{Binding !IsEditingProfile}"
+                                    ToolTip.Tip="Your skills, one folder each with a SKILL.md in it (a description at its top, then the procedure). Tick them in a profile to give them to its runs" />
                             <Button DockPanel.Dock="Right" Classes="send" Content="+ New profile" Command="{Binding NewProfileCommand}" IsVisible="{Binding !IsEditingProfile}" />
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <TextBlock Classes="caps" Text="AGENT PROFILES" VerticalAlignment="Center" />
@@ -1695,6 +1697,8 @@
                                             <StackPanel Spacing="2">
                                                 <TextBlock><Run FontWeight="SemiBold" Text="{Binding Name, Mode=OneWay}" /><Run Text="   " /><Run Foreground="#6B7078" Text="{Binding Settings, Mode=OneWay}" /></TextBlock>
                                                 <TextBlock Classes="muted" FontSize="11.5" Text="{Binding UseFor}" IsVisible="{Binding HasUseFor}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding UseFor}" />
+                                                <TextBlock Classes="muted" FontSize="11.5" IsVisible="{Binding HasSkills}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SkillsText}"><Run Text="skills: " /><Run Text="{Binding SkillsText, Mode=OneWay}" /></TextBlock>
+                                                <TextBlock Foreground="#A32D1F" FontSize="11.5" Text="{Binding SkillsMissing}" IsVisible="{Binding HasSkillsMissing}" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
@@ -1704,7 +1708,7 @@
                         <Border IsVisible="{Binding IsEditingProfile}" Background="#FAFBFC" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="14,12">
                             <StackPanel Spacing="8">
                                 <TextBlock Classes="caps" Text="{Binding ProfileFormTitle}" />
-                                <Grid ColumnDefinitions="90,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+                                <Grid ColumnDefinitions="90,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
                                     <TextBlock Text="Name" VerticalAlignment="Center" />
                                     <TextBox Grid.Column="1" Classes="field" Text="{Binding ProfileName}" PlaceholderText="e.g. Small fixes" MaxWidth="320" HorizontalAlignment="Left" Width="320" />
                                     <TextBlock Grid.Row="1" Text="Use for" VerticalAlignment="Center" />
@@ -1714,8 +1718,26 @@
                                     <TextBlock Grid.Row="3" Text="Instruction" Margin="0,6,0,0" />
                                     <TextBox Grid.Row="3" Grid.Column="1" Classes="note" Text="{Binding ProfileInstruction}" AcceptsReturn="True" TextWrapping="Wrap" Height="110"
                                              PlaceholderText="Added to the prompt of every run with this profile, e.g. write the test first" />
-                                    <CheckBox Grid.Row="4" IsChecked="{Binding HasProfileBudget}" MinWidth="0" Padding="6,0,0,0" Content="Budget $" VerticalAlignment="Center" />
-                                    <TextBox Grid.Row="4" Grid.Column="1" Classes="field" Width="90" HorizontalAlignment="Left" Text="{Binding ProfileBudget}" IsEnabled="{Binding HasProfileBudget}" PlaceholderText="no limit"
+                                    <TextBlock Grid.Row="4" Text="Skills" Margin="0,6,0,0" />
+                                    <StackPanel Grid.Row="4" Grid.Column="1" Spacing="4">
+                                        <ItemsControl ItemsSource="{Binding SkillChoices}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:SkillChoiceViewModel">
+                                                    <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding CanChange}" MinWidth="0" Padding="6,0,0,0" HorizontalAlignment="Left" ToolTip.Tip="{Binding Description}">
+                                                        <TextBlock TextTrimming="CharacterEllipsis"><Run FontWeight="SemiBold" Text="{Binding Name, Mode=OneWay}" /><Run Text="  " /><Run Foreground="#6B7078" Text="{Binding Description, Mode=OneWay}" /><Run Foreground="#A32D1F" Text="{Binding Problem, Mode=OneWay}" /></TextBlock>
+                                                    </CheckBox>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Classes="muted" FontSize="11.5" TextWrapping="Wrap" IsVisible="{Binding !HasSkillChoices}" Margin="0,6,0,0"
+                                                   Text="No skills yet. A skill is a folder with a SKILL.md: put it in the skills folder, then reload." />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Classes="ghost" Content="Skills folder" Command="{Binding OpenSkillsFolderCommand}" />
+                                            <Button Classes="ghost" Content="Reload" Command="{Binding ReloadSkillsCommand}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <CheckBox Grid.Row="5" IsChecked="{Binding HasProfileBudget}" MinWidth="0" Padding="6,0,0,0" Content="Budget $" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="5" Grid.Column="1" Classes="field" Width="90" HorizontalAlignment="Left" Text="{Binding ProfileBudget}" IsEnabled="{Binding HasProfileBudget}" PlaceholderText="no limit"
                                              ToolTip.Tip="What one run with this profile may spend, author and reviewer together. Not ticked: as without a profile" />
                                 </Grid>
                                 <TextBlock Foreground="#A32D1F" Text="{Binding ProfileError}" TextWrapping="Wrap" IsVisible="{Binding ProfileError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
