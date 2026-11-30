@@ -160,7 +160,7 @@ public sealed class OverlapDetector
         }
 
         var mergeBase = await GitCli.RunAsync(worktree, "merge-base", baseRef, "HEAD");
-        var changed = await GitCli.RunAsync(worktree, "diff", "--name-only", "-z", mergeBase);
+        var changed = await GitCli.RunAsync(worktree, "diff", "--name-only", "--no-renames", "-z", mergeBase); // a rename counts as both paths
         var added = await GitCli.RunAsync(worktree, "ls-files", "--others", "--exclude-standard", "-z");
         return changed.Split('\0').Concat(added.Split('\0'))
             .Where(f => f.Length > 0)

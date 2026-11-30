@@ -210,13 +210,10 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
                 info.ArgumentList.Add("mcp__" + server);
             }
 
-            if (request.ReadableDirectories.Count > 0)
-            {
-                foreach (var tool in ReadOnlyTools)
-                {
-                    info.ArgumentList.Add(tool);
-                }
-            }
+            // Read, Grep and Glob are NOT listed here. Allowed by name they would reach every path on the machine;
+            // left out, Claude Code lets them into its working directories only (the session's own folder and the
+            // --add-dir projects above) and, in dontAsk mode, refuses any other path by itself.
+            // Checked live with Claude Code 2.1.326 on 2026-11-30: a project file was read, a file elsewhere was refused.
         }
         else if (!request.ReadOnly && options.AllowedTools.Count > 0)
         {

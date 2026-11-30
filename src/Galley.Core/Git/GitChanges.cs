@@ -9,7 +9,10 @@ public static class GitChanges
     /// <summary>Changed files between the merge base of <paramref name="baseRef"/> and the branch.</summary>
     public static async Task<IReadOnlyList<FileChange>> FilesAsync(string repositoryRoot, string baseRef, string branch)
     {
-        var numstat = await GitCli.RunAsync(repositoryRoot, "diff", "--numstat", "-z", $"{baseRef}...{branch}");
+        // --no-renames: a moved or renamed file is listed as the old path deleted and the new one added. With rename
+        // detection git writes such an entry in another shape (an empty path, then the two names), and a file that
+        // is not in this list is invisible to everything that asks "was a protected file touched?".
+        var numstat = await GitCli.RunAsync(repositoryRoot, "diff", "--numstat", "--no-renames", "-z", $"{baseRef}...{branch}");
         var changes = new List<FileChange>();
         foreach (var entry in numstat.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {

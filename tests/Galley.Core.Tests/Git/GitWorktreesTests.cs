@@ -267,5 +267,28 @@ public sealed class GitWorktreesTests : IAsyncLifetime
         Assert.Equal("galley/r6", (await workspaces.CreateAsync("r6", Repo, null)).Branch);
     }
 
+    [Fact]
+    public async Task A_renamed_file_is_among_the_changed_files_under_both_its_names()
+    {
+        // A protected file moved out of the way: git reports a rename in a shape of its own, and a file that
+        // drops out of this list is invisible to the merge gate, the protected-files warning and the overlap scan.
+        Directory.CreateDirectory(Path.Combine(Repo, "tests"));
+        await File.WriteAllLinesAsync(Path.Combine(Repo, "tests", "conftest.py"), ["import pytest", "", "", "def fixture():", "    return 1"]);
+        await Git(Repo, "add", "--all");
+        await Git(Repo, "commit", "--quiet", "-m", "conftest");
+        var ws = await new GitWorktrees(Worktrees).CreateAsync("r-rename", Repo, baseRef: null);
+
+        await Git(ws.Path, "mv", "tests/conftest.py", "tests/old_conftest.py");
+        await File.AppendAllLinesAsync(Path.Combine(ws.Path, "calc.py"), ["# touched"]);
+        await Git(ws.Path, "add", "--all");
+        await Git(ws.Path, "commit", "--quiet", "-m", "move the fixtures away");
+
+        var files = (await GitChanges.FilesAsync(Repo, "main", ws.Branch)).Select(f => f.Path).Order().ToList();
+
+        Assert.Equal(["calc.py", "tests/conftest.py", "tests/old_conftest.py"], files);
+        Assert.DoesNotContain("", files);
+        Assert.Equal(["tests/conftest.py"], Galley.Core.Review.ProtectedPaths.Changed(files, ["tests/conftest.py"]));
+    }
+
     private static Task<string> Git(string dir, params string[] args) => GitCli.RunAsync(dir, args);
 }

@@ -64,7 +64,12 @@ public sealed class ClaudeCodeAdapterTests
         Assert.Equal([@"F:\Repos\One", @"F:\Repos\Two"], with.Skip(with.IndexOf("--add-dir") + 1).Take(2));
         Assert.StartsWith("--", with[with.IndexOf("--add-dir") + 3]); // the list of directories ends there
         Assert.Equal("dontAsk", with[with.IndexOf("--permission-mode") + 1]);
-        Assert.Equal(["--allowedTools", "mcp__galley", "Read", "Grep", "Glob"], with[^5..]);
+        // Reading is let in by the directories, never by name: "Read" among the allowed tools would open every path on the machine.
+        Assert.Equal(["--allowedTools", "mcp__galley"], with[^2..]);
+        Assert.Equal(1, with.Count(a => a == "Read,Grep,Glob"));
+        Assert.DoesNotContain("Read", with);
+        Assert.DoesNotContain("Grep", with);
+        Assert.DoesNotContain("Glob", with);
         Assert.DoesNotContain("Edit", with);
         Assert.DoesNotContain("Bash(python:*)", with);
     }
