@@ -1,8 +1,8 @@
-# Lokalna dokumentacja i materiały projektowe (nie trafiają do repo)
+# Local documentation and design materials (kept out of the repo)
 .ai/
 CLAUDE.md
 
-# Dane runtime Galley (log zdarzeń, surowe strumienie agentów)
+# Galley runtime data (event log, raw agent streams)
 runtime/
 *.sqlite
 *.sqlite-*
