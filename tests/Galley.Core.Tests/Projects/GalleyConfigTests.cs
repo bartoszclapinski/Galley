@@ -25,6 +25,35 @@ public sealed class GalleyConfigTests : IDisposable
     }
 
     [Fact]
+    public async Task A_file_edited_by_hand_may_have_comments_and_a_comma_too_many_and_a_broken_one_is_an_unreadable_file()
+    {
+        Directory.CreateDirectory(_dir);
+        var path = Path.Combine(_dir, "projects.json");
+        await File.WriteAllTextAsync(path, """
+            {
+              // raised for the week
+              "daily_budget_usd": 40,
+              "projects": [ { "path": "F:\\Repos\\One", }, ],
+            }
+            """);
+
+        var config = await GalleyConfig.LoadAsync(path);
+        Assert.Equal((40m, @"F:\Repos\One"), (config.DailyBudgetUsd, config.Projects.Single().Path));
+
+        // Half-saved, or a typo: one kind of failure, and an IOException, so a watcher that tolerates a file it
+        // cannot read tolerates this as well instead of failing the run it watches.
+        await File.WriteAllTextAsync(path, """{ "daily_budget_usd": 40, "projects": [ """);
+        var error = await Assert.ThrowsAsync<ConfigUnreadableException>(() => GalleyConfig.LoadAsync(path));
+        Assert.IsAssignableFrom<IOException>(error);
+        Assert.Contains("not valid JSON", error.Message);
+
+        // Saving leaves no temp file behind and replaces the broken file.
+        await config.SaveAsync(path);
+        Assert.Equal(["projects.json"], Directory.GetFiles(_dir).Select(Path.GetFileName));
+        Assert.Equal(40m, (await GalleyConfig.LoadAsync(path)).DailyBudgetUsd);
+    }
+
+    [Fact]
     public async Task Saves_and_loads_projects_with_their_run_defaults()
     {
         var path = Path.Combine(_dir, "projects.json");

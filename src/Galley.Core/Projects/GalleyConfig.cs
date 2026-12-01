@@ -3,6 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace Galley.Core.Projects;
 
+/// <summary>The settings file exists but cannot be read right now (see <see cref="GalleyConfig.LoadAsync"/>).</summary>
+public sealed class ConfigUnreadableException(string message, Exception inner) : IOException(message, inner);
+
 /// <summary>A project Galley works on: a git repository with tickets in <c>.galley/tickets</c>.</summary>
 public sealed record ProjectConfig
 {
@@ -192,9 +195,17 @@ public sealed record GalleyConfig
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         WriteIndented = true,
+        // The file is edited by hand too: a comment or a comma after the last entry is not a reason to fail.
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
     };
 
     /// <summary>Reads the config; a missing file means defaults.</summary>
+    /// <exception cref="ConfigUnreadableException">
+    /// The file is there but cannot be read right now: it is being written, or was edited into something that is
+    /// not valid JSON. It is an <see cref="IOException"/>, so whoever tolerates a file that cannot be read
+    /// tolerates this too.
+    /// </exception>
     public static async Task<GalleyConfig> LoadAsync(string path, CancellationToken cancellationToken = default)
     {
         if (!File.Exists(path))
@@ -202,17 +213,49 @@ public sealed record GalleyConfig
             return new GalleyConfig();
         }
 
-        await using var stream = File.OpenRead(path);
-        return await JsonSerializer.DeserializeAsync<GalleyConfig>(stream, Json, cancellationToken) ?? new GalleyConfig();
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            return await JsonSerializer.DeserializeAsync<GalleyConfig>(stream, Json, cancellationToken) ?? new GalleyConfig();
+        }
+        catch (JsonException e)
+        {
+            throw new ConfigUnreadableException($"{path} is not valid JSON ({e.Message}). Fix or restore the file.", e);
+        }
+        catch (UnauthorizedAccessException e)
+        {
+            throw new ConfigUnreadableException($"{path} cannot be read right now ({e.Message}).", e);
+        }
     }
 
-    /// <summary>Writes the config atomically (temp file, then replace).</summary>
+    /// <summary>Writes the config atomically (a temp file of its own, then replace), so two writers never share a half-written file.</summary>
     public async Task SaveAsync(string path, CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
-        var temp = path + ".tmp";
-        await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(this, Json), cancellationToken);
-        File.Move(temp, path, overwrite: true);
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(this, Json), cancellationToken);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (UnauthorizedAccessException e)
+        {
+            throw new IOException($"{path} cannot be written right now ({e.Message}).", e); // open elsewhere: the same as any other failed write
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                try
+                {
+                    File.Delete(temp);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // a leftover temp file is harmless
+                }
+            }
+        }
     }
 
     /// <summary>Adds a project unless one with the same path is already there.</summary>

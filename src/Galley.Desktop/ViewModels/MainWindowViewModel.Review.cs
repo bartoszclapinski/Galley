@@ -549,6 +549,14 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void DismissActionError() => ActionError = null;
 
+    /// <summary>An error nothing caught (see the app's last-resort handler): said where failed actions are said, and the busy state is let go.</summary>
+    public void ReportUnexpected(string message)
+    {
+        IsBusy = false;
+        ActionError = message;
+        StatusText = message;
+    }
+
     private async Task RunActionAsync(Func<Task> action)
     {
         IsBusy = true;

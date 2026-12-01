@@ -779,9 +779,9 @@ public sealed class RunCoordinator(
 
     private async Task WatchForStopRequestAsync(string runId, long afterSequence, CancellationTokenSource stop, CancellationToken done)
     {
-        try
+        while (!done.IsCancellationRequested && !stop.IsCancellationRequested)
         {
-            while (!done.IsCancellationRequested && !stop.IsCancellationRequested)
+            try
             {
                 await Task.Delay(_stopPollInterval, done);
                 await foreach (var stored in eventLog.ReadRunAsync(runId, afterSequence, done))
@@ -794,10 +794,16 @@ public sealed class RunCoordinator(
                     }
                 }
             }
-        }
-        catch (OperationCanceledException)
-        {
-            // the run ended
+            catch (OperationCanceledException)
+            {
+                return; // the run ended
+            }
+            catch (Exception)
+            {
+                // The log could not be read this time (busy, locked): the next poll tries again. A watcher that
+                // gave up would leave Stop without effect for the rest of the run, and one that failed would
+                // turn a finished run into a failed one.
+            }
         }
     }
 
@@ -809,9 +815,9 @@ public sealed class RunCoordinator(
             return null;
         }
 
-        try
+        while (!done.IsCancellationRequested)
         {
-            while (!done.IsCancellationRequested)
+            try
             {
                 await Task.Delay(_stopPollInterval * 5, done);
                 if (await check(done) is { } reason)
@@ -820,14 +826,15 @@ public sealed class RunCoordinator(
                     return reason;
                 }
             }
-        }
-        catch (OperationCanceledException)
-        {
-            // the run ended
-        }
-        catch (IOException)
-        {
-            // the settings could not be read just now: the limit the run started under still holds
+            catch (OperationCanceledException)
+            {
+                return null; // the run ended
+            }
+            catch (Exception)
+            {
+                // The settings or the log could not be read just now: the next poll asks again, so a limit the
+                // owner lowers meanwhile still pauses this run.
+            }
         }
 
         return null;

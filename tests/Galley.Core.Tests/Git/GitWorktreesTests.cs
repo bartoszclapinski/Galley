@@ -332,5 +332,21 @@ public sealed class GitWorktreesTests : IAsyncLifetime
         Assert.Equal([".claude/settings.json", ".mcp.json"], Galley.Core.Review.ProtectedPaths.Changed([".claude/settings.json", "calc.py", ".mcp.json"]));
     }
 
+    [Fact]
+    public async Task A_command_that_does_not_finish_in_time_is_stopped_and_reported_and_none_waits_for_an_answer()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var command = OperatingSystem.IsWindows() ? ("ping", new[] { "-n", "30", "127.0.0.1" }) : ("sleep", new[] { "30" });
+
+        var (exitCode, _, stderr) = await ProcessRunner.RunAsync(command.Item1, Repo, command.Item2, timeout: TimeSpan.FromMilliseconds(600));
+
+        Assert.Equal(ProcessRunner.TimedOut, exitCode);
+        Assert.Contains("did not finish", stderr);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), $"took {watch.Elapsed}");
+
+        // git itself is told never to ask: a command that needs a password fails instead of waiting for a window nobody sees.
+        Assert.Equal("0", await Git(Repo, "-c", "alias.env=!echo $GIT_TERMINAL_PROMPT", "env"));
+    }
+
     private static Task<string> Git(string dir, params string[] args) => GitCli.RunAsync(dir, args);
 }

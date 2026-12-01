@@ -90,6 +90,9 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
             yield break;
         }
 
+        // Whatever happens below, the agent does not go on working with nobody reading it. Declared after the rules
+        // files, so the agent is gone before its rules are taken away.
+        using var guard = new KillOnDispose(process);
         process.BeginErrorReadLine();
         await process.StandardInput.WriteAsync(BuildPrompt(request));
         process.StandardInput.Close(); // one prompt per run
@@ -279,6 +282,11 @@ public sealed class CursorAdapter(CursorOptions options) : IAgentAdapter
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         return new StreamWriter(path, append: true, Utf8);
+    }
+
+    private sealed class KillOnDispose(Process process) : IDisposable
+    {
+        public void Dispose() => KillTree(process);
     }
 
     private static void KillTree(Process process)

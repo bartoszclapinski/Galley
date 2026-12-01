@@ -83,6 +83,9 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
             yield break;
         }
 
+        // Whatever happens below (a log that cannot be written, a broken pipe, a consumer that stops reading):
+        // the agent does not go on working and spending with nobody reading it.
+        using var guard = new KillOnDispose(process);
         process.BeginErrorReadLine();
         await SendPromptAsync(process, request.Prompt);
 
@@ -348,6 +351,11 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         return new StreamWriter(path, append: true, Utf8);
+    }
+
+    private sealed class KillOnDispose(Process process) : IDisposable
+    {
+        public void Dispose() => KillTree(process);
     }
 
     private static void KillTree(Process process)

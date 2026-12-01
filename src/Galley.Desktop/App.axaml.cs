@@ -29,6 +29,15 @@ public partial class App : Application
                 ListCursorModels = async () => await Galley.Agents.Cursor.CursorCli.ListModelsAsync(
                     (await Galley.Core.Projects.GalleyConfig.LoadAsync(GalleyPaths.Config)).CursorCli ?? "agent"),
             });
+
+            // The last resort: an error no command caught does not close the app. It is written down and said on
+            // screen; the app goes on (a restart is advised in the message).
+            Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
+            {
+                Services.ErrorLog.Write("ui", e.Exception);
+                (desktop.MainWindow?.DataContext as MainWindowViewModel)?.ReportUnexpected(Services.ErrorLog.Line(e.Exception));
+                e.Handled = true;
+            };
         }
 
         base.OnFrameworkInitializationCompleted();

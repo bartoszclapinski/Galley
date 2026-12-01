@@ -10,8 +10,17 @@ public static class ProcessRunner
 {
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+    /// <summary>
+    /// How long a git or gh command may take. One that takes longer is stuck (a dead connection, a credential
+    /// helper waiting for an answer): it is stopped and reported as failed, instead of holding a run or the app.
+    /// </summary>
+    public static TimeSpan Timeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The exit code reported for a command that was stopped because it did not finish in time.</summary>
+    public const int TimedOut = -1;
+
     public static async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(
-        string fileName, string workingDirectory, IEnumerable<string> args, string? stdin = null)
+        string fileName, string workingDirectory, IEnumerable<string> args, string? stdin = null, TimeSpan? timeout = null)
     {
         var info = new ProcessStartInfo(fileName)
         {
@@ -27,7 +36,12 @@ public static class ProcessRunner
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        foreach (var arg in args)
+        // Nobody is there to answer a question: a command that would ask for a password or a choice fails instead.
+        info.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        info.Environment["GCM_INTERACTIVE"] = "Never";
+        info.Environment["GH_PROMPT_DISABLED"] = "1";
+        var arguments = args.ToList();
+        foreach (var arg in arguments)
         {
             info.ArgumentList.Add(arg);
         }
@@ -57,7 +71,26 @@ public static class ProcessRunner
 
         process.StandardInput.Close();
 
-        await process.WaitForExitAsync();
+        var allowed = timeout ?? Timeout;
+        using var limit = new CancellationTokenSource(allowed);
+        try
+        {
+            await process.WaitForExitAsync(limit.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // it ended just now
+            }
+
+            return (TimedOut, "", $"{fileName} {string.Join(' ', arguments.Take(3))} did not finish in {allowed.TotalSeconds:0} seconds and was stopped.");
+        }
+
         return (process.ExitCode, (await stdout).Trim(), await stderr);
     }
 }

@@ -470,6 +470,29 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task A_pause_check_that_fails_now_and_then_keeps_watching_and_never_fails_the_run()
+    {
+        var coordinator = new RunCoordinator(_log, new UntilCancelledAdapter(), _workspaces, "home", TimeSpan.FromMilliseconds(10));
+        var asked = 0;
+
+        // The settings cannot be read twice (saved half-way, edited into invalid JSON), then the lowered budget is seen.
+        var events = (await coordinator.RunAsync(Ticket, Settings with
+            {
+                PauseCheck = _ => ++asked switch
+                {
+                    1 => throw new IOException("projects.json is in use"),
+                    2 => throw new InvalidOperationException("unexpected"),
+                    _ => Task.FromResult<string?>("the daily budget was lowered to $1.00."),
+                },
+            })
+            .ToListAsync()).Select(s => s.Event).ToList();
+
+        var finished = Assert.IsType<RunFinished>(events.Last());
+        Assert.Equal((RunOutcome.Stopped, PauseReasons.DailyBudget), (finished.Outcome, finished.Paused)); // still paused by the limit, not failed by the watcher
+        Assert.Equal(3, asked);
+    }
+
+    [Fact]
     public async Task At_the_time_limit_the_agent_is_stopped_its_work_committed_and_the_run_paused()
     {
         var coordinator = new RunCoordinator(_log, new UntilCancelledAdapter(), _workspaces, "home", TimeSpan.FromMilliseconds(10));

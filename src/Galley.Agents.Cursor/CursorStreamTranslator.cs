@@ -38,9 +38,9 @@ public sealed class CursorStreamTranslator(string runId)
                 _ => [],
             };
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or OverflowException or KeyNotFoundException)
         {
-            return [];
+            return []; // a line in a shape this was not written for is skipped, like one that is not JSON
         }
     }
 

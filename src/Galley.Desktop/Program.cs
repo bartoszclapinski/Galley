@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using System;
 
 namespace Galley.Desktop;
@@ -11,7 +11,24 @@ class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        // Errors on other threads and in tasks nobody waited for: written down, so they are not lost.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Services.ErrorLog.Write("unhandled", e.ExceptionObject as Exception);
+        System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Services.ErrorLog.Write("task", e.Exception);
+            e.SetObserved();
+        };
+
+        try
+        {
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        }
+        catch (Exception e)
+        {
+            // Before any window exists (Galley's home out of reach, the event log cannot be opened) there is nowhere to say it.
+            Services.ErrorLog.ShowStartupFailure(e);
+            Environment.ExitCode = 1;
+        }
     }
 
     // Avalonia configuration, don't remove; also used by visual designer.
