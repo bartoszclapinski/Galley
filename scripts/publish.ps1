@@ -26,6 +26,17 @@ $size = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1
 $zipSize = (Get-Item $zip).Length / 1MB
 "Galley for Windows x64: {0:N0} MB in {1}, {2:N0} MB zipped." -f $size, $out, $zipSize
 
+# The list of the files this version installs. The installer ships it into the install folder, and an update or
+# the uninstaller removes exactly these files later: never a folder with whatever else is in it.
+$list = Join-Path $out ".galley-files"
+$base = (Resolve-Path $out).Path.TrimEnd('\') + '\'
+$files = Get-ChildItem $out -Recurse -File | ForEach-Object { $_.FullName.Substring($base.Length) } | Where-Object { $_ -ne ".galley-files" }
+$dirs = Get-ChildItem $out -Recurse -Directory | ForEach-Object { $_.FullName.Substring($base.Length) } | Sort-Object { ($_ -split '\\').Count } -Descending
+$lines = @($files | ForEach-Object { "F|$_" }) + @($dirs | ForEach-Object { "D|$_" })
+if ($lines | Where-Object { $_ -match '[^\x20-\x7E]' }) { throw "A published file has a name that is not plain ASCII; the installer's file list cannot carry it." }
+[System.IO.File]::WriteAllLines($list, [string[]]$lines, [System.Text.Encoding]::ASCII)
+"File list: {0} files, {1} folders." -f @($files).Count, @($dirs).Count
+
 # The installer. NSIS (makensis) is looked for on the PATH, in its usual folder, and where electron-builder keeps its copy.
 $version = ([xml](Get-Content (Join-Path $root "src/Galley.Desktop/Galley.Desktop.csproj"))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 $releases = Join-Path $root "artifacts/releases"

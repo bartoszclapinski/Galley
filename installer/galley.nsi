@@ -5,6 +5,11 @@
 ; registry keys). The app's data lives elsewhere (GALLEY_HOME, default %USERPROFILE%\.galley) and is never
 ; touched here, neither on update nor on uninstall.
 ;
+; Nothing is ever deleted that this installer did not put there. Every install carries the list of its own
+; files (.galley-files, written by scripts/publish.ps1). An update removes the files on the old list and then
+; writes the new ones; the uninstaller removes the files on its list. Whatever else is in the folder stays,
+; and the folder itself is removed only when it is empty.
+;
 ; Built by scripts/publish.ps1:  makensis /DVERSION=0.2.0 /DSOURCE=<folder with the app> /DOUTPUT=<setup.exe> galley.nsi
 ;
 ; For updates the app starts the downloaded installer itself:  Galley-Setup-x.exe /S /RELAUNCH /D=<install folder>
@@ -50,6 +55,15 @@ VIAddVersionKey "LegalCopyright" "Bartosz Clapinski"
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "TextFunc.nsh"
+!include "StrFunc.nsh"
+${StrStr}
+${UnStrStr}
+!insertmacro TrimNewLines
+!insertmacro un.TrimNewLines
+
+!define MARKER ".galley-app"
+!define FILE_LIST ".galley-files"
 
 !define MUI_ABORTWARNING
 
@@ -68,7 +82,7 @@ VIAddVersionKey "LegalCopyright" "Bartosz Clapinski"
 !insertmacro MUI_PAGE_FINISH
 
 !define MUI_WELCOMEPAGE_TITLE "Uninstall ${APP}"
-!define MUI_WELCOMEPAGE_TEXT "This removes ${APP} ${VERSION} from:$\r$\n$INSTDIR$\r$\n$\r$\nYour data (the event log, worktrees, settings) in %USERPROFILE%\.galley or GALLEY_HOME is kept. Delete that folder yourself if you want it gone.$\r$\n$\r$\nClose Galley first, and let running agents finish."
+!define MUI_WELCOMEPAGE_TEXT "This removes ${APP} ${VERSION} from:$\r$\n$INSTDIR$\r$\n$\r$\nOnly Galley's own program files are removed; anything else in that folder is left where it is. Your data (the event log, worktrees, settings) in %USERPROFILE%\.galley or GALLEY_HOME is kept. Delete that folder yourself if you want it gone.$\r$\n$\r$\nClose Galley first, and let running agents finish."
 !insertmacro MUI_UNPAGE_WELCOME
 !insertmacro MUI_UNPAGE_INSTFILES
 
@@ -127,17 +141,76 @@ FunctionEnd
 !insertmacro WaitUntilFree ""
 !insertmacro WaitUntilFree "un."
 
+; Removes the files an install put into $INSTDIR, by its own list: lines "F|relative\file" and "D|relative\folder"
+; (folders deepest first). A folder is removed only when it is empty by then. A line that would leave $INSTDIR
+; is skipped. Without a list (an install from before lists were kept) nothing is removed.
+!macro RemoveInstalled UN
+Function ${UN}RemoveInstalled
+  ${IfNot} ${FileExists} "$INSTDIR\${FILE_LIST}"
+    Return
+  ${EndIf}
+
+  ClearErrors
+  FileOpen $6 "$INSTDIR\${FILE_LIST}" r
+  ${If} ${Errors}
+    Return
+  ${EndIf}
+
+  ${Do}
+    ClearErrors
+    FileRead $6 $7
+    ${If} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    !if "${UN}" == ""
+      ${TrimNewLines} "$7" $7
+    !else
+      ${un.TrimNewLines} "$7" $7
+    !endif
+    StrCpy $8 $7 2    ; "F|" or "D|"
+    StrCpy $9 $7 "" 2 ; the relative path
+    ${If} $9 == ""
+      ${Continue}
+    ${EndIf}
+    !if "${UN}" == ""
+      ${StrStr} $R1 "$9" ".."
+      ${StrStr} $R2 "$9" ":"
+    !else
+      ${UnStrStr} $R1 "$9" ".."
+      ${UnStrStr} $R2 "$9" ":"
+    !endif
+    StrCpy $R3 $9 1
+    ${If} $R1 != ""
+    ${OrIf} $R2 != ""
+    ${OrIf} $R3 == "\"
+    ${OrIf} $R3 == "/"
+      ${Continue} ; not a path inside this folder
+    ${EndIf}
+    ${If} $8 == "F|"
+      Delete "$INSTDIR\$9"
+    ${ElseIf} $8 == "D|"
+      RMDir "$INSTDIR\$9" ; without /r: only when nothing is left in it
+    ${EndIf}
+  ${Loop}
+  FileClose $6
+  Delete "$INSTDIR\${FILE_LIST}"
+FunctionEnd
+!macroend
+!insertmacro RemoveInstalled ""
+!insertmacro RemoveInstalled "un."
+
 ; ── install ─────────────────────────────────────────────────────────────────────────────────────────────
 
 Section "Galley" SecMain
   SectionIn RO
   Call WaitUntilFree
 
-  ; The folder must be Galley's alone, because an update and the uninstaller empty it: either it already holds
-  ; Galley (the marker written below), or it is new or empty. A folder with anything else in it is refused,
-  ; so nothing of the user's can ever be deleted.
-  ${If} ${FileExists} "$INSTDIR\.galley-app"
-    RMDir /r "$INSTDIR" ; an update replaces the app's files completely: nothing of the old version lingers
+  ; A first install wants a new or empty folder, so Galley's files are never mixed into someone else's.
+  ; A folder that already holds Galley (the marker written below) is updated: the old version's own files are
+  ; removed by its list and nothing else is touched, whatever was put into the folder since. An install from
+  ; before lists were kept has none: its files are simply overwritten.
+  ${If} ${FileExists} "$INSTDIR\${MARKER}"
+    Call RemoveInstalled
   ${ElseIf} ${FileExists} "$INSTDIR\*.*"
     FindFirst $4 $5 "$INSTDIR\*.*"
     not_empty_loop:
@@ -162,7 +235,7 @@ Section "Galley" SecMain
 
   SetOutPath "$INSTDIR"
   File /r "${SOURCE}\*.*"
-  FileOpen $3 "$INSTDIR\.galley-app" w
+  FileOpen $3 "$INSTDIR\${MARKER}" w
   FileWrite $3 "${VERSION}"
   FileClose $3
   WriteUninstaller "$INSTDIR\Uninstall Galley.exe"
@@ -206,12 +279,21 @@ Section "Uninstall"
   nsExec::Exec '"$INSTDIR\${CLI}" path remove'
   Pop $0
 
-  Delete "$SMPROGRAMS\${APP}.lnk"
-  ; Only a folder this installer filled is removed; anything else is left alone.
-  ${If} ${FileExists} "$INSTDIR\.galley-app"
-    RMDir /r "$INSTDIR"
+  ; Only what this install put here is removed. Anything else in the folder stays, and so does the folder then.
+  ${If} ${FileExists} "$INSTDIR\${MARKER}"
+    Call un.RemoveInstalled
+    Delete "$INSTDIR\${MARKER}"
+    Delete "$INSTDIR\Uninstall Galley.exe"
+    RMDir "$INSTDIR" ; without /r: only when it is empty
   ${EndIf}
 
-  DeleteRegKey HKCU "${UNINSTALL_KEY}"
-  DeleteRegKey HKCU "${APP_KEY}"
+  ; The shortcut and the registry entries belong to the copy they name: removing an old copy from another
+  ; folder must not unregister the one in use.
+  ReadRegStr $0 HKCU "${APP_KEY}" "InstallDir"
+  ${If} $0 == "$INSTDIR"
+  ${OrIf} $0 == ""
+    Delete "$SMPROGRAMS\${APP}.lnk"
+    DeleteRegKey HKCU "${UNINSTALL_KEY}"
+    DeleteRegKey HKCU "${APP_KEY}"
+  ${EndIf}
 SectionEnd
