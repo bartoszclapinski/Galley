@@ -248,6 +248,11 @@ if (runBudget is not > 0)
     // No amount of its own: the run may use what is left of the day, and does not hold it back from other runs.
     // Without a daily budget either, nothing limits it.
     (runBudget, openBudget) = (today.LeftToday(DateTimeOffset.Now), true);
+    if (runBudget is { } rest && tickets.Count > 1)
+    {
+        runBudget = Math.Floor(rest / tickets.Count * 100) / 100; // started together, they share it: each alone would be given all of it
+    }
+
     if (runBudget is < 0.05m)
     {
         return await HoldRunsAsync("Nothing is left of today's budget; raise the daily budget (Usage screen in the app, or daily_budget_usd in projects.json).", 0, open: true);

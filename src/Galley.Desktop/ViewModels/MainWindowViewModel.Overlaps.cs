@@ -82,8 +82,9 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>Sends the ticket back only to merge the latest base and resolve the conflicts (a new round; costs a run).</summary>
     [RelayCommand]
-    private Task UpdateWithBase() => RequestAsync(() => CanUpdateWithBase, _config.Confirm.SendBack,
-        () => $"Update {Ticket?.TicketId} with the latest base branch (a new round that only resolves the conflicts)?",
+    private Task UpdateWithBase() => RequestAsync(() => CanUpdateWithBase, _config.Confirm.SendBack || AtRoundLimit,
+        () => (AtRoundLimit ? $"{Ticket?.TicketId} has had {Ticket?.LatestRun?.Round} rounds and the round limit is {_config.RoundLimit}. " : "")
+            + $"Update {Ticket?.TicketId} with the latest base branch (a new round that only resolves the conflicts)?",
         () => StartNextRoundAsync(UpdateWithBaseNote, mergeBase: true));
 
     /// <summary>Scans the projects' open tickets now and then, in the background; git calls take a moment.</summary>

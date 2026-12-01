@@ -113,9 +113,20 @@ public static class EvaluateCommand
         var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
         var project = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, projectPath));
         var reviewAgent = project?.ReviewAgent ?? AgentNames.ClaudeCode;
-        var perRun = budget ?? project?.BudgetUsd ?? 1.00m;
-        var plannedUsd = originals.Sum(o => DailyBudget.Planned(perRun, o.Agent, reviewAgent)) * repeat;
-        if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).BudgetRefusal(plannedUsd, DateTimeOffset.Now) is { } overBudget)
+        var today = await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config);
+        // "budget_usd": 0 in a project means no amount of its own. It is never passed on as a limit of zero (the
+        // agent would stop at once and nothing would be reviewed): the repeats share what is left of the day instead.
+        decimal? perRun = (budget ?? project?.BudgetUsd) is { } own ? (own > 0 ? own : null) : 1.00m;
+        var openBudget = perRun is null;
+        string? nothingLeft = null;
+        if (openBudget && today.LeftToday(DateTimeOffset.Now) is { } left)
+        {
+            perRun = Math.Floor(left / (originals.Count * repeat) * 100) / 100;
+            nothingLeft = perRun < 0.05m ? "Too little is left of today's budget to repeat these runs; raise the daily budget (Usage screen in the app, or daily_budget_usd in projects.json)." : null;
+        }
+
+        var plannedUsd = openBudget ? 0 : originals.Sum(o => DailyBudget.Planned(perRun, o.Agent, reviewAgent)) * repeat;
+        if ((nothingLeft ?? today.BudgetRefusal(plannedUsd, DateTimeOffset.Now)) is { } overBudget)
         {
             return await HeldCommand.HoldOrRefuseAsync(eventLog, config, projectPath, overBudget,
             [
@@ -123,8 +134,8 @@ public static class EvaluateCommand
                 [
                     "evaluate", "--cwd", projectPath, "--ticket", ticketId!, "--tickets", tickets.ToString(CultureInfo.InvariantCulture),
                     "--repeat", repeat.ToString(CultureInfo.InvariantCulture),
-                    .. budget is { } own ? (string[])["--budget", own.ToString(CultureInfo.InvariantCulture)] : [],
-                ], plannedUsd, false),
+                    .. budget is { } typed ? (string[])["--budget", typed.ToString(CultureInfo.InvariantCulture)] : [],
+                ], plannedUsd, openBudget),
             ]);
         }
 

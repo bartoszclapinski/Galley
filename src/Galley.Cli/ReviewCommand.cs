@@ -103,13 +103,23 @@ public static class ReviewCommand
             return 2;
         }
 
-        var planned = DailyBudget.Planned(budget, agent, null);
-        if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).BudgetRefusal(planned, DateTimeOffset.Now) is { } overBudget)
+        var today = await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config);
+        var asked = budget; // what stands on the command line, also for the queue
+        string? nothingLeft = null;
+        if (budget is null && AgentNames.ReportsCost(agent))
+        {
+            // No amount of its own: the review may use what is left of the day (no daily budget either = no limit).
+            budget = today.LeftToday(DateTimeOffset.Now);
+            nothingLeft = budget is < 0.05m ? "Nothing is left of today's budget; raise the daily budget (Usage screen in the app, or daily_budget_usd in projects.json)." : null;
+        }
+
+        var planned = asked is null ? 0 : DailyBudget.Planned(asked, agent, null);
+        if ((nothingLeft ?? today.BudgetRefusal(planned, DateTimeOffset.Now)) is { } overBudget)
         {
             return await HeldCommand.HoldOrRefuseAsync(eventLog, config, root, overBudget,
             [
                 new("review", run.TicketId, $"Review of {run.TicketId}",
-                    ["review", runId, "--agent", agent, "--model", model, "--budget", (budget ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture)], planned, false),
+                    ["review", runId, "--agent", agent, "--model", model, "--budget", (asked ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture)], planned, asked is null),
             ]);
         }
 

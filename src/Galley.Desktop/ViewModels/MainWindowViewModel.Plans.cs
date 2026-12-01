@@ -296,6 +296,17 @@ public sealed partial class MainWindowViewModel
             var waiting = _held.Waiting(project.Path);
             var active = ProgressOf(project) is { IsActive: true } going ? going : null;
 
+            // Waiting work whose ticket moved on (merged, dropped, started another way, another round) leaves the queue
+            // by itself, so the table stops saying it waits and Resume paused cannot start it.
+            foreach (var hold in waiting.Where(h => h.HeldBy != HeldByPlan))
+            {
+                var item = hold.TicketId is { } id ? project.Items.FirstOrDefault(i => i.TicketId == id) : null;
+                if (project.Items.Count > 0 && HeldWorkProjection.Overtaken(hold, item) is { } overtaken)
+                {
+                    _planQueue.Add(new WorkReleased { RunId = hold.RunId, Started = false, ReleasedBy = "desktop", Outcome = $"No longer possible: {overtaken}." });
+                }
+            }
+
             // A ticket the plan put in the queue and no longer starts (the plan was cancelled, the ticket ran) leaves the queue.
             foreach (var hold in waiting.Where(h => h.HeldBy == HeldByPlan))
             {

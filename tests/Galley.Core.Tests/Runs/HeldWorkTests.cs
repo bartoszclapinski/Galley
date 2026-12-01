@@ -32,6 +32,46 @@ public sealed class HeldWorkTests
         Assert.Empty(projection.Waiting("/other"));
     }
 
+    private static PlanItem Ticket(TicketState state, string? latestRun = null, int startedMinutes = -10) => new()
+    {
+        TicketId = "T-a", Title = "t", State = state, SourcePath = "/p/.galley/tickets/T-a.md",
+        LatestRun = latestRun is null ? null : new RunSummary
+        {
+            RunId = latestRun, TicketId = "T-a", TicketTitle = "t", Agent = "claude-code", WorkingDirectory = "/p",
+            StartedAt = Now.AddMinutes(startedMinutes), Status = RunStatus.Completed,
+        },
+    };
+
+    [Fact]
+    public void Held_work_is_overtaken_when_its_ticket_moved_on()
+    {
+        var first = Held("a", "/p", 0); // a ticket's first run, held at Now
+        var round = first with { Kind = "round", Arguments = ["run", "/p/.galley/tickets/T-a.md", "--continue", "r1", "--note", "fix"] };
+        var review = first with { Kind = "review", Arguments = ["review", "r1", "--agent", "claude-code"] };
+
+        // Still what was asked for.
+        Assert.Null(HeldWorkProjection.Overtaken(first, Ticket(TicketState.Planned)));
+        Assert.Null(HeldWorkProjection.Overtaken(first, Ticket(TicketState.Failed, "r0"))); // it failed before the hold: starting it again is what was asked
+        Assert.Null(HeldWorkProjection.Overtaken(round, Ticket(TicketState.NeedsYou, "r1")));
+        Assert.Null(HeldWorkProjection.Overtaken(review, Ticket(TicketState.InReview, "r1")));
+
+        // Decided, running or gone meanwhile: never started.
+        Assert.Contains("merged", HeldWorkProjection.Overtaken(round, Ticket(TicketState.Done, "r1")));
+        Assert.Contains("dropped", HeldWorkProjection.Overtaken(first, Ticket(TicketState.Dropped)));
+        Assert.Contains("running", HeldWorkProjection.Overtaken(review, Ticket(TicketState.Running, "r1")));
+        Assert.Contains("gone", HeldWorkProjection.Overtaken(first, null));
+        Assert.Contains("gone", HeldWorkProjection.Overtaken(first, Ticket(TicketState.Planned) with { SourcePath = null }));
+
+        // Another run happened since: the round would continue an old run, the review would judge an old one, the first run is not the first any more.
+        Assert.Contains("another run", HeldWorkProjection.Overtaken(round, Ticket(TicketState.NeedsYou, "r2")));
+        Assert.Contains("another run", HeldWorkProjection.Overtaken(review, Ticket(TicketState.NeedsYou, "r2")));
+        Assert.Contains("started another way", HeldWorkProjection.Overtaken(first, Ticket(TicketState.NeedsYou, "r9", startedMinutes: 5)));
+
+        // A retro or an evaluation is about the project, not about one ticket's state.
+        Assert.Null(HeldWorkProjection.Overtaken(first with { Kind = "retro", TicketId = null }, null));
+        Assert.Null(HeldWorkProjection.Overtaken(first with { Kind = "evaluation" }, Ticket(TicketState.Done, "r1")));
+    }
+
     [Fact]
     public async Task Asking_twice_for_the_same_work_queues_it_once()
     {

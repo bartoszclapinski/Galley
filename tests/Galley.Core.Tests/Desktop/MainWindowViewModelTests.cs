@@ -1869,7 +1869,14 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         await vm.RefreshAsync();
         Assert.Contains("Conflicts with the latest base branch in calc.py.", vm.OverlapLines);
         Assert.True(vm.CanUpdateWithBase);
+
+        // At the round limit it asks first, as Send back does: it is a new round, whichever button starts it.
+        vm.RoundLimitText = "1";
+        await vm.SetRoundLimitCommand.ExecuteAsync(null);
         await vm.UpdateWithBaseCommand.ExecuteAsync(null);
+        Assert.Contains("has had 1 rounds and the round limit is 1", vm.ConfirmText);
+        Assert.Empty(_launcher.Started);
+        await vm.ConfirmCommand.ExecuteAsync(null);
         var request = Assert.Single(_launcher.Started);
         Assert.Equal(("r2", true, MainWindowViewModel.UpdateWithBaseNote), (request.ContinueRunId, request.MergeBase, request.Note));
 
@@ -2464,6 +2471,36 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         await run.SetCommand.ExecuteAsync(null);
         Assert.Equal(0, (await GalleyConfig.LoadAsync(ConfigPath)).RunBudgetUsd);
         Assert.Equal("", run.Text);
+    }
+
+    [Fact]
+    public async Task Waiting_work_for_a_ticket_that_was_merged_meanwhile_leaves_the_queue_and_is_never_started()
+    {
+        // The owner sent T-1 back when the day's budget was used up, so the round waits. Then he merged the ticket after all.
+        Finished(pullRequest: 5);
+        var vm = await OnTicketAsync();
+        _log.Add(new WorkHeld
+        {
+            RunId = "held-1", OccurredAt = _now, ProjectPath = Api, Kind = "round", TicketId = "T-1", Summary = "T-1 round 2",
+            Arguments = ["run", $"{Api}/.galley/tickets/T-1.md", "--cwd", Api, "--continue", "r1", "--note", "fix"],
+            SendBack = true, Note = "fix", Reason = "Today's budget is used up.", HeldBy = "desktop",
+        });
+        await vm.RefreshAsync();
+        Assert.True(vm.HasPaused); // it waits while the ticket is as it was
+
+        _now = _now.AddMinutes(5);
+        _log.Add(new TicketDecided { RunId = "r1", OccurredAt = _now, TicketId = "T-1", Decision = TicketDecision.Merged, DecidedBy = "desktop", PullRequestNumber = 5 });
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+
+        // Out of the queue by itself, with the reason; nothing was started and nothing recorded as sent back.
+        Assert.False(vm.HasPaused);
+        var released = Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkReleased>());
+        Assert.Equal((false, "No longer possible: the ticket was merged meanwhile."), (released.Started, released.Outcome));
+        vm.ResumePausedCommand.Execute(null);
+        Assert.Empty(_launcher.Started);
+        Assert.Empty(_launcher.Raw);
+        Assert.DoesNotContain(_log.Events, e => e.Event is TicketDecided { Decision: TicketDecision.SentBack });
     }
 
     [Fact]

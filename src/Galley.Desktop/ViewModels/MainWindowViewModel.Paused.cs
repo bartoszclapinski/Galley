@@ -132,12 +132,13 @@ public sealed partial class MainWindowViewModel
 
             foreach (var held in HeldWork)
             {
-                // What was asked for may have been overtaken: the ticket runs already, or is gone.
+                // What was asked for may have been overtaken (merged, dropped, started another way, another round):
+                // it is then taken out of the queue, never started.
                 var item = held.TicketId is { } id ? project.Items.FirstOrDefault(i => i.TicketId == id) : null;
-                if (held.Kind is "run" or "round" && item is not { SourcePath: not null, State: not TicketState.Running })
+                if (HeldWorkProjection.Overtaken(held, item) is { } overtaken)
                 {
-                    await _eventLog.AppendAsync(new WorkReleased { RunId = held.RunId, Started = false, ReleasedBy = "desktop", Outcome = "No longer possible: the ticket runs already or is gone." });
-                    skipped.Add(held.Summary);
+                    await _eventLog.AppendAsync(new WorkReleased { RunId = held.RunId, Started = false, ReleasedBy = "desktop", Outcome = $"No longer possible: {overtaken}." });
+                    skipped.Add($"{held.Summary} ({overtaken})");
                     continue;
                 }
 
