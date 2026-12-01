@@ -82,6 +82,18 @@ public sealed class OverlapTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_ticket_that_cannot_be_compared_stays_on_the_map_marked_as_not_compared()
+    {
+        // Its branch is gone (deleted by hand, a damaged repository): "could not tell" must not read as "no overlaps".
+        var map = await new OverlapDetector().FindAsync([Item("A", "galley/a"), Item("X", "galley/no-such-branch")]);
+
+        Assert.Equal(["A", "X"], map.Open.Select(w => w.TicketId));
+        Assert.Null(map.Work("A")!.NotCompared);
+        Assert.NotNull(map.Work("X")!.NotCompared);
+        Assert.Empty(map.Work("X")!.BaseConflicts); // empty here means unknown, which NotCompared says
+    }
+
+    [Fact]
     public async Task Done_and_planned_tickets_are_not_open_work()
     {
         var map = await new OverlapDetector().FindAsync([Item("A", "galley/a", TicketState.Done), Item("B", "galley/b"), Item("P", "galley/c", TicketState.Planned)]);

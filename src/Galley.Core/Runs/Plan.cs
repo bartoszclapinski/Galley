@@ -146,7 +146,9 @@ public sealed record CostSummary(decimal TodayUsd, decimal Last7DaysUsd)
     {
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
         decimal day = 0, week = 0;
-        foreach (var (at, cost) in runs.Select(r => (r.StartedAt, r.CostUsd ?? 0)).Concat(other ?? []))
+        // Each amount on the day it was reported; a run without dated reports (an older log) on the day it started.
+        var spent = runs.SelectMany(r => r.Spending.Count > 0 ? r.Spending : [(r.StartedAt, r.CostUsd ?? 0)]);
+        foreach (var (at, cost) in spent.Concat(other ?? []))
         {
             var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime);
             if (date == today)

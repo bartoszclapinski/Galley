@@ -111,8 +111,10 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
     }
 
     private static async Task<IReadOnlyList<string>> UnmergedFilesAsync(string path) =>
-        (await GitCli.RunAsync(path, "diff", "--name-only", "--diff-filter=U"))
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // -z: names as they are. Without it git quotes a name with other than plain letters ("za\305\274..."), the
+        // file is then not found, and a file that is not found would count as resolved.
+        (await GitCli.RunAsync(path, "diff", "--name-only", "-z", "--diff-filter=U"))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
     private static bool HasConflictMarkers(string file) =>
         File.Exists(file) && File.ReadLines(file).Any(line =>

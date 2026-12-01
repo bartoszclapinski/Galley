@@ -48,12 +48,19 @@ public static partial class TicketWriter
         }
     }
 
+    /// <summary>
+    /// A title as one line of front matter: line breaks become spaces (a title with a line break would otherwise
+    /// write further front-matter lines, for example a second id), double quotes become single ones.
+    /// </summary>
+    public static string OneLine(string title) =>
+        string.Join(' ', title.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Trim().Replace("\"", "'");
+
     private static string Text(string id, string title, IReadOnlyList<string> intent, string? body)
     {
         var text = new StringBuilder()
             .AppendLine("---")
             .AppendLine($"id: {id}")
-            .AppendLine($"title: \"{title.Trim().Replace("\"", "'")}\"")
+            .AppendLine($"title: \"{OneLine(title)}\"")
             .AppendLine("---")
             .AppendLine();
         if (!string.IsNullOrWhiteSpace(body))

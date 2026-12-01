@@ -41,7 +41,7 @@ public static class CleanCommand
 
         var runs = projection.Runs.Where(r => Plan.BelongsTo(r, projectPath)).ToList();
         var items = Plan.Build(await TicketStore.LoadAsync(projectPath), runs, HostProcess.IsAlive);
-        var plan = CleanupPlan.Build(items, runs, agentRecords: AgentFactory.SessionRecords);
+        var plan = await CleanupPlan.InspectAsync(CleanupPlan.Build(items, runs, agentRecords: AgentFactory.SessionRecords));
         if (plan.Count == 0)
         {
             Console.WriteLine("Nothing to clean up.");
@@ -58,6 +58,10 @@ public static class CleanCommand
         }
 
         Console.WriteLine($"Total: {CleanupPlan.Describe(plan)}.");
+        if (CleanupPlan.Warnings(plan) is { Length: > 0 } warnings)
+        {
+            Console.WriteLine($"Note: {warnings.Trim()}");
+        }
         if (!yes)
         {
             Console.WriteLine("Nothing was removed. Run again with --yes to remove it.");

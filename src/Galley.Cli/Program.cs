@@ -240,6 +240,11 @@ IAgentAdapter Adapter(string name) => AgentFactory.Create(name, config, options.
 
 // The daily budget: going over it is the owner's decision, so no run starts past it, whoever asked for the run.
 var reviewerModel = IntentReview.ReviewerModel(model, options.ReviewModel ?? project?.ReviewModel, reviewAgent);
+// One start at a time: held from this check until the runs are in the log, so a second start sees what this one took.
+// Never held for long: it is let go when every run has started, and after two minutes whatever happens.
+using var startLock = await StartLock.AcquireAsync(GalleyPaths.Home, TimeSpan.FromSeconds(60));
+_ = Task.Delay(TimeSpan.FromMinutes(2)).ContinueWith(_ => startLock?.Dispose(), TaskScheduler.Default);
+var notStarted = tickets.Count;
 var today = await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config);
 // Limits are the owner's, set once: --budget, else the project's budget_usd, else none ("0").
 (decimal? runBudget, var openBudget) = (options.BudgetUsd ?? profile?.BudgetUsd ?? project?.BudgetUsd ?? config.RunBudgetUsd, false);
@@ -380,6 +385,12 @@ async Task<RunOutcome> RunOneAsync(Ticket ticket)
             {
                 Console.WriteLine(lines);
             }
+        }
+
+        // In the log now, with what it holds of the budget: the next start may look.
+        if (stored.Event is RunStarted && Interlocked.Decrement(ref notStarted) <= 0)
+        {
+            startLock?.Dispose();
         }
 
         if (stored.Event is RunFinished finished)

@@ -18,6 +18,15 @@ public sealed record CleanupItem(
     /// nothing can be resumed in a worktree that is gone and Galley keeps its own copy of every run's output.
     /// </summary>
     public IReadOnlyList<string> AgentRecords { get; init; } = [];
+
+    /// <summary>An evaluation's worktree: a throwaway repeat, whose branch was never meant to be kept or pushed.</summary>
+    public bool IsExperiment { get; init; }
+
+    /// <summary>Files in the worktree that are not committed (changed or new): they are lost with it. Known after <see cref="CleanupPlan.InspectAsync"/>.</summary>
+    public int Uncommitted { get; init; }
+
+    /// <summary>Why the branch is kept although its ticket is merged (it has commits that are on no remote branch); null otherwise.</summary>
+    public string? BranchKept { get; init; }
 }
 
 /// <summary>
@@ -53,14 +62,49 @@ public static class CleanupPlan
 
         foreach (var group in runs.Where(r => r.EvaluationId is not null && (r.Status != RunStatus.Running || !isHostAlive(r))).GroupBy(r => r.WorktreePath))
         {
-            Add(result, group.ToList(), deleteBranch: true, "evaluation run", isHostAlive, agentRecords);
+            Add(result, group.ToList(), deleteBranch: true, "evaluation run", isHostAlive, agentRecords, experiment: true);
         }
 
         return result;
     }
 
+    /// <summary>
+    /// Looks at what the log cannot know, before the owner is asked. The log says a ticket is merged; it does not
+    /// say whether a later round ever reached GitHub, or whether work was left uncommitted in the worktree.
+    /// So: a merged ticket's branch is deleted only when its last commit is on some remote branch (its own or the
+    /// base); otherwise it is kept and that is said. And worktrees that hold uncommitted files are counted, so the
+    /// question names what would be lost.
+    /// </summary>
+    public static async Task<IReadOnlyList<CleanupItem>> InspectAsync(IReadOnlyList<CleanupItem> items)
+    {
+        var inspected = new List<CleanupItem>();
+        foreach (var item in items)
+        {
+            var uncommitted = 0;
+            if (Directory.Exists(item.WorktreePath))
+            {
+                var (exit, status, _) = await GitCli.TryRunAsync(item.WorktreePath, "status", "--porcelain");
+                uncommitted = exit == 0 ? status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length : 0;
+            }
+
+            string? kept = null;
+            if (item.DeleteBranch && !item.IsExperiment && Directory.Exists(item.RepositoryRoot))
+            {
+                var (exit, remotes, _) = await GitCli.TryRunAsync(item.RepositoryRoot, "branch", "--remotes", "--contains", item.Branch);
+                if (exit != 0 || remotes.Trim().Length == 0)
+                {
+                    kept = "its last commits are on no branch on GitHub";
+                }
+            }
+
+            inspected.Add(item with { Uncommitted = uncommitted, DeleteBranch = item.DeleteBranch && kept is null, BranchKept = kept });
+        }
+
+        return inspected;
+    }
+
     private static void Add(List<CleanupItem> result, IReadOnlyList<RunSummary> runs, bool deleteBranch, string reason, Func<RunSummary, bool> isHostAlive,
-        Func<string, IReadOnlyList<string>> agentRecords)
+        Func<string, IReadOnlyList<string>> agentRecords, bool experiment = false)
     {
         if (runs.Any(r => r.Status == RunStatus.Running && isHostAlive(r)) // someone is still working in this worktree
             || runs[0] is not { WorktreePath: { } path, RepositoryRoot: { } root, Branch: { } branch }
@@ -73,6 +117,7 @@ public static class CleanupPlan
         result.Add(new CleanupItem(root, path, branch, deleteBranch, reason, runs.Select(r => r.RunId).ToList(), SizeOf(path) + records.Sum(SizeOf))
         {
             AgentRecords = records,
+            IsExperiment = experiment,
         });
     }
 
@@ -95,6 +140,19 @@ public static class CleanupPlan
         var records = items.Sum(i => i.AgentRecords.Count);
         return $"{items.Count} worktree{(items.Count == 1 ? "" : "s")} ({Size(bytes)}) and {branches} branch{(branches == 1 ? "" : "es")}"
             + (records > 0 ? $", with the agents' {records} session record{(records == 1 ? "" : "s")} of them" : "");
+    }
+
+    /// <summary>What the owner must know before he says yes: work that would be lost, and branches that are kept. Empty when there is nothing to say.</summary>
+    public static string Warnings(IReadOnlyCollection<CleanupItem> items)
+    {
+        var dirty = items.Where(i => i.Uncommitted > 0).ToList();
+        var kept = items.Where(i => i.BranchKept is not null).ToList();
+        return (dirty.Count > 0
+                ? $"{dirty.Count} of the worktrees hold{(dirty.Count == 1 ? "s" : "")} files that were never committed ({string.Join(", ", dirty.Select(i => $"{i.Branch}: {i.Uncommitted}"))}); they are LOST with the worktree. "
+                : "")
+            + (kept.Count > 0
+                ? $"Kept, because {(kept.Count == 1 ? "its" : "their")} last commits are on no branch on GitHub (a round that was never pushed): {string.Join(", ", kept.Select(i => i.Branch))}. "
+                : "");
     }
 
     public static string Size(long bytes) => bytes switch

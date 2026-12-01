@@ -88,11 +88,12 @@ public sealed partial class MainWindowViewModel
             var reports = AgentNames.ReportsCost(run.Agent);
 
             // A run's cost includes its review; here they are told apart.
-            spend.Add(new Spend(run.StartedAt, path, run.EvaluationId is null ? "author" : "evaluation", run.Agent, run.RequestedModel ?? run.Model ?? "default",
+            // Money counts on the day it was reported: the agent's when the run ended, a review's when it was done (it may be done again days later).
+            spend.Add(new Spend(run.FinishedAt ?? run.StartedAt, path, run.EvaluationId is null ? "author" : "evaluation", run.Agent, run.RequestedModel ?? run.Model ?? "default",
                 reports && run.CostUsd is { } total ? Math.Max(0, total - (review ?? 0)) : null, run.Tokens));
             if (run.Review is { } r && (review is not null || r.Error is null))
             {
-                spend.Add(new Spend(run.StartedAt, path, "reviewer", r.Agent, r.Model ?? "default", review, 0));
+                spend.Add(new Spend(r.OccurredAt, path, "reviewer", r.Agent, r.Model ?? "default", review, 0));
             }
         }
 

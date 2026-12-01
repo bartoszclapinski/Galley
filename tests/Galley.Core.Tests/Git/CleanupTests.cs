@@ -56,6 +56,46 @@ public sealed class CleanupTests : IAsyncLifetime
         new() { TicketId = ticket, Title = ticket, State = state, LatestRun = latest };
 
     [Fact]
+    public async Task Before_the_question_the_plan_is_checked_against_git_work_never_pushed_keeps_its_branch_and_uncommitted_files_are_counted()
+    {
+        // An origin that has main and the pushed round of T-1; T-2's last round never reached it.
+        var origin = Path.Combine(_root, "origin.git");
+        await Git(_root, "init", "--quiet", "--bare", "-b", "main", origin);
+        await Git(Repo, "remote", "add", "origin", origin);
+        await Git(Repo, "push", "--quiet", "origin", "main");
+        var pushed = await Worktree("r1", "T-1");
+        await Git(pushed.WorktreePath!, "add", "--all");
+        await Git(pushed.WorktreePath!, "commit", "--quiet", "-m", "work");
+        await Git(Repo, "push", "--quiet", "origin", pushed.Branch!);
+        await Git(Repo, "fetch", "--quiet", "origin");
+        var unpushed = await Worktree("r2", "T-2");
+        await Git(unpushed.WorktreePath!, "add", "--all");
+        await Git(unpushed.WorktreePath!, "commit", "--quiet", "-m", "a round that was never pushed");
+        await File.WriteAllTextAsync(Path.Combine(unpushed.WorktreePath!, "left-behind.txt"), "not committed");
+        var experiment = await Worktree("e1", "T-1", evaluation: "eval-1");
+
+        var plan = await CleanupPlan.InspectAsync(CleanupPlan.Build(
+            [Item("T-1", TicketState.Done, pushed), Item("T-2", TicketState.Done, unpushed)], [pushed, unpushed, experiment], _ => true));
+
+        var one = plan.Single(i => i.Branch == pushed.Branch);
+        Assert.True(one.DeleteBranch); // its last commit is on GitHub
+        Assert.Equal(0, one.Uncommitted);
+        var two = plan.Single(i => i.Branch == unpushed.Branch);
+        Assert.False(two.DeleteBranch); // kept: nothing else holds that round
+        Assert.NotNull(two.BranchKept);
+        Assert.Equal(1, two.Uncommitted);
+        Assert.True(plan.Single(i => i.Branch == experiment.Branch).DeleteBranch); // an experiment is not held to this
+
+        var warnings = CleanupPlan.Warnings(plan);
+        Assert.Contains("never committed", warnings);
+        Assert.Contains(unpushed.Branch!, warnings);
+
+        await new CleanupActions(new ListLog(_log)).RunAsync(plan, "test");
+        Assert.Contains(unpushed.Branch!, await Git(Repo, "branch", "--list", unpushed.Branch!)); // still there
+        Assert.Equal("", await Git(Repo, "branch", "--list", pushed.Branch!));
+    }
+
+    [Fact]
     public async Task Only_finished_work_is_listed_and_only_merged_or_evaluation_branches_are_deleted()
     {
         var merged = await Worktree("m1", "T-1");

@@ -96,7 +96,14 @@ public enum PlanTicketStatus
     Blocked,
 }
 
-public sealed record PlanTicketProgress(PlanTicket Ticket, string TicketId, PlanTicketStatus Status, decimal SpentUsd, IReadOnlyList<string> WaitsFor);
+public sealed record PlanTicketProgress(PlanTicket Ticket, string TicketId, PlanTicketStatus Status, decimal SpentUsd, IReadOnlyList<string> WaitsFor)
+{
+    /// <summary>
+    /// For a ticket without an amount of its own that may start now: what the plan gives its run, a share of what
+    /// is left of the plan's budget (see <see cref="WorkPlanProgress.Startable"/>). Null for every other ticket.
+    /// </summary>
+    public decimal? GrantUsd { get; init; }
+}
 
 /// <summary>Where an approved plan stands, worked out from the project's tickets and runs. Nothing here is stored.</summary>
 public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTicketProgress> Tickets, decimal SpentUsd, decimal ReservedUsd)
@@ -150,11 +157,19 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
         return new WorkPlanProgress(plan, tickets, tickets.Sum(t => t.SpentUsd), reserved);
     }
 
+    /// <summary>The least a run is started with: below it nothing useful gets done.</summary>
+    public const decimal SmallestGrantUsd = 0.05m;
+
     /// <summary>
     /// The tickets to start now: ready ones in the plan's order, as many as the free slots and the plan's budget
-    /// allow. <paramref name="starting"/> are tickets already being started (their run is not in the log yet).
+    /// allow. <paramref name="starting"/> are tickets already being started (their run is not in the log yet);
+    /// <paramref name="startingAmounts"/> says what those were given, where it is known.
+    /// A ticket without an amount of its own is held to the plan's budget all the same: it is given a share of
+    /// what is left of the plan (<see cref="PlanTicketProgress.GrantUsd"/>), an equal one among the tickets
+    /// without amounts that have not run yet, so the plan as a whole stays within what the owner approved.
     /// </summary>
-    public IReadOnlyList<PlanTicketProgress> Startable(decimal defaultTicketBudget, IReadOnlyCollection<string>? starting = null)
+    public IReadOnlyList<PlanTicketProgress> Startable(
+        decimal defaultTicketBudget, IReadOnlyCollection<string>? starting = null, IReadOnlyDictionary<string, decimal>? startingAmounts = null)
     {
         if (!IsActive || !Plan.IsStarted)
         {
@@ -162,20 +177,27 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
         }
 
         starting ??= [];
+        decimal Own(PlanTicketProgress t) => t.Ticket.BudgetUsd ?? defaultTicketBudget;
         var slots = Plan.Proposed.MaxParallel - Tickets.Count(t => t.Status == PlanTicketStatus.Running) - starting.Count;
         var left = Plan.Proposed.BudgetUsd - SpentUsd - ReservedUsd
-            - Tickets.Where(t => starting.Contains(t.TicketId)).Sum(t => t.Ticket.BudgetUsd ?? defaultTicketBudget);
+            - Tickets.Where(t => starting.Contains(t.TicketId)).Sum(t => startingAmounts?.GetValueOrDefault(t.TicketId) is > 0 and var given ? given : Own(t));
+
+        // What is left after the tickets with amounts of their own that still have to run, shared among those without.
+        var notRun = Tickets.Where(t => t.Status is PlanTicketStatus.Ready or PlanTicketStatus.Waiting && !starting.Contains(t.TicketId)).ToList();
+        var withoutAmount = notRun.Count(t => Own(t) == 0);
+        var share = withoutAmount == 0 ? 0 : Math.Floor(Math.Max(0, left - notRun.Sum(Own)) / withoutAmount * 100) / 100;
+
         var picked = new List<PlanTicketProgress>();
         foreach (var ticket in Tickets.Where(t => t.Status == PlanTicketStatus.Ready && !starting.Contains(t.TicketId)))
         {
-            var budget = ticket.Ticket.BudgetUsd ?? defaultTicketBudget;
-            // A ticket without an amount of its own (0) needs something left of the plan's budget; it is not held to an amount.
-            if (picked.Count >= slots || budget > left || (budget == 0 && left <= 0))
+            var own = Own(ticket);
+            var budget = own == 0 ? share : own;
+            if (picked.Count >= slots || budget > left || budget < SmallestGrantUsd)
             {
                 break; // in order: a later ticket does not jump ahead of one the budget cannot cover
             }
 
-            picked.Add(ticket);
+            picked.Add(own == 0 ? ticket with { GrantUsd = budget } : ticket);
             left -= budget;
         }
 
@@ -194,7 +216,8 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
         var budget = ready.Ticket.BudgetUsd ?? defaultTicketBudget;
         if (budget == 0)
         {
-            return Plan.Proposed.BudgetUsd - SpentUsd - ReservedUsd <= 0
+            // It has no amount of its own, so it would get a share of what is left of the plan: is there one?
+            return Startable(defaultTicketBudget).Count == 0 && Tickets.Count(t => t.Status == PlanTicketStatus.Running) < Plan.Proposed.MaxParallel
                 ? FormattableString.Invariant($"the plan's budget (${Plan.Proposed.BudgetUsd:0.00}) is used up: ${SpentUsd:0.00} spent, ${ReservedUsd:0.00} held by running work")
                 : null;
         }

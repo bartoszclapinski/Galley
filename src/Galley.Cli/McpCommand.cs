@@ -165,6 +165,8 @@ public sealed class GalleyTools
         var lines = new List<string>();
         lines.AddRange(map.Open.Where(w => w.BaseConflicts.Count > 0)
             .Select(w => $"- {w.TicketId} conflicts with the latest base in {string.Join(", ", w.BaseConflicts)} (update it with the base: request_send_back with a note to resolve the conflicts)"));
+        lines.AddRange(map.Open.Where(w => w.NotCompared is not null)
+            .Select(w => $"- {w.TicketId} could not be compared, so its conflicts are NOT known ({w.NotCompared!.Trim()})"));
         foreach (var o in map.Overlaps)
         {
             lines.Add(o.ConflictFiles switch

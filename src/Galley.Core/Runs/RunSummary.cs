@@ -45,6 +45,16 @@ public sealed record RunSummary
 
     public decimal? CostUsd { get; init; }
 
+    /// <summary>
+    /// When the run's money was spent: one entry per report (the agent's, each review's), with the time it was
+    /// reported. A review done again days later, or a run that works past midnight, counts on the day it happened.
+    /// Empty for a run that reported no cost.
+    /// </summary>
+    public IReadOnlyList<(DateTimeOffset At, decimal Usd)> Spending { get; init; } = [];
+
+    /// <summary>What the agent itself reported so far (without reviews), to tell a new report's share.</summary>
+    public decimal AuthorCostUsd { get; init; }
+
     /// <summary>What the run may spend in USD; while it runs, the rest of this is held from the daily budget.</summary>
     public decimal? BudgetUsd { get; init; }
 
@@ -208,7 +218,7 @@ public sealed class RunsProjection
 
             // The review is part of the run, so its cost is too (the author's cost comes first, in usage).
             // A review done again keeps the owner's dismissals of the findings it repeats word for word.
-            ReviewFinished r => run with { Review = r, CostUsd = (run.CostUsd ?? 0) + (r.CostUsd ?? 0), DismissedFindings = [.. run.DismissedFindings.Where(r.Findings.Contains)] },
+            ReviewFinished r => run with { Review = r, CostUsd = (run.CostUsd ?? 0) + (r.CostUsd ?? 0), Spending = r.CostUsd is > 0 and var reviewCost ? [.. run.Spending, (r.OccurredAt, reviewCost)] : run.Spending, DismissedFindings = [.. run.DismissedFindings.Where(r.Findings.Contains)] },
             FindingDecided d => run with
             {
                 DismissedFindings = d.Dismissed
@@ -241,7 +251,13 @@ public sealed class RunsProjection
                     : [.. run.ToolErrors, ToolInput.FirstLine(r.Output)],
             },
             StopRequested => run with { StopRequested = run.Status == RunStatus.Running },
-            UsageReported u => run with { Turns = u.Turns, CostUsd = u.CostUsd, Tokens = u.InputTokens + u.OutputTokens },
+            // The agent reports its total so far; what is new since its last report is what was spent now.
+            UsageReported u => run with
+            {
+                Turns = u.Turns, CostUsd = u.CostUsd, Tokens = u.InputTokens + u.OutputTokens,
+                AuthorCostUsd = u.CostUsd ?? run.AuthorCostUsd,
+                Spending = u.CostUsd is { } total && total - run.AuthorCostUsd > 0 ? [.. run.Spending, (u.OccurredAt, total - run.AuthorCostUsd)] : run.Spending,
+            },
             RunFinished f => run with
             {
                 Status = f.Outcome switch

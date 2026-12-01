@@ -73,6 +73,24 @@ public sealed class HeldWorkTests
     }
 
     [Fact]
+    public async Task One_start_at_a_time_the_next_waits_until_the_first_lets_go()
+    {
+        var home = Directory.CreateTempSubdirectory("galley-lock").FullName;
+
+        var first = await StartLock.AcquireAsync(home, TimeSpan.FromSeconds(5));
+        Assert.NotNull(first);
+        Assert.Null(await StartLock.AcquireAsync(home, TimeSpan.FromMilliseconds(400))); // held: the wait runs out
+
+        var second = StartLock.AcquireAsync(home, TimeSpan.FromSeconds(10));
+        await Task.Delay(300);
+        Assert.False(second.IsCompleted); // waiting
+        first!.Dispose();
+        first.Dispose(); // letting go twice is harmless
+        using var got = await second;
+        Assert.NotNull(got);
+    }
+
+    [Fact]
     public async Task Asking_twice_for_the_same_work_queues_it_once()
     {
         var log = new ListLog();

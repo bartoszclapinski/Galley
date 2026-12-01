@@ -345,7 +345,9 @@ public sealed partial class MainWindowViewModel
 
             var starting = progress.Tickets.Where(t => _planStarting.ContainsKey(PlanKey(project.Path, t.TicketId))).Select(t => t.TicketId).ToList();
             var held = progress.Tickets.Where(t => _planProblems.ContainsKey(PlanKey(project.Path, t.TicketId))).Select(t => t.TicketId).ToList();
-            foreach (var ticket in progress.Startable(DefaultTicketBudget(project), [.. starting, .. held]))
+            var given = progress.Tickets.Where(t => _planStarting.ContainsKey(PlanKey(project.Path, t.TicketId)))
+                .ToDictionary(t => t.TicketId, t => _planStarting[PlanKey(project.Path, t.TicketId)].BudgetUsd, StringComparer.OrdinalIgnoreCase);
+            foreach (var ticket in progress.Startable(DefaultTicketBudget(project), [.. starting, .. held], given))
             {
                 if (!TryStart(project, ticket, now))
                 {
@@ -375,17 +377,30 @@ public sealed partial class MainWindowViewModel
         var reviewAgent = config.ReviewAgent ?? AgentNames.ClaudeCode;
         var review = ticket.Ticket.Review ?? IntentReview.ReviewerModel(model, config.ReviewModel, reviewAgent) ?? IntentReview.Off;
         var budget = ticket.Ticket.BudgetUsd ?? DefaultTicketBudget(project);
+        var (spent, reserved) = DailyBudget.Today(_projection.Runs, CostSummary.Other(_retros, _assistant), now, TimeZoneInfo.Local, _isHostAlive);
+
+        // A ticket without an amount of its own gets its share of what is left of the plan, and no more than is left
+        // of the day: an amount like any other from here on, held for it and counted against both.
+        var costs = DailyBudget.Planned(1m, agent, review == IntentReview.Off ? null : reviewAgent) > 0;
+        if (budget == 0 && costs && ticket.GrantUsd is { } grant)
+        {
+            var dayLeft = DailyBudget.Left(_config.DailyBudgetUsd, spent, reserved + _planStarting.Values.Sum(s => s.BudgetUsd));
+            budget = dayLeft is { } rest ? Math.Min(grant, Math.Max(0, rest)) : grant;
+            if (budget < WorkPlanProgress.SmallestGrantUsd)
+            {
+                budget = 0; // nothing left of the day: it waits, below, like any run without an amount
+            }
+        }
 
         // Today's budget, counting what the runs launched a moment ago may spend (they are not in the log yet).
         var planned = DailyBudget.Planned(budget, agent, review == IntentReview.Off ? null : reviewAgent);
-        var (spent, reserved) = DailyBudget.Today(_projection.Runs, CostSummary.Other(_retros, _assistant), now, TimeZoneInfo.Local, _isHostAlive);
         var request = new LaunchRequest
         {
             Profile = _config.FindProfile(ticket.Ticket.Profile)?.Name, // deleted since: the agent and model written in the plan still hold
             TicketPath = path, ProjectPath = project.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = review,
             BudgetUsd = budget, Allow = config.Allow, BaseRef = MergedBase(project, ticket), Branch = ticket.Ticket.Branch,
         };
-        var open = budget == 0 && DailyBudget.Planned(1m, agent, review == IntentReview.Off ? null : reviewAgent) > 0;
+        var open = budget == 0 && costs;
         if ((DailyBudget.Refusal(_config.DailyBudgetUsd, spent, reserved + _planStarting.Values.Sum(s => s.BudgetUsd), planned) ?? (open ? NothingLeftToday() : null)) is { } refusal)
         {
             _planHeldByDay = refusal + " Resume paused goes on.";

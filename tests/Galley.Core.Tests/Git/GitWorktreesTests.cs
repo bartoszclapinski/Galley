@@ -348,5 +348,34 @@ public sealed class GitWorktreesTests : IAsyncLifetime
         Assert.Equal("0", await Git(Repo, "-c", "alias.env=!echo $GIT_TERMINAL_PROMPT", "env"));
     }
 
+    [Fact]
+    public async Task Conflict_markers_are_found_in_a_file_whose_name_has_other_than_plain_letters()
+    {
+        var name = "zażółć gęślą.md";
+        await File.WriteAllLinesAsync(Path.Combine(Repo, name), ["one"]);
+        await Git(Repo, "add", "--all");
+        await Git(Repo, "commit", "--quiet", "-m", "notes");
+        var origin = Path.Combine(_root, "origin-conflict.git");
+        await Git(_root, "init", "--quiet", "--bare", "-b", "main", origin);
+        await Git(Repo, "remote", "add", "origin", origin);
+        await Git(Repo, "push", "--quiet", "origin", "main");
+        var workspaces = new GitWorktrees(Worktrees);
+        var ws = (await workspaces.CreateAsync("r-conflict", Repo, baseRef: null)) with { BaseBranch = "main" };
+
+        await File.WriteAllLinesAsync(Path.Combine(ws.Path, name), ["the ticket's line"]);
+        await Git(ws.Path, "add", "--all");
+        await Git(ws.Path, "commit", "--quiet", "-m", "ticket");
+        await File.WriteAllLinesAsync(Path.Combine(Repo, name), ["the base's line"]);
+        await Git(Repo, "add", "--all");
+        await Git(Repo, "commit", "--quiet", "-m", "base moved");
+        await Git(Repo, "push", "--quiet", "origin", "main");
+
+        var conflicts = await workspaces.MergeBaseBranchAsync(ws, "main");
+
+        Assert.Equal([name], conflicts); // the real name, not git's quoted form: the agent is told which file to fix
+        var error = await Assert.ThrowsAsync<GitException>(() => workspaces.CommitAllAsync(ws, "round 2")); // the markers are still in it
+        Assert.Contains("Conflicts are not resolved", error.Message);
+    }
+
     private static Task<string> Git(string dir, params string[] args) => GitCli.RunAsync(dir, args);
 }

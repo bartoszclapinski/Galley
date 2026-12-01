@@ -31,10 +31,12 @@ public static class TicketParser
             throw new FormatException("The ticket front matter is not closed with '---'.");
         }
 
-        var fields = lines[1..end]
-            .Select(line => line.Split(':', 2))
-            .Where(parts => parts.Length == 2)
-            .ToDictionary(parts => parts[0].Trim().ToLowerInvariant(), parts => Unquote(parts[1].Trim()));
+        // A key that stands twice: the first one counts (the writer puts id and title first), and nothing throws.
+        var fields = new Dictionary<string, string>();
+        foreach (var parts in lines[1..end].Select(line => line.Split(':', 2)).Where(parts => parts.Length == 2))
+        {
+            fields.TryAdd(parts[0].Trim().ToLowerInvariant(), Unquote(parts[1].Trim()));
+        }
 
         var body = lines[(end + 1)..];
         return new Ticket

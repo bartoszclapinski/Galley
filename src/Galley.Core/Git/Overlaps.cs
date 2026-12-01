@@ -8,6 +8,13 @@ public sealed record OpenWork(string TicketId, string Title, RunSummary Run, IRe
 {
     public bool IsRunning => Run.Status == RunStatus.Running;
 
+    /// <summary>
+    /// Why this ticket could not be compared with the base (git could not do the merge test, or its branch or
+    /// worktree could not be read); null when it was. An empty <see cref="BaseConflicts"/> then means "not known",
+    /// not "merges cleanly".
+    /// </summary>
+    public string? NotCompared { get; init; }
+
     /// <summary>Ready to merge: the check passed (or there is none) and the reviewer found every intent line met.</summary>
     public bool IsReady => Run.Status == RunStatus.Completed && Run.Check?.Passed != false
         && (Run.Review is not { Error: null } review || review.Intent.All(v => v.Status == IntentStatus.Met));
@@ -94,12 +101,17 @@ public sealed class OverlapDetector
                 var baseRef = await GitChanges.BaseRefAsync(run.RepositoryRoot, run.BaseBranch, run.BaseCommit);
                 var running = run.Status == RunStatus.Running;
                 var files = running ? await LiveFilesAsync(run, baseRef) : await CommittedFilesAsync(run, baseRef);
-                var baseConflicts = running || files.Count == 0 ? [] : await MergeTestAsync(run.RepositoryRoot, baseRef, run.Branch) ?? [];
-                open.Add(new OpenWork(item.TicketId, item.Title, run, files, baseConflicts));
+                var baseConflicts = running || files.Count == 0 ? [] : await MergeTestAsync(run.RepositoryRoot, baseRef, run.Branch);
+                open.Add(new OpenWork(item.TicketId, item.Title, run, files, baseConflicts ?? [])
+                {
+                    NotCompared = baseConflicts is null ? "git could not test the merge with the base branch" : null,
+                });
             }
-            catch (GitException)
+            catch (GitException e)
             {
-                // a worktree or branch that is gone: nothing to compare
+                // A worktree or branch that cannot be read: the ticket stays on the map, marked as not compared.
+                // Left out, it would read as "no overlaps", and a missing result must never look like a pass.
+                open.Add(new OpenWork(item.TicketId, item.Title, run, [], []) { NotCompared = e.Message });
             }
 
             cancellationToken.ThrowIfCancellationRequested();

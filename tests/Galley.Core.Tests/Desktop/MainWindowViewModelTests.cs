@@ -56,7 +56,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         {
             // These tests have no git repositories: a run's branch stands somewhere, and it changed nothing protected,
             // unless a test says otherwise.
-            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
             ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
         };
         await vm.RefreshAsync();
@@ -1893,7 +1893,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
         {
-            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
             ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
         };
         await vm.RefreshAsync();
@@ -2120,7 +2120,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
         {
-            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
             ReadChanges = _ => throw new GitException("fatal: bad revision 'origin/main...galley/r1'"),
         };
         await vm.RefreshAsync();
@@ -2153,7 +2153,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
         {
-            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
             ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
         };
         await vm.RefreshAsync();
@@ -2562,7 +2562,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
         {
-            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"),
+            ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
             ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
         };
         await vm.RefreshAsync();

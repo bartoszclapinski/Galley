@@ -34,6 +34,11 @@ public static class MergeGate
             return new("the latest run has no review, and only reviewed work is merged without the owner.");
         }
 
+        if (review.Intent.Count == 0)
+        {
+            return new("the ticket has no Intent lines, so the review had nothing to measure the work against.");
+        }
+
         if (review.Intent.Where(v => v.Status != IntentStatus.Met).ToList() is { Count: > 0 } unmet)
         {
             return new($"the reviewer did not find the intent met ({unmet.Count} line{(unmet.Count == 1 ? "" : "s")} partly met or missed).");

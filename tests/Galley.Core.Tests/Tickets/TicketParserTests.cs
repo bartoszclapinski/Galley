@@ -4,6 +4,25 @@ namespace Galley.Core.Tests.Tickets;
 
 public sealed class TicketParserTests
 {
+    [Fact]
+    public async Task One_odd_ticket_file_is_one_broken_row_and_never_an_unreadable_backlog()
+    {
+        var project = Directory.CreateTempSubdirectory("galley-tickets").FullName;
+        var tickets = Directory.CreateDirectory(Path.Combine(project, ".galley", "tickets")).FullName;
+        await File.WriteAllLinesAsync(Path.Combine(tickets, "T-001.md"), ["---", "id: T-001", "title: \"Good\"", "---", "", "## Intent", "- works"]);
+        // The same key twice (for example a title with a line break written by an older version): the first counts.
+        await File.WriteAllLinesAsync(Path.Combine(tickets, "T-002.md"), ["---", "id: T-002", "title: \"Fix login\"", "id: T-999", "---", "", "## Intent", "- works"]);
+        await File.WriteAllLinesAsync(Path.Combine(tickets, "T-003.md"), ["no front matter at all"]);
+
+        var files = await TicketStore.LoadAsync(project);
+
+        Assert.Equal(["T-001", "T-002", null], files.Select(f => f.Ticket?.Id));
+        Assert.NotNull(files[2].Error);
+
+        // And a title is written as one line, so it cannot add front-matter lines of its own.
+        Assert.Equal("Fix login id: T-999 'now'", TicketWriter.OneLine("Fix login\r\nid: T-999 \"now\""));
+    }
+
     private const string Sample = """
         ---
         id: T-001

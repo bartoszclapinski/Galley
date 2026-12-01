@@ -508,6 +508,17 @@ public sealed class RunCoordinator(
                 }
             }
 
+            // The stop (the owner's, a limit's) came in the moment the agent ended: its work is complete, but nothing
+            // after it may run. A run that was neither checked nor reviewed must not look like one that had nothing to check.
+            if (finished.Outcome == RunOutcome.Completed && agentStopped && (!string.IsNullOrWhiteSpace(settings.Check) || settings.ReviewModel is not null))
+            {
+                finished = finished with
+                {
+                    Outcome = RunOutcome.Stopped,
+                    Error = Join(finished.Error, "Stopped after the agent finished: the work is committed but was not checked or reviewed."),
+                };
+            }
+
             // Checks only make sense for work the agent finished; an agent that was stopped skips them.
             if (finished.Outcome == RunOutcome.Completed && !agentStopped)
             {

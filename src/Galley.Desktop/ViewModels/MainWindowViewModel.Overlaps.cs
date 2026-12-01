@@ -144,6 +144,11 @@ public sealed partial class MainWindowViewModel
                 lines.Add($"Conflicts with the latest base branch in {string.Join(", ", work.BaseConflicts)}.");
             }
 
+            if (current.Work(item.TicketId) is { NotCompared: { } unknown })
+            {
+                lines.Add($"Not compared with the base branch or other tickets, so conflicts are not known: {unknown.Trim()}");
+            }
+
             // Tickets with the same kind of overlap on the same files share one line.
             foreach (var group in current.Of(item.TicketId).GroupBy(o => o.ConflictFiles switch
                      {

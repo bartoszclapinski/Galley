@@ -276,6 +276,13 @@ public static class IntentReview
                 ? list.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).ToList()
                 : [];
 
+            // An answer without the findings list is not a review that found nothing: it is not a review
+            // (for example some other JSON object lifted out of an agent's prose).
+            if (!root.TryGetProperty("findings", out var listed) || listed.ValueKind != JsonValueKind.Array)
+            {
+                throw new FormatException("the answer has no list of findings");
+            }
+
             var findings = Strings("findings");
 
             return new ReviewFinished

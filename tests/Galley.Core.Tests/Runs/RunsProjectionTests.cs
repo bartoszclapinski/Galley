@@ -17,6 +17,30 @@ public sealed class RunsProjectionTests
     };
 
     [Fact]
+    public void Money_counts_on_the_day_it_was_spent_not_on_the_day_its_run_started()
+    {
+        // Started late on the 20th, finished after midnight, reviewed again two days later.
+        var projection = new RunsProjection();
+        projection.Apply(S(Started("r1") with { OccurredAt = T0.AddHours(11.9) }));
+        projection.Apply(S(new UsageReported { RunId = "r1", OccurredAt = T0.AddHours(12.5), CostUsd = 2m }));
+        projection.Apply(S(new ReviewFinished { RunId = "r1", OccurredAt = T0.AddHours(12.6), Agent = "claude-code", CostUsd = 0.5m }));
+        projection.Apply(S(new RunFinished { RunId = "r1", OccurredAt = T0.AddHours(12.6), Outcome = RunOutcome.Completed }));
+        projection.Apply(S(new ReviewFinished { RunId = "r1", OccurredAt = T0.AddDays(2).AddHours(3), Agent = "claude-code", CostUsd = 1m }));
+
+        var run = projection.Find("r1")!;
+        Assert.Equal(3.5m, run.CostUsd); // the run's total is what it was
+        Assert.Equal([2m, 0.5m, 1m], run.Spending.Select(s => s.Usd));
+
+        decimal On(int day, int hour) => CostSummary.Of(projection.Runs, new DateTimeOffset(2026, 11, day, hour, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc).TodayUsd;
+        Assert.Equal(0m, On(20, 23));    // nothing was reported on the day it started
+        Assert.Equal(2.5m, On(21, 9));   // the agent's cost and the first review
+        Assert.Equal(1m, On(22, 20));    // the review done again counts on its own day: it cannot be spent twice
+
+        // A log from before amounts were dated: the whole cost on the day the run started, as it was.
+        Assert.Equal(4m, CostSummary.Of([run with { Spending = [], CostUsd = 4m }], T0.AddHours(11.95), TimeZoneInfo.Utc).TodayUsd);
+    }
+
+    [Fact]
     public void A_started_run_is_running_until_it_finishes()
     {
         var projection = new RunsProjection();

@@ -86,6 +86,10 @@ public sealed class IntentReviewTests
         Assert.Equal(["Refund ignores the tenant"], review.Findings);
         Assert.Equal(["A space is missing after = in main.js"], review.Notes);
 
+        // An answer without a list of findings is not a review that found nothing: it is not a review.
+        var notOne = IntentReview.Parse("r1", "claude-code", "opus", Intent, """{"summary":"All good.","status":"ok"}""", null);
+        Assert.NotNull(notOne.Error);
+
         var old = IntentReview.Parse("r1", "claude-code", "opus", Intent, """{"intent":[],"findings":["x"],"summary":"s"}""", null);
         Assert.Equal((1, 0), (old.Findings.Count, old.Notes.Count)); // an answer without notes: nothing is lost
 

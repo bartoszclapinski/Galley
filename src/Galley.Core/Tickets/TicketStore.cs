@@ -23,7 +23,7 @@ public static class TicketStore
             {
                 files.Add(new TicketFile(path, await TicketParser.LoadAsync(path, cancellationToken), null));
             }
-            catch (Exception e) when (e is FormatException or IOException)
+            catch (Exception e) when (e is FormatException or IOException or ArgumentException or UnauthorizedAccessException)
             {
                 files.Add(new TicketFile(path, null, e.Message));
             }

@@ -156,6 +156,34 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void Tickets_without_amounts_share_what_is_left_of_the_plans_budget_so_the_plan_keeps_to_what_was_approved()
+    {
+        // $5 for the plan: one ticket with $2 of its own, two without an amount.
+        var plan = Approved(Proposal(budget: 5m, tickets: [Ticket("a"), Ticket("b", budget: null), Ticket("c", budget: null)]));
+        PlanItem[] fresh = [Item("T-001", TicketState.Planned), Item("T-002", TicketState.Planned), Item("T-003", TicketState.Planned)];
+
+        // All three may start together; the two without amounts get half each of what a's $2 leaves: $1.50.
+        var start = Progress(plan, fresh).Startable(0m);
+        Assert.Equal([("T-001", null), ("T-002", 1.5m), ("T-003", 1.5m)], start.Select(t => (t.TicketId, t.GrantUsd)));
+        Assert.True(2m + start.Sum(t => t.GrantUsd ?? 0) <= 5m); // never more than the plan
+
+        // a spent more than its share of luck: $2.60. b runs with its $1.50 held. What is left for c is what is really left.
+        var later = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Running), Item("T-003", TicketState.Planned)],
+            Run("T-001", RunStatus.Completed, cost: 2.6m), Run("T-002", RunStatus.Running, cost: 0.2m, budget: 1.5m));
+        Assert.Equal(("T-003", 0.9m), later.Startable(0m).Select(t => (t.TicketId, t.GrantUsd!.Value)).Single());
+
+        // A run that is being started and not in the log yet holds what it was given.
+        var starting = Progress(plan, fresh).Startable(0m, starting: ["T-002"], startingAmounts: new Dictionary<string, decimal> { ["T-002"] = 1.5m });
+        Assert.Equal([("T-001", null), ("T-003", 1.5m)], starting.Select(t => (t.TicketId, t.GrantUsd)));
+
+        // Nothing worth starting with is left: it waits, and the plan says why.
+        var used = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Done), Item("T-003", TicketState.Planned)],
+            Run("T-001", RunStatus.Completed, cost: 3m), Run("T-002", RunStatus.Completed, cost: 1.98m));
+        Assert.Empty(used.Startable(0m));
+        Assert.Contains("is used up", used.Held(0m));
+    }
+
+    [Fact]
     public void A_ticket_without_an_amount_of_its_own_starts_while_anything_is_left_of_the_plans_budget()
     {
         var plan = Approved(Proposal(budget: 5m, tickets: [Ticket("a"), Ticket("b", budget: null)]));
