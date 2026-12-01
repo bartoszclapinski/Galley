@@ -203,9 +203,12 @@ public sealed class GalleyTools
 
     /// <summary>A request that is not decided yet: the owner's to approve, or delegated and about to be carried out by the app.</summary>
     private static string Waiting(AssistantRequested request, GalleyState state) =>
-        Delegation.ActsAlone(state.Config, request.Action, RoundOf(request, state)) && DateTimeOffset.UtcNow - request.OccurredAt < TimeSpan.FromMinutes(2)
+        Delegation.ActsAlone(state.Config, request.Action, RoundOf(request, state), StartsOf(request, state)) && DateTimeOffset.UtcNow - request.OccurredAt < TimeSpan.FromMinutes(2)
             ? "delegated: Galley is carrying it out now, which takes a few seconds (do not report it as waiting for the owner; say you asked and Galley is doing it)"
             : "waiting for the owner";
+
+    private static int StartsOf(AssistantRequested request, GalleyState state) =>
+        Delegation.DelegatedStarts(state.AssistantRequests, request.Project, request.TicketId, DateTimeOffset.UtcNow);
 
     private static int? RoundOf(AssistantRequested request, GalleyState state) =>
         request.Project is { } path ? state.FindProject(path)?.Items.FirstOrDefault(i => i.TicketId == request.TicketId)?.LatestRun?.Round : null;
@@ -496,10 +499,13 @@ public sealed class GalleyTools
     private static async Task<string> RequestAsync(IEventLog log, AssistantRequested request, GalleyState state, int? round = null)
     {
         await log.AppendAsync(request);
-        return Delegation.ActsAlone(state.Config, request.Action, round)
+        return Delegation.ActsAlone(state.Config, request.Action, round, StartsOf(request, state))
             ? $"Requested ({request.RequestId}): {request.Summary}. The owner delegated this kind of action: Galley carries it out within a few seconds, without his approval (when the app is open). Report it as asked for and being carried out, not as waiting for him; galley_requests says how it went once it is done."
             : $"Requested ({request.RequestId}): {request.Summary}. It waits for the owner's approval in Galley; it has not happened yet."
-                + (Delegation.Allows(state.Config.Delegate, request.Action) ? $" (Delegated, but this ticket is at round {round}: from round {Delegation.RoundCap(state.Config)} on a send back is the owner's decision.)" : "");
+                + (!Delegation.Allows(state.Config.Delegate, request.Action) ? ""
+                    : request.Action == AssistantAction.StartRun
+                        ? $" (Delegated, but this ticket was started for you {Delegation.StartCap} times within a day already: another start is the owner's decision.)"
+                        : $" (Delegated, but this ticket is at round {round}: from round {Delegation.RoundCap(state.Config)} on a send back is the owner's decision.)");
     }
 
     private static string NewRequestId() => "req-" + Guid.NewGuid().ToString("N")[..8];

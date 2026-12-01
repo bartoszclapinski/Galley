@@ -42,6 +42,9 @@ public sealed class GalleyState
             ? Galley.Core.Planning.WorkPlanProgress.Of(plan, project.Items, Runs.Runs.Where(r => Plan.BelongsTo(r, project.Config.Path)), IsHostAlive, project.Config.BudgetUsd ?? 1.00m)
             : null;
 
+    /// <summary>Every request the Assistant made, with its decision.</summary>
+    public IReadOnlyList<AssistantRequestState> AssistantRequests { get; private init; } = [];
+
     /// <summary>What the owner clicked in the app and did not work, oldest first.</summary>
     public IReadOnlyList<ActionFailed> FailedActions { get; private init; } = [];
 
@@ -77,7 +80,11 @@ public sealed class GalleyState
             projects.Add(new ProjectState(project, items, files));
         }
 
-        return new GalleyState(config, runs, projects, isHostAlive, [.. CostSummary.Other(retros, assistant)], plans) { FailedActions = failed };
+        return new GalleyState(config, runs, projects, isHostAlive, [.. CostSummary.Other(retros, assistant)], plans)
+        {
+            FailedActions = failed,
+            AssistantRequests = [.. assistant.Conversations.SelectMany(c => c.Requests)],
+        };
     }
 
     /// <summary>A project by name (case-insensitive) or path; with one project, that one.</summary>

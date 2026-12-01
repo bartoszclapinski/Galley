@@ -11,6 +11,9 @@ public sealed record AssistantMessage : RunEvent
     /// <summary>A wake: the runs it is about. Galley does not wake the Assistant for the same run twice.</summary>
     public IReadOnlyList<string> WokenFor { get; init; } = [];
 
+    /// <summary>The Assistant could not be started for a wake: these runs count as not woken for again.</summary>
+    public IReadOnlyList<string> WakeFailedFor { get; init; } = [];
+
     public required string Text { get; init; }
 
     /// <summary>The agent's session, so the next message continues the same conversation.</summary>

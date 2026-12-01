@@ -221,6 +221,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         { SourcePath: null } => "The ticket file is gone; only its past runs remain.",
         { State: TicketState.Running } => "This ticket is already running.",
         _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project to run its tickets.",
+        { } starting when IsStarting(SelectedProject.Path, starting) => "This ticket is being started.",
         _ when RunBudget(out _) is { } badBudget => badBudget,
         _ => null, // today's budget does not block: work it does not cover waits (see StartHoldNote)
     };
@@ -281,7 +282,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            _launcher.Start(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+            _launcher.Start(request, StartFailed(SelectedProject.Path, item.TicketId));
+            MarkStarting(SelectedProject.Path, item);
+            OnPropertyChanged(nameof(StartBlockedReason));
+            OnPropertyChanged(nameof(CanStart));
             StatusText = $"Starting {item.TicketId}…";
         }
         catch (Exception e)
@@ -353,13 +357,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // ── Refresh ───────────────────────────────────────────────────────────────
 
     /// <summary>Reads what changed since the last refresh. Safe to call often.</summary>
-    public async Task RefreshAsync()
+    public Task RefreshAsync() => _refreshing ? Task.CompletedTask : _refresh = RefreshOnceAsync();
+
+    private Task? _refresh;
+
+    /// <summary>
+    /// After an action: a refresh that started before the action ended may have read the log before the action
+    /// wrote to it, so it is waited for and another one follows. Only then does what is on screen (and what the
+    /// "still pending" checks read) include what the action did. Never called from inside a refresh.
+    /// </summary>
+    private async Task RefreshAfterActionAsync()
     {
-        if (_refreshing)
+        if (_refreshing && _refresh is { } early)
         {
+            await early;
+        }
+
+        if (_refreshing && _refresh is { } started)
+        {
+            await started; // the timer was quicker: this one began after the action
             return;
         }
 
+        await RefreshAsync();
+    }
+
+    private async Task RefreshOnceAsync()
+    {
         _refreshing = true;
         try
         {

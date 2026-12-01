@@ -33,6 +33,11 @@ public sealed partial class MainWindowViewModel
     private readonly HashSet<string> _delegatedTried = [];
     private readonly HashSet<string> _wokenNow = [];
 
+    /// <summary>After a wake whose Assistant could not be started, the next try waits this long.</summary>
+    private static readonly TimeSpan WakeRetryAfter = TimeSpan.FromMinutes(5);
+
+    private DateTimeOffset _wakeRetryAt = DateTimeOffset.MinValue;
+
     /// <summary>Why the Assistant was not woken although something is due (today's budget), or what it was last woken for.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AssistantModeText))]
@@ -88,9 +93,12 @@ public sealed partial class MainWindowViewModel
             var round = request.Action == AssistantAction.SendBack
                 ? Projects.FirstOrDefault(p => request.Project is not null && ProjectPaths.Same(p.Path, request.Project))?.Items.FirstOrDefault(i => i.TicketId == request.TicketId)?.LatestRun?.Round
                 : null;
-            if (!Delegation.ActsAlone(_config, request.Action, round))
+            var starts = request.Action == AssistantAction.StartRun
+                ? Delegation.DelegatedStarts(_assistant.Conversations.SelectMany(c => c.Requests), request.Project, request.TicketId, _now())
+                : 0;
+            if (!Delegation.ActsAlone(_config, request.Action, round, starts))
             {
-                continue; // at the round limit: the owner's decision again
+                continue; // at the round limit, or started for the Assistant often enough: the owner's decision again
             }
 
             try
@@ -121,7 +129,13 @@ public sealed partial class MainWindowViewModel
         }
 
         var now = _now();
-        if (_assistant.Conversations.Any(c => Delegation.IsManager(c.Id) && c.IsWaiting && now - c.Messages[^1].OccurredAt < WakeAnswerTimeout))
+        if (now < _wakeRetryAt)
+        {
+            return; // the Assistant could not be started a moment ago
+        }
+
+        if (_assistant.Conversations.Any(c => Delegation.IsManager(c.Id) && c.IsWaiting && c.Messages[^1].WakeFailedFor.Count == 0
+                && now - c.Messages[^1].OccurredAt < WakeAnswerTimeout))
         {
             return; // it is still on the last wake
         }
@@ -156,17 +170,35 @@ public sealed partial class MainWindowViewModel
             var runs = due.Select(i => i.LatestRun!.RunId).Concat(ready.Select(p => Delegation.PullRequestWakeKey(p.Item.LatestRun!.RunId))).ToList();
             _wokenNow.UnionWith(runs);
             await _eventLog.AppendAsync(new AssistantMessage { RunId = conversation, OccurredAt = now, Role = Delegation.GalleyRole, Text = message, WokenFor = runs });
-            _launcher.StartAsk(
-                new AskLaunchRequest
+            try
+            {
+                _launcher.StartAsk(
+                    new AskLaunchRequest
+                    {
+                        ConversationId = conversation,
+                        Message = message,
+                        Recorded = true,
+                        Model = string.IsNullOrWhiteSpace(AssistantModel) ? null : AssistantModel.Trim(),
+                        Agent = AssistantAgent == AgentNames.ClaudeCode ? null : AssistantAgent,
+                        BudgetUsd = _config.AssistantBudgetUsd > 0 ? _config.AssistantBudgetUsd : null,
+                    },
+                    reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or NotSupportedException)
+            {
+                // The wake is in the log (the Assistant reads it from there) and the Assistant never started: said in
+                // the log too, which makes these runs due again, and tried again a little later rather than at once.
+                await _eventLog.AppendAsync(new AssistantMessage
                 {
-                    ConversationId = conversation,
-                    Message = message,
-                    Recorded = true,
-                    Model = string.IsNullOrWhiteSpace(AssistantModel) ? null : AssistantModel.Trim(),
-                    Agent = AssistantAgent == AgentNames.ClaudeCode ? null : AssistantAgent,
-                    BudgetUsd = _config.AssistantBudgetUsd > 0 ? _config.AssistantBudgetUsd : null,
-                },
-                reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                    RunId = conversation, OccurredAt = now, Role = Delegation.GalleyRole,
+                    Text = $"(The Assistant could not be started for this: {e.Message})", WakeFailedFor = runs,
+                });
+                _wokenNow.ExceptWith(runs);
+                _wakeRetryAt = now + WakeRetryAfter;
+                ManagerNote = $"could not wake for {tickets}: {e.Message}";
+                return;
+            }
+
             ManagerNote = $"woken {now.ToLocalTime():HH:mm} for {tickets}";
             return;
         }

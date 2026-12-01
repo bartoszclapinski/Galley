@@ -61,6 +61,7 @@ public sealed class AssistantProjection
 
                 Get(m.RunId).Messages.Add(m);
                 WokenFor.UnionWith(m.WokenFor);
+                WokenFor.ExceptWith(m.WakeFailedFor);
                 break;
             case AssistantRequested r:
                 var conversation = Get(r.RunId);

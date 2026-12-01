@@ -301,6 +301,7 @@ public sealed partial class MainWindowViewModel
         { SourcePath: null } => "The ticket file is gone; a new round needs it.",
         { LatestRun.WorktreePath: null } => "The last run has no worktree to continue in.",
         _ when SelectedProject is not { IsRegistered: true } => "Add this repository as a project first.",
+        { } starting when IsStarting(SelectedProject.Path, starting) => "A run of this ticket is being started.",
         _ when RunBudget(out _) is { } badBudget => badBudget,
         _ => null, // today's budget does not block: a round it does not cover waits
     };
@@ -426,7 +427,8 @@ public sealed partial class MainWindowViewModel
         }
 
         var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged
-        Launch(() => _launcher.Start(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+        Launch(() => _launcher.Start(request, StartFailed(SelectedProject.Path, item.TicketId)));
+        MarkStarting(SelectedProject.Path, item);
         await _review.RecordSendBackAsync(item, note, at: decidedAt);
         StatusText = $"Sent {item.TicketId} back; round {run.Round + 1} is starting…";
     }
@@ -443,6 +445,11 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private async Task Confirm()
     {
+        if (IsBusy)
+        {
+            return; // another action is under way; the question stays and can be answered after it
+        }
+
         var (action, allowed, target) = (_pendingAction, _pendingAllowed, _pendingTarget);
         CancelConfirm();
         if (action is null)
@@ -559,6 +566,11 @@ public sealed partial class MainWindowViewModel
 
     private async Task RunActionAsync(Func<Task> action)
     {
+        if (IsBusy)
+        {
+            return; // one action at a time: the first to end would otherwise free the buttons for the other
+        }
+
         IsBusy = true;
         ActionError = null;
         try
@@ -568,7 +580,7 @@ public sealed partial class MainWindowViewModel
             var said = StatusText != before ? StatusText : null;
             DecisionNote = "";
             _lastPullRequestSync = DateTimeOffset.MinValue; // re-read pull requests now
-            await RefreshAsync();
+            await RefreshAfterActionAsync();
             StatusText = said ?? StatusText; // what the action said about itself outlives its own refresh
         }
         catch (Exception e) when (e is GitException or InvalidOperationException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)

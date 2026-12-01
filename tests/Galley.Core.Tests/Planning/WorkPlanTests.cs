@@ -74,6 +74,9 @@ public sealed class WorkPlanTests
         var start = Progress(plan, fresh);
         Assert.Equal(["T-001", "T-002"], start.Startable(1m).Select(t => t.TicketId));
         Assert.Equal(PlanTicketStatus.Waiting, start.Tickets[2].Status);
+
+        // A ticket that could not be started a moment ago is passed over, and the next one is not held up by it.
+        Assert.Equal(["T-002"], start.Startable(1m, skip: ["T-001"]).Select(t => t.TicketId));
         Assert.Equal(["T-001", "T-002"], start.Tickets[2].WaitsFor);
 
         var oneMerged = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.NeedsYou), Item("T-003", TicketState.Planned)]);

@@ -180,8 +180,10 @@ public sealed partial class MainWindowViewModel
     });
 
     [RelayCommand]
-    private Task RejectRequest(AssistantRequestViewModel? request) => request is null ? Task.CompletedTask : RunActionAsync(() =>
-        _eventLog.AppendAsync(new AssistantRequestDecided { RunId = request.State.Request.RunId, RequestId = request.State.Request.RequestId, Approved = false, DecidedBy = "desktop" }));
+    private Task RejectRequest(AssistantRequestViewModel? request) =>
+        request is null || IsBusy || _assistant.Request(request.State.Request.RequestId) is not { IsPending: true } // carried out or decided meanwhile: it stays what it was
+            ? Task.CompletedTask
+            : RunActionAsync(() => _eventLog.AppendAsync(new AssistantRequestDecided { RunId = request.State.Request.RunId, RequestId = request.State.Request.RequestId, Approved = false, DecidedBy = "desktop" }));
 
     /// <param name="delegated">Carried out without the owner's approval, because he delegated this kind of action.</param>
     private async Task<string> CarryOutAsync(AssistantRequested request, bool delegated = false)
@@ -212,6 +214,11 @@ public sealed partial class MainWindowViewModel
                     throw new InvalidOperationException($"{item.TicketId} cannot start now.");
                 }
 
+                if (IsStarting(p.Path, item))
+                {
+                    throw new InvalidOperationException($"{item.TicketId} is being started already.");
+                }
+
                 var profile = _config.FindProfile(request.Profile);
                 if (profile is null && request.Profile is { } gone)
                 {
@@ -236,7 +243,8 @@ public sealed partial class MainWindowViewModel
                     return await HoldAsync(p, "run", item.TicketId, item.TicketId, ProcessRunLauncher.BuildArguments(start), planned, openBudget: open, hold, heldBy: "assistant");
                 }
 
-                _launcher.Start(start, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                _launcher.Start(start, StartFailed(p.Path, item.TicketId));
+                MarkStarting(p.Path, item);
                 return $"Started {item.TicketId}.";
             }
 
@@ -256,6 +264,11 @@ public sealed partial class MainWindowViewModel
                 if (item.State == TicketState.Running)
                 {
                     throw new InvalidOperationException($"{item.TicketId} is running; two agents cannot share a worktree.");
+                }
+
+                if (IsStarting(p.Path, item))
+                {
+                    throw new InvalidOperationException($"A run of {item.TicketId} is being started; two agents cannot share a worktree.");
                 }
 
                 var sendBackReviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
@@ -278,7 +291,8 @@ public sealed partial class MainWindowViewModel
                 }
 
                 var decidedAt = DateTimeOffset.UtcNow; // before the round starts, so the decision belongs to the run it judged
-                Launch(() => _launcher.Start(round, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+                Launch(() => _launcher.Start(round, StartFailed(p.Path, item.TicketId)));
+                MarkStarting(p.Path, item);
                 await _review.RecordSendBackAsync(item, request.Note, decidedBy: "assistant", at: decidedAt);
                 return $"Sent {item.TicketId} back for round {run.Round + 1}.";
             }

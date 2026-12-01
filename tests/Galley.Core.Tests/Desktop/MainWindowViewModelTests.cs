@@ -1921,7 +1921,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     [Fact]
     public async Task Agents_come_from_the_project_and_cursor_runs_are_not_held_by_the_usd_budget()
     {
-        Tickets(Api, "T-1");
+        Tickets(Api, "T-1", "T-2");
         Run("old", Web, "T-9", RunOutcome.Completed, cost: 25m); // today's USD budget (20) is used up
         var vm = await CreateAsync(new ProjectConfig { Path = Api, Agent = "cursor", Model = "composer-2.5", ReviewAgent = "cursor" });
         vm.SelectedProject = vm.Projects.Single(p => p.Path == Api);
@@ -1938,6 +1938,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Assert.Equal("cursor", args[args.IndexOf("--agent") + 1]);
         Assert.Equal("cursor", args[args.IndexOf("--review-agent") + 1]);
 
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-2"); // T-1 is being started
         Assert.Null(vm.StartHoldNote);
         vm.StartReviewAgent = "claude-code"; // a Claude reviewer spends USD again: this run would wait for the budget
         Assert.Contains("budget", vm.StartHoldNote);
@@ -1946,7 +1947,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     [Fact]
     public async Task The_reviewer_model_is_prefilled_from_the_project_shown_when_automatic_and_passed_to_the_run()
     {
-        Tickets(Api, "T-1");
+        Tickets(Api, "T-1", "T-2");
         var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "haiku", ReviewModel = "opus" });
         vm.SelectedProject = vm.Projects[0];
         Assert.Equal("opus", vm.StartReviewModel);
@@ -1956,6 +1957,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         vm.StartRunCommand.Execute(null);
         Assert.Equal("opus", _launcher.Started[^1].ReviewModel);
 
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-2"); // T-1 is being started
         vm.StartReviewModel = "off";
         vm.StartRunCommand.Execute(null);
         Assert.Equal("off", _launcher.Started[^1].ReviewModel);
@@ -2225,7 +2227,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Assert.Contains("--recorded", wake.Arguments);
         Assert.StartsWith("manager-", wake.ConversationId);
         Assert.Contains("T-1", wake.Message);
-        Assert.Contains("starting a run; sending a ticket back (while its latest run is below round 3)", wake.Message);
+        Assert.Contains("starting a run (one ticket at most 2 times a day); sending a ticket back (while its latest run is below round 3)", wake.Message);
         Assert.Contains("Still waiting for his approval: opening a pull request", wake.Message);
         var woke = _log.Events.Select(e => e.Event).OfType<AssistantMessage>().Single();
         Assert.Equal(("galley", "r1"), (woke.Role, woke.WokenFor.Single()));
@@ -2256,6 +2258,59 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         vm.ToggleManagerLogCommand.Execute(null);
         Assert.Equal(wake.ConversationId, vm.ConversationId);
         Assert.True(vm.AssistantMessages[0].IsGalley);
+
+        // A late Reject on a row still on screen does not rewrite what was carried out.
+        var carriedOut = _log.Events.Select(e => e.Event).OfType<AssistantRequested>().First(r => r.RequestId == "req-1");
+        await vm.RejectRequestCommand.ExecuteAsync(new AssistantRequestViewModel(new Galley.Core.Assistant.AssistantRequestState(carriedOut, null)));
+        Assert.DoesNotContain(_log.Events.Select(e => e.Event).OfType<AssistantRequestDecided>(), d => !d.Approved);
+    }
+
+    [Fact]
+    public async Task A_ticket_just_started_cannot_be_started_again_until_its_run_shows_up_or_time_passed()
+    {
+        Tickets(Api, "T-1");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+
+        vm.StartRunCommand.Execute(null);
+        Assert.False(vm.CanStart);
+        Assert.Equal("This ticket is being started.", vm.StartBlockedReason);
+        vm.StartRunCommand.Execute(null); // an impatient second click
+        await vm.RefreshAsync();
+        vm.StartRunCommand.Execute(null);
+        Assert.Single(_launcher.Started);
+
+        // A run that never arrived did not start: after a while the ticket can be started again.
+        _now += TimeSpan.FromMinutes(3);
+        await vm.RefreshAsync();
+        Assert.True(vm.CanStart);
+        vm.StartRunCommand.Execute(null);
+        Assert.Equal(2, _launcher.Started.Count);
+    }
+
+    [Fact]
+    public async Task A_wake_whose_assistant_could_not_be_started_is_said_in_the_log_and_tried_again_later()
+    {
+        Tickets(Api, "T-1");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Delegate = new DelegateSettings { Wake = true } }).SaveAsync(ConfigPath);
+        _now += TimeSpan.FromMinutes(1);
+
+        _launcher.AskFails = new FileNotFoundException("galley.exe is missing");
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Empty(_launcher.Asks);
+        var failed = _log.Events.Select(e => e.Event).OfType<AssistantMessage>().Last();
+        Assert.Equal("r1", failed.WakeFailedFor.Single());
+        Assert.Contains("could not wake for T-1", vm.AssistantModeText);
+        Assert.Equal(2, _log.Events.Select(e => e.Event).OfType<AssistantMessage>().Count()); // not once per refresh
+
+        _launcher.AskFails = null;
+        _now += TimeSpan.FromMinutes(6);
+        await vm.RefreshAsync();
+        Assert.Contains("T-1", Assert.Single(_launcher.Asks).Message);
     }
 
     [Fact]
@@ -2697,7 +2752,18 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
 
         public List<AskLaunchRequest> Asks { get; } = [];
 
-        public void StartAsk(AskLaunchRequest request, Action<string> onEarlyExit) => Asks.Add(request);
+        /// <summary>Set to make starting the Assistant fail.</summary>
+        public Exception? AskFails { get; set; }
+
+        public void StartAsk(AskLaunchRequest request, Action<string> onEarlyExit)
+        {
+            if (AskFails is { } failure)
+            {
+                throw failure;
+            }
+
+            Asks.Add(request);
+        }
     }
 
     private sealed class ListEventLog : IEventLog

@@ -277,7 +277,7 @@ public sealed partial class MainWindowViewModel
         needsTicket: false);
 
     [RelayCommand]
-    private Task RejectProposal(ProposalViewModel? proposal) => proposal is null ? Task.CompletedTask : RunActionAsync(async () =>
+    private Task RejectProposal(ProposalViewModel? proposal) => proposal is null || IsBusy ? Task.CompletedTask : RunActionAsync(async () =>
     {
         await RetroActions.RejectAsync(proposal.Retro, proposal.Proposal, note: null);
         StatusText = $"{proposal.Id}: rejected.";

@@ -170,8 +170,14 @@ public sealed partial class MainWindowViewModel
     /// <summary>Tickets a run was just launched for, until the run shows up in the log (so nothing starts twice).</summary>
     private readonly Dictionary<string, (DateTimeOffset At, decimal BudgetUsd)> _planStarting = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Why a plan's ticket could not be started (shown in the plan's strip).</summary>
-    private readonly Dictionary<string, string> _planProblems = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Why a plan's ticket could not be started (shown in the plan's strip). Such a ticket is passed over, without
+    /// holding a slot or budget; the problem is forgotten when the ticket got going another way, and after
+    /// <see cref="ProblemRetryAfter"/> the plan tries it again.
+    /// </summary>
+    private readonly Dictionary<string, (DateTimeOffset At, string Reason)> _planProblems = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly TimeSpan ProblemRetryAfter = TimeSpan.FromMinutes(5);
 
     /// <summary>Proposals that wait for the owner, for the Assistant panel.</summary>
     public ObservableCollection<PlanProposalViewModel> PendingPlans { get; } = [];
@@ -318,6 +324,12 @@ public sealed partial class MainWindowViewModel
 
             if (active is not { } progress)
             {
+                // No plan in progress here: nothing of an earlier one is remembered.
+                foreach (var stale in _planProblems.Keys.Where(k => k.StartsWith(PlanKey(project.Path, ""), StringComparison.OrdinalIgnoreCase)).ToList())
+                {
+                    _planProblems.Remove(stale);
+                }
+
                 continue;
             }
 
@@ -331,8 +343,13 @@ public sealed partial class MainWindowViewModel
                     _planStarting.Remove(key);
                     if (ticket.Status == PlanTicketStatus.Ready)
                     {
-                        _planProblems.TryAdd(key, "its run did not start");
+                        _planProblems.TryAdd(key, (now, "its run did not start"));
                     }
+                }
+
+                if (_planProblems.TryGetValue(key, out var problem) && (ticket.Status != PlanTicketStatus.Ready || now - problem.At > ProblemRetryAfter))
+                {
+                    _planProblems.Remove(key); // it runs (started by hand, resumed) or is done; or it is time for another try
                 }
             }
 
@@ -347,7 +364,11 @@ public sealed partial class MainWindowViewModel
             var held = progress.Tickets.Where(t => _planProblems.ContainsKey(PlanKey(project.Path, t.TicketId))).Select(t => t.TicketId).ToList();
             var given = progress.Tickets.Where(t => _planStarting.ContainsKey(PlanKey(project.Path, t.TicketId)))
                 .ToDictionary(t => t.TicketId, t => _planStarting[PlanKey(project.Path, t.TicketId)].BudgetUsd, StringComparer.OrdinalIgnoreCase);
-            foreach (var ticket in progress.Startable(DefaultTicketBudget(project), [.. starting, .. held], given))
+            // Started by hand a moment ago (not in the log yet): on its way like the plan's own starts.
+            var byHand = progress.Tickets.Where(t => t.Status == PlanTicketStatus.Ready && !starting.Contains(t.TicketId)
+                    && project.Items.FirstOrDefault(i => string.Equals(i.TicketId, t.TicketId, StringComparison.OrdinalIgnoreCase)) is { } item && IsStarting(project.Path, item))
+                .Select(t => t.TicketId).ToList();
+            foreach (var ticket in progress.Startable(DefaultTicketBudget(project), [.. starting, .. byHand], given, skip: held))
             {
                 if (!TryStart(project, ticket, now))
                 {
@@ -414,12 +435,16 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            Launch(() => _launcher.Start(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => _planProblems[key] = reason)));
+            Launch(() => _launcher.Start(request, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                _planProblems[key] = (_now(), reason);
+                _planStarting.Remove(key); // it did not start: it holds no slot and no budget
+            })));
             _planStarting[key] = (now, planned);
         }
         catch (InvalidOperationException e)
         {
-            _planProblems[key] = e.Message;
+            _planProblems[key] = (now, e.Message);
         }
 
         return true;
@@ -471,7 +496,7 @@ public sealed partial class MainWindowViewModel
             foreach (var row in project.Rows.Where(r => r.IsTicket))
             {
                 var ticket = progress is { IsActive: true } ? progress.Tickets.FirstOrDefault(t => string.Equals(t.TicketId, row.TicketId, StringComparison.OrdinalIgnoreCase)) : null;
-                row.SetPlanNote(ticket is null ? "" : _planProblems.TryGetValue(PlanKey(project.Path, ticket.TicketId), out var problem) ? "plan · could not start: " + problem : ticket.Status switch
+                row.SetPlanNote(ticket is null ? "" : _planProblems.TryGetValue(PlanKey(project.Path, ticket.TicketId), out var problem) ? "plan · could not start: " + problem.Reason : ticket.Status switch
                 {
                     PlanTicketStatus.Waiting => "plan · waits for " + string.Join(", ", ticket.WaitsFor),
                     PlanTicketStatus.Blocked => "plan · blocked: " + string.Join(", ", ticket.WaitsFor) + " will not be merged",
@@ -495,7 +520,7 @@ public sealed partial class MainWindowViewModel
 
         string Ids(PlanTicketStatus status) => string.Join(", ", current.Tickets.Where(t => t.Status == status).Select(t => t.TicketId));
         var problems = current.Tickets.Where(t => _planProblems.ContainsKey(PlanKey(selected.Path, t.TicketId)))
-            .Select(t => $"{t.TicketId} could not start: {_planProblems[PlanKey(selected.Path, t.TicketId)]}").ToList();
+            .Select(t => $"{t.TicketId} could not start: {_planProblems[PlanKey(selected.Path, t.TicketId)].Reason}").ToList();
         PlanNextText = string.Join(" · ", new[]
         {
             problems.Count > 0 ? string.Join("; ", problems) : null,

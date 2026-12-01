@@ -40,6 +40,33 @@ public sealed class AssistantTests
     }
 
     [Fact]
+    public void A_ticket_is_started_for_the_assistant_only_so_often_and_voice_approves_only_what_is_named()
+    {
+        var config = new GalleyConfig { Delegate = new DelegateSettings { StartRun = true } };
+        var now = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+        AssistantRequestState Started(string id, string ticket, string by, double hoursAgo) => new(
+            new AssistantRequested { RunId = "chat", RequestId = id, Action = AssistantAction.StartRun, Project = @"C:\repo", TicketId = ticket, Summary = "start" },
+            new AssistantRequestDecided { RunId = "chat", RequestId = id, Approved = true, DecidedBy = by, OccurredAt = now.AddHours(-hoursAgo) });
+        AssistantRequestState[] requests =
+        [
+            Started("1", "T-1", "delegated", 30), // too long ago
+            Started("2", "T-1", "delegated", 3),
+            Started("3", "T-1", "desktop", 2), // the owner's own approval does not count
+            Started("4", "T-2", "delegated", 2), // another ticket
+            Started("5", "T-1", "delegated", 1),
+        ];
+
+        Assert.Equal(2, Delegation.DelegatedStarts(requests, @"C:\repo", "T-1", now));
+        Assert.Equal(1, Delegation.DelegatedStarts(requests, @"C:\repo", "T-2", now));
+        Assert.True(Delegation.ActsAlone(config, AssistantAction.StartRun, delegatedStarts: 1));
+        Assert.False(Delegation.ActsAlone(config, AssistantAction.StartRun, delegatedStarts: 2)); // a failing ticket is not restarted for ever
+
+        Assert.True(Delegation.ByVoice(AssistantAction.StartRun));
+        Assert.False(Delegation.ByVoice(AssistantAction.SaveProjectMap)); // what agents are told: read it, then click
+        Assert.False(Delegation.ByVoice(AssistantAction.Merge));
+    }
+
+    [Fact]
     public void Only_what_the_owner_delegated_is_done_alone_and_a_send_back_only_below_the_round_cap()
     {
         var nothing = new GalleyConfig();

@@ -169,7 +169,8 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
     /// without amounts that have not run yet, so the plan as a whole stays within what the owner approved.
     /// </summary>
     public IReadOnlyList<PlanTicketProgress> Startable(
-        decimal defaultTicketBudget, IReadOnlyCollection<string>? starting = null, IReadOnlyDictionary<string, decimal>? startingAmounts = null)
+        decimal defaultTicketBudget, IReadOnlyCollection<string>? starting = null, IReadOnlyDictionary<string, decimal>? startingAmounts = null,
+        IReadOnlyCollection<string>? skip = null)
     {
         if (!IsActive || !Plan.IsStarted)
         {
@@ -188,7 +189,8 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
         var share = withoutAmount == 0 ? 0 : Math.Floor(Math.Max(0, left - notRun.Sum(Own)) / withoutAmount * 100) / 100;
 
         var picked = new List<PlanTicketProgress>();
-        foreach (var ticket in Tickets.Where(t => t.Status == PlanTicketStatus.Ready && !starting.Contains(t.TicketId)))
+        // A ticket in skip could not be started a moment ago: it is passed over, and takes no slot and no budget meanwhile.
+        foreach (var ticket in Tickets.Where(t => t.Status == PlanTicketStatus.Ready && !starting.Contains(t.TicketId) && skip?.Contains(t.TicketId) != true))
         {
             var own = Own(ticket);
             var budget = own == 0 ? share : own;

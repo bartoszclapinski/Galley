@@ -38,15 +38,40 @@ public static class Delegation
     /// The request is carried out without the owner: its kind is delegated and, for a send back, the ticket has
     /// rounds left (<paramref name="round"/> is the round its latest run was).
     /// </summary>
-    public static bool ActsAlone(GalleyConfig config, AssistantAction action, int? round = null) =>
-        Allows(config.Delegate, action) && (action != AssistantAction.SendBack || (round ?? 1) < RoundCap(config));
+    /// <param name="delegatedStarts">For a start: how often the ticket was started for the Assistant lately (<see cref="DelegatedStarts"/>).</param>
+    public static bool ActsAlone(GalleyConfig config, AssistantAction action, int? round = null, int delegatedStarts = 0) =>
+        Allows(config.Delegate, action)
+        && (action != AssistantAction.SendBack || (round ?? 1) < RoundCap(config))
+        && (action != AssistantAction.StartRun || delegatedStarts < StartCap);
+
+    /// <summary>Starts of one ticket the Assistant gets on its own within <see cref="StartCapWindow"/>; the next one is the owner's decision.</summary>
+    public const int StartCap = 2;
+
+    public static readonly TimeSpan StartCapWindow = TimeSpan.FromHours(24);
+
+    /// <summary>How often a ticket was started for the Assistant without the owner within <see cref="StartCapWindow"/>.</summary>
+    public static int DelegatedStarts(IEnumerable<AssistantRequestState> requests, string? projectPath, string? ticketId, DateTimeOffset now) =>
+        projectPath is null || ticketId is null
+            ? 0
+            : requests.Count(r => r.Request.Action == AssistantAction.StartRun
+                && r.Decision is { Approved: true, DecidedBy: "delegated" } decision && now - decision.OccurredAt < StartCapWindow
+                && string.Equals(r.Request.TicketId, ticketId, StringComparison.OrdinalIgnoreCase)
+                && r.Request.Project is { } path && ProjectPaths.Same(path, projectPath));
+
+    /// <summary>
+    /// What the approval phrase may approve: a named list, so a new kind of action needs a click until someone
+    /// decides otherwise. Decisions about work (send back, pull request, merge) and what agents are told (the
+    /// project's map) are not on it.
+    /// </summary>
+    public static bool ByVoice(AssistantAction action) =>
+        action is AssistantAction.DraftTicket or AssistantAction.StartRun or AssistantAction.StopRun or AssistantAction.StartRetro;
 
     /// <summary>Two or three lines for the Assistant: what happens at once, what waits, what is never its.</summary>
     public static string Describe(GalleyConfig config)
     {
         var names = new (AssistantAction Action, string Name)[]
         {
-            (AssistantAction.StartRun, "starting a run"),
+            (AssistantAction.StartRun, $"starting a run (one ticket at most {StartCap} times a day)"),
             (AssistantAction.SendBack, $"sending a ticket back (while its latest run is below round {RoundCap(config)})"),
             (AssistantAction.OpenPullRequest, "opening a pull request"),
             (AssistantAction.Merge, "merging a pull request"),
@@ -54,7 +79,7 @@ public static class Delegation
             (AssistantAction.StopRun, "stopping a run"),
         };
         var alone = names.Where(n => Allows(config.Delegate, n.Action)).Select(n => n.Name).ToList();
-        var waits = names.Where(n => !Allows(config.Delegate, n.Action)).Select(n => n.Action == AssistantAction.SendBack ? "sending a ticket back" : n.Name)
+        var waits = names.Where(n => !Allows(config.Delegate, n.Action)).Select(n => n.Action == AssistantAction.SendBack ? "sending a ticket back" : n.Action == AssistantAction.StartRun ? "starting a run" : n.Name)
             .Concat(["a retro", "the project's map", "a plan"]).ToList();
         const string MergeRule = "\nA merge you ask for is refused, delegated or not, unless the latest run was reviewed with the intent met and no open finding, "
             + "the checks passed, nothing conflicts and no protected file is changed; merging despite any of these is the owner's own click.";

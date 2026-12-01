@@ -142,7 +142,7 @@ public sealed partial class MainWindowViewModel
 
         if (VoiceText.IsApproval(text))
         {
-            if (pending is [{ Request.Action: not (AssistantAction.SendBack or AssistantAction.OpenPullRequest or AssistantAction.Merge) } only])
+            if (pending is [{ } only] && Galley.Core.Assistant.Delegation.ByVoice(only.Request.Action))
             {
                 VoiceStatus = $"Approved by voice: {only.Request.Summary}";
                 await ApproveRequestCommand.ExecuteAsync(AssistantRequests.FirstOrDefault(r => r.State.Request.RequestId == only.Request.RequestId)
@@ -152,7 +152,7 @@ public sealed partial class MainWindowViewModel
 
             VoiceStatus = pending.Count == 0 ? "Nothing waits for approval."
                 : pending.Count > 1 ? "Several requests wait; approve them with a click."
-                : "Decisions about work (send back, pull request, merge) need a click.";
+                : "Decisions about work (send back, pull request, merge) and changes to what agents are told need a click.";
             return;
         }
 

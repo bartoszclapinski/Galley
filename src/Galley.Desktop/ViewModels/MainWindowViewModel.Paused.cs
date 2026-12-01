@@ -18,7 +18,7 @@ public sealed partial class MainWindowViewModel
     private readonly HeldWorkProjection _held = new();
 
     private IReadOnlyList<PlanItem> PausedTickets => SelectedProject is { IsRegistered: true } project
-        ? project.Items.Where(i => i is { State: TicketState.Stopped, SourcePath: not null, LatestRun: { PausedBy: not null, WorktreePath: not null } }).ToList()
+        ? project.Items.Where(i => i is { State: TicketState.Stopped, SourcePath: not null, LatestRun: { PausedBy: not null, WorktreePath: not null } } && !IsStarting(project.Path, i)).ToList()
         : [];
 
     private IReadOnlyList<WorkHeld> HeldWork => SelectedProject is { IsRegistered: true } project ? _held.Waiting(project.Path) : [];
@@ -126,7 +126,8 @@ public sealed partial class MainWindowViewModel
                         ContinueRunId = run.RunId,
                         Resume = true,
                     },
-                    reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                    StartFailed(project.Path, item.TicketId));
+                MarkStarting(project.Path, item);
                 resumed.Add(item.TicketId);
             }
 
@@ -143,7 +144,13 @@ public sealed partial class MainWindowViewModel
                 }
 
                 var at = DateTimeOffset.UtcNow; // before the round starts, so a send back belongs to the run it judged
-                _launcher.StartArguments(project.Path, held.Arguments, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                _launcher.StartArguments(project.Path, held.Arguments,
+                    item is null ? reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason) : StartFailed(project.Path, item.TicketId));
+                if (item is not null)
+                {
+                    MarkStarting(project.Path, item);
+                }
+
                 if (held.SendBack && item is not null)
                 {
                     await _review.RecordSendBackAsync(item, held.Note, decidedBy: held.HeldBy == "assistant" ? "assistant" : "desktop", at: at);
@@ -167,10 +174,9 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
+            await RefreshAfterActionAsync();
             IsBusy = false;
         }
-
-        await RefreshAsync();
     }
 
     /// <summary>Takes what waits for the budget out of the queue without starting it. Paused runs are not touched.</summary>
