@@ -154,8 +154,13 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
 
         if (options.Isolated)
         {
+            // A session that only reads or only uses Galley's tools (the reviewer, the Assistant, a retro) loads no
+            // settings at all: its folder may be a worktree an agent wrote to, and a hook in a settings file there is
+            // a command Claude Code runs by itself, whatever tools the session has. The author keeps the project's
+            // settings and its CLAUDE.md; what an agent does to those files is undone after each run (ToolSettings).
+            // Checked live with Claude Code 2.1.326 on 2026-12-01: with "" neither hooks nor CLAUDE.md are loaded.
             info.ArgumentList.Add("--setting-sources");
-            info.ArgumentList.Add("project,local");
+            info.ArgumentList.Add(restricted ? "" : "project,local");
             info.ArgumentList.Add("--disable-slash-commands");
         }
 

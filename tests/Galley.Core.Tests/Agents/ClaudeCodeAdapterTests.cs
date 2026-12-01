@@ -96,6 +96,11 @@ public sealed class ClaudeCodeAdapterTests
         Assert.Equal("Answer in English.", ruled[ruled.IndexOf("--append-system-prompt") + 1]); // said on every call, also when a session is continued
 
         Assert.Equal("project,local", isolated[isolated.IndexOf("--setting-sources") + 1]); // no user settings: language, plugins, permissions
+
+        // A session that only reads (the reviewer) loads no settings at all: it works in a folder an agent wrote to,
+        // and a hook in a settings file there would be run whatever tools the session has.
+        var reviewer = new ClaudeCodeAdapter(new ClaudeCodeOptions()).BuildStartInfo(Request(".") with { ReadOnly = true }, Guid.Empty).ArgumentList.ToList();
+        Assert.Equal("", reviewer[reviewer.IndexOf("--setting-sources") + 1]);
         Assert.Contains("--strict-mcp-config", isolated); // no user MCP servers, e.g. mail or drive connectors
         Assert.Contains("--disable-slash-commands", isolated); // no personal skills or commands
 

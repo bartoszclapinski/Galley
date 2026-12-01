@@ -11,7 +11,11 @@ namespace Galley.Core.Review;
 /// </summary>
 public static partial class ProtectedPaths
 {
-    public static readonly IReadOnlyList<string> Always = [".galley/"];
+    /// <summary>
+    /// Galley's own files, and the files that say what agents may do (<see cref="Git.ToolSettings"/>). Galley puts
+    /// the latter back after every run, so they should never show up as changed; if they do, it must be seen.
+    /// </summary>
+    public static readonly IReadOnlyList<string> Always = [".galley/", .. Git.ToolSettings.Paths];
 
     /// <summary>The changed files that are protected. An entry ending in "/" protects a directory, any other one file.</summary>
     public static IReadOnlyList<string> Changed(IEnumerable<string> changedFiles, IReadOnlyList<string>? projectProtected = null)

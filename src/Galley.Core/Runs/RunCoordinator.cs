@@ -297,6 +297,20 @@ public sealed class RunCoordinator(
             yield break;
         }
 
+        // A later round starts in a worktree an agent has written to. If a run before it ended without tidying up (a
+        // crash), tool settings an agent left there would now apply to this agent: they are put back first.
+        if (resume is not null)
+        {
+            try
+            {
+                await workspaces.RevertToolSettingsAsync(workspace);
+            }
+            catch (GitException)
+            {
+                // the same is tried again when this round ends, and reported there
+            }
+        }
+
         // Where the branch stands before this round touches it: a clean merge of the base moves it without Galley committing anything.
         var headBefore = resume is null ? null : await workspaces.HeadAsync(workspace);
         IReadOnlyList<string> conflicts = [];
@@ -410,6 +424,23 @@ public sealed class RunCoordinator(
             if (progress.HasSkills)
             {
                 RunSkills.Remove(workspace.Path); // before the commit, the check and the review: they are no part of the work
+            }
+
+            // Before the commit, the check and the review: an agent does not get to say what agents may do.
+            try
+            {
+                if (await workspaces.RevertToolSettingsAsync(workspace) is { Count: > 0 } putBack)
+                {
+                    finished = finished with { Error = Join(finished.Error, ToolSettings.Note(putBack)) };
+                }
+            }
+            catch (GitException e)
+            {
+                finished = finished with
+                {
+                    Outcome = finished.Outcome == RunOutcome.Completed ? RunOutcome.Failed : finished.Outcome,
+                    Error = Join(finished.Error, e.Message),
+                };
             }
 
             CommitInfo? commit = null;
@@ -662,6 +693,7 @@ public sealed class RunCoordinator(
         }
 
         var workspace = new RunWorkspace(root, path, branch, baseRef, baseCommit, run.BaseBranch);
+        await workspaces.RevertToolSettingsAsync(workspace); // the reviewer works in a folder an agent wrote to
         var (instructions, _) = ProjectInstructions.Read(workspace.Path);
         var review = await ReviewAsync(run.RunId, ticket, workspace, model, budget, run.Check, instructions, protectedPaths, stop, earlier);
         if (review is not null)

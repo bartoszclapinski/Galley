@@ -44,6 +44,18 @@ public sealed partial class GitWorktrees(string worktreesRoot) : IRunWorkspaces
         return new RunWorkspace(root, path, branch, baseName, baseCommit, await BranchNameAsync(root, baseRef));
     }
 
+    public async Task<IReadOnlyList<string>> RevertToolSettingsAsync(RunWorkspace workspace)
+    {
+        try
+        {
+            return await ToolSettings.RevertAsync(workspace);
+        }
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+        {
+            throw new GitException($"could not put the tool settings back ({e.Message})");
+        }
+    }
+
     public async Task<string?> HeadAsync(RunWorkspace workspace)
     {
         if (!Directory.Exists(workspace.Path))

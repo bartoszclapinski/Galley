@@ -16,6 +16,12 @@ public interface IRunWorkspaces
     Task<RunWorkspace> CreateAsync(string runId, string repositoryPath, string? baseRef, BranchChoice? branch, CancellationToken cancellationToken = default) =>
         CreateAsync(runId, repositoryPath, baseRef, cancellationToken);
 
+    /// <summary>
+    /// Undoes what an agent did to the files that say what agents may do (see <see cref="ToolSettings"/>).
+    /// Returns the paths that were put back.
+    /// </summary>
+    Task<IReadOnlyList<string>> RevertToolSettingsAsync(RunWorkspace workspace) => Task.FromResult<IReadOnlyList<string>>([]);
+
     /// <summary>The commit the workspace's branch stands at now, or null when it cannot be told.</summary>
     Task<string?> HeadAsync(RunWorkspace workspace) => Task.FromResult<string?>(null);
 
