@@ -31,6 +31,12 @@ public sealed record ClaudeCodeOptions
     /// started them and can be compared.
     /// </summary>
     public bool Isolated { get; init; } = true;
+
+    /// <summary>
+    /// How long a run that is being stopped gets to end by itself after it was asked to interrupt, before its
+    /// process is killed. An interrupted Claude Code still reports what the run cost; a killed one reports nothing.
+    /// </summary>
+    public TimeSpan StopGrace { get; init; } = TimeSpan.FromSeconds(8);
 }
 
 /// <summary>
@@ -81,7 +87,10 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
         await SendPromptAsync(process, request.Prompt);
 
         await using var nativeLog = OpenNativeLog(request.NativeLogPath);
-        await using var stop = cancellationToken.Register(() => KillTree(process));
+        // Stopping asks Claude Code to interrupt first: it then ends its turn and prints its result line, which is
+        // the only place the run's cost is reported. A killed process reports nothing, and money that is not
+        // reported is not counted against any budget. The kill follows if it does not end in time.
+        await using var stop = cancellationToken.Register(() => _ = InterruptThenKillAsync(process, options.StopGrace));
 
         while (await process.StandardOutput.ReadLineAsync(CancellationToken.None) is { } line)
         {
@@ -93,7 +102,17 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
 
             foreach (var @event in translator.Translate(line))
             {
+                if (@event is RunFinished && cancellationToken.IsCancellationRequested)
+                {
+                    continue; // the interrupted turn's own ending; this run ends as stopped, below
+                }
+
                 yield return @event;
+            }
+
+            if (translator.SawResult)
+            {
+                CloseInput(process); // the one turn is over: with its input closed Claude Code exits
             }
         }
 
@@ -252,7 +271,52 @@ public sealed class ClaudeCodeAdapter(ClaudeCodeOptions options) : IAgentAdapter
         });
         await process.StandardInput.WriteLineAsync(message);
         await process.StandardInput.FlushAsync();
-        process.StandardInput.Close(); // one prompt per run: closing stdin lets Claude finish after the last turn
+        // The input stays open until the result arrives: it is how a run is asked to interrupt (see RunAsync).
+    }
+
+    private static void CloseInput(Process process)
+    {
+        try
+        {
+            process.StandardInput.Close();
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // closed already, or the process is gone
+        }
+    }
+
+    /// <summary>Asks the session to interrupt its turn (it then reports its cost and ends), and kills it if it has not ended in time.</summary>
+    private static async Task InterruptThenKillAsync(Process process, TimeSpan grace)
+    {
+        try
+        {
+            var interrupt = JsonSerializer.Serialize(new
+            {
+                type = "control_request",
+                request_id = "galley-stop",
+                request = new { subtype = "interrupt" },
+            });
+            await process.StandardInput.WriteLineAsync(interrupt);
+            await process.StandardInput.FlushAsync();
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // no way to ask any more: the kill below ends it
+            grace = TimeSpan.Zero;
+        }
+
+        try
+        {
+            using var waited = new CancellationTokenSource(grace);
+            await process.WaitForExitAsync(waited.Token);
+        }
+        catch (Exception e) when (e is OperationCanceledException or InvalidOperationException)
+        {
+            // did not end in time (or cannot be waited for): killed below
+        }
+
+        KillTree(process);
     }
 
     private static bool TryStart(Process process, out string? error)

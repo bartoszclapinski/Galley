@@ -160,7 +160,10 @@ public sealed class ClaudeCodeAdapterTests
         }
 
         Assert.Equal(RunOutcome.Stopped, Assert.IsType<RunFinished>(events.Last()).Outcome);
+        Assert.Single(events.OfType<RunFinished>()); // the interrupted turn's own ending is not a second outcome
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"stopping took {watch.Elapsed}");
+        // A stopped run still says what it cost: it is asked to interrupt before it is killed.
+        Assert.NotNull(events.OfType<UsageReported>().Single().CostUsd);
     }
 
     private static AgentRunRequest Request(string workingDirectory) => new()
