@@ -1041,7 +1041,7 @@
         </Border>
 
         <!-- ═══ Status bar ═══ -->
-        <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E4E4E0" BorderThickness="0,1,0,0" Padding="16,4">
+        <Border x:Name="StatusBar" DockPanel.Dock="Bottom" Background="White" BorderBrush="#E4E4E0" BorderThickness="0,1,0,0" Padding="16,4">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Classes="muted mono" FontSize="11" VerticalAlignment="Center" MaxWidth="560" TextTrimming="CharacterEllipsis" Margin="14,0,0,0"
                            ToolTip.Tip="{Binding EventLogPath}">
@@ -1051,6 +1051,20 @@
                 <Button DockPanel.Dock="Left" Classes="link" FontSize="11" Padding="0" Margin="14,0,0,0" IsVisible="{Binding HasUpdate}"
                         Content="{Binding UpdateText}" Command="{Binding InstallUpdateCommand}" IsEnabled="{Binding CanInstallUpdate}" VerticalAlignment="Center" />
                 <Panel />
+            </DockPanel>
+        </Border>
+
+        <!-- What went wrong with the last action, on the screens that have no place of their own for it (Runs shows it by its buttons). -->
+        <Border DockPanel.Dock="Bottom" Classes="failed" Margin="16,0,16,8">
+            <Border.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="HasActionError" />
+                    <Binding Path="!IsProjectView" />
+                </MultiBinding>
+            </Border.IsVisible>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Classes="ghost" Content="OK" Command="{Binding DismissActionErrorCommand}" Padding="10,4" Margin="12,0,0,0" VerticalAlignment="Top" />
+                <SelectableTextBlock TextWrapping="Wrap" VerticalAlignment="Center"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding ActionError, Mode=OneWay}" /></SelectableTextBlock>
             </DockPanel>
         </Border>
 
@@ -1254,6 +1268,10 @@
                             <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                         </DockPanel>
                     </Border>
+                    <Border Classes="blocked" HorizontalAlignment="Left" MaxWidth="900" Margin="18,10,18,0"
+                            IsVisible="{Binding ResumeBlockedReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <TextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="Resume paused cannot go on yet: " /><Run Text="{Binding ResumeBlockedReason, Mode=OneWay}" /></TextBlock>
+                    </Border>
                     <TextBlock Classes="muted" Text="{Binding SelectedProject.Hint}" TextWrapping="Wrap" Margin="18,10"
                                IsVisible="{Binding SelectedProject.Hint, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     <TextBlock Foreground="#A8372A" Text="{Binding SelectedProject.BrokenFilesText}" TextWrapping="Wrap" Margin="18,6"
@@ -1268,6 +1286,15 @@
                 </Border>
                 <Border DockPanel.Dock="Top" IsVisible="{Binding HasPlan}" Margin="18,12,18,12" Background="#F2F6FB" BorderBrush="#BCD5F1" BorderThickness="1" CornerRadius="6" Padding="12,10">
                     <DockPanel>
+                        <Border DockPanel.Dock="Bottom" Classes="confirm" IsVisible="{Binding IsConfirmingPlan}" Margin="0,10,0,0">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                                    <Button Classes="danger" Content="Cancel the plan" Command="{Binding ConfirmCommand}" />
+                                    <Button Classes="ghost" Content="Keep it" Command="{Binding CancelConfirmCommand}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
                         <Button DockPanel.Dock="Right" Classes="ghost" Content="Cancel plan" Command="{Binding CancelPlanCommand}" VerticalAlignment="Top" Margin="8,0,0,0" />
                         <Button DockPanel.Dock="Right" Classes="option primary" Content="Start plan" Command="{Binding StartPlanCommand}" IsVisible="{Binding PlanWaitsForStart}" VerticalAlignment="Top" Margin="12,0,0,0" />
                         <StackPanel Spacing="4">

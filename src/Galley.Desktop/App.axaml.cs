@@ -30,6 +30,11 @@ public partial class App : Application
                     (await Galley.Core.Projects.GalleyConfig.LoadAsync(GalleyPaths.Config)).CursorCli ?? "agent"),
             });
 
+            if (Services.AppUpdates.FailedUpdateNote(desktop.Args ?? []) is { } notInstalled)
+            {
+                (desktop.MainWindow.DataContext as MainWindowViewModel)?.ReportProblem(notInstalled);
+            }
+
             // The last resort: an error no command caught does not close the app. It is written down and said on
             // screen; the app goes on (a restart is advised in the message).
             Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>

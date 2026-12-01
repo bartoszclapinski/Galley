@@ -116,12 +116,19 @@ public static class AppUpdates
         request.Headers.UserAgent.ParseAdd("Galley"); // GitHub's API wants a client name; nothing identifies the user
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var answer = await http.SendAsync(request, cancellationToken);
-        if (!answer.IsSuccessStatusCode || Newer(await answer.Content.ReadAsStringAsync(cancellationToken), current) is not { } release)
+        if (!answer.IsSuccessStatusCode)
         {
             return null;
         }
 
+        if (Newer(await answer.Content.ReadAsStringAsync(cancellationToken), current) is not { } release)
+        {
+            RemoveDownloads(directory, keep: null); // up to date: the installer that brought this version is not needed any more
+            return null;
+        }
+
         Directory.CreateDirectory(directory);
+        RemoveDownloads(directory, keep: release.InstallerName); // older installers, and what an interrupted download left
         var installer = Path.Combine(directory, release.InstallerName);
         if (await IsIntactAsync(installer, release, cancellationToken))
         {
@@ -150,6 +157,27 @@ public static class AppUpdates
 
         File.Move(part, installer, overwrite: true);
         return (release, installer);
+    }
+
+    /// <summary>Empties the folder downloads are kept in (it holds nothing else), except the file named. A file that cannot be removed stays.</summary>
+    private static void RemoveDownloads(string directory, string? keep)
+    {
+        if (!Directory.Exists(directory))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.GetFiles(directory).Where(f => !string.Equals(Path.GetFileName(f), keep, StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // in use right now: the next check removes it
+            }
+        }
     }
 
     private static string? Text(JsonElement element, string name) =>

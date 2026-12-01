@@ -108,10 +108,15 @@ public sealed partial class MainWindowViewModel
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsConfirming), nameof(IsConfirmingCleanup))]
+    [NotifyPropertyChangedFor(nameof(IsConfirming), nameof(IsConfirmingCleanup), nameof(IsConfirmingPlan))]
     public partial string? ConfirmText { get; set; }
 
-    public bool IsConfirming => ConfirmText is not null && !_confirmingCleanup;
+    public bool IsConfirming => ConfirmText is not null && !_confirmingCleanup && !_confirmingPlan;
+
+    /// <summary>The question is about the plan (Cancel plan): asked in the plan's own strip, which is on screen whatever ticket is open.</summary>
+    public bool IsConfirmingPlan => ConfirmText is not null && _confirmingPlan;
+
+    private bool _confirmingPlan;
 
     /// <summary>The question is about cleaning the project up (shown at the plan, not at a ticket).</summary>
     public bool IsConfirmingCleanup => ConfirmText is not null && _confirmingCleanup;
@@ -476,6 +481,7 @@ public sealed partial class MainWindowViewModel
         _pendingTarget = null;
         ConfirmText = null;
         _confirmingCleanup = false;
+        _confirmingPlan = false;
     }
 
     /// <summary>What a decision is about: the selected ticket, its latest run and its state. A question lives only as long as this stays the same.</summary>
@@ -520,6 +526,7 @@ public sealed partial class MainWindowViewModel
             _pendingAllowed = allowed;
             _pendingTarget = needsTicket ? DecisionTarget() : null;
             _confirmingCleanup = false;
+            _confirmingPlan = false;
             ConfirmText = question();
             return;
         }

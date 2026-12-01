@@ -78,6 +78,13 @@ public sealed class AppUpdatesTests : IDisposable
         Assert.NotNull(await AppUpdates.DownloadNewerAsync(Http(json, bytes), "0.2.0", _dir));
         Assert.Equal([AppUpdates.LatestReleaseUrl], requests);
         Assert.Null(await AppUpdates.DownloadNewerAsync(Http(json, bytes), "0.3.0", _dir));
+        Assert.Empty(Directory.GetFiles(_dir)); // and the installer that brought this version is removed
+
+        // A newer release replaces what was kept: older installers and what an interrupted download left.
+        File.WriteAllText(Path.Combine(_dir, "Galley-Setup-0.2.5.exe"), "old");
+        File.WriteAllText(Path.Combine(_dir, "Galley-Setup-0.2.6.exe.part"), "half");
+        Assert.NotNull(await AppUpdates.DownloadNewerAsync(Http(json, bytes), "0.2.0", _dir));
+        Assert.Equal(["Galley-Setup-0.3.0.exe"], Directory.GetFiles(_dir).Select(Path.GetFileName));
     }
 
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler

@@ -90,15 +90,21 @@ ${UnStrStr}
 
 ; ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────
 
-; $0 = "1" when a process with the image name on the stack is running.
+; $0 = "1" when the program FILE of this folder is running. Windows does not let a running program's file be
+; opened for writing, so that is what is tried: it asks about this copy and no other (a development build or a
+; copy elsewhere with the same name does not count), and it needs no other program to answer. A file that
+; cannot be opened for any other reason counts as in use too: when it cannot be told, nothing is removed.
+; A file that is not there is free.
 !macro IsRunning IMAGE
-  nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${IMAGE}" /NH | find /I "${IMAGE}"'
-  Pop $0 ; exit code of find: 0 = found
-  Pop $1 ; output
-  ${If} $0 == "0"
-    StrCpy $0 "1"
-  ${Else}
-    StrCpy $0 "0"
+  StrCpy $0 "0"
+  ${If} ${FileExists} "$INSTDIR\${IMAGE}"
+    ClearErrors
+    FileOpen $1 "$INSTDIR\${IMAGE}" a
+    ${If} ${Errors}
+      StrCpy $0 "1"
+    ${Else}
+      FileClose $1
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -130,10 +136,19 @@ Function ${UN}WaitUntilFree
     !insertmacro IsRunning "${CLI}"
     ${If} $0 == "1"
       ${If} ${Silent}
+        !if "${UN}" == ""
+          ; An update the app started: the app has closed for it. It is started again and told why nothing was installed.
+          ${GetParameters} $R0
+          ClearErrors
+          ${GetOptions} $R0 "/RELAUNCH" $R1
+          ${IfNot} ${Errors}
+            Exec '"$INSTDIR\${EXE}" --update-failed=4'
+          ${EndIf}
+        !endif
         SetErrorLevel 4
         Abort
       ${EndIf}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Agents are still working (galley.exe is running). Let them finish or stop them in Galley, then click Retry. They are not stopped for you." IDRETRY check_agents
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Agents are still working (galley.exe in this folder is running). Let them finish or stop them in Galley, then click Retry. They are not stopped for you." IDRETRY check_agents
       Abort
     ${EndIf}
 FunctionEnd

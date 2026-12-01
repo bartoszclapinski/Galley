@@ -12,10 +12,13 @@ public sealed partial class MainWindowViewModel
     private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(6);
 
     private DateTimeOffset _lastUpdateCheck = DateTimeOffset.MinValue;
-    private Action? _installUpdate;
+    private Func<Task<string?>>? _installUpdate;
 
-    /// <summary>Looks for a newer release and downloads it (set by the app; tests leave it out).</summary>
-    public Func<Task<(string Version, Action InstallAndRestart)?>>? DownloadNewerVersion { get; set; }
+    /// <summary>
+    /// Looks for a newer release and downloads it (set by the app; tests leave it out). What it returns installs
+    /// the release and closes the app, or says why it could not.
+    /// </summary>
+    public Func<Task<(string Version, Func<Task<string?>> InstallAndRestart)?>>? DownloadNewerVersion { get; set; }
 
     /// <summary>The running version, for the status bar.</summary>
     public string AppVersion { get; init; } = "";
@@ -37,12 +40,29 @@ public sealed partial class MainWindowViewModel
         || _retros.Retros.Any(r => r.IsRunning && _isProcessAlive(r.Started.HostProcessId, r.Started.OccurredAt));
 
     [RelayCommand]
-    private void InstallUpdate()
+    private async Task InstallUpdate()
     {
-        if (CanInstallUpdate)
+        if (!CanInstallUpdate || _installUpdate is not { } install)
         {
-            _installUpdate?.Invoke();
+            return;
         }
+
+        if (await install() is { } refusal)
+        {
+            // Said where it is seen; the release is looked for again, which also fetches a missing installer.
+            ActionError = refusal;
+            StatusText = refusal;
+            UpdateVersion = "";
+            _installUpdate = null;
+            _lastUpdateCheck = DateTimeOffset.MinValue;
+        }
+    }
+
+    /// <summary>Something that went wrong outside an action of the owner's (adding a project, a paste, an update): shown like a failed action.</summary>
+    public void ReportProblem(string message)
+    {
+        ActionError = message;
+        StatusText = message;
     }
 
     private async Task CheckForUpdateAsync()

@@ -277,17 +277,30 @@ public sealed partial class MainWindowViewModel
                 StatusText = "Plan rejected.";
             });
 
-    /// <summary>Calling a plan off stops new runs from starting; running ones finish and its tickets stay in the backlog.</summary>
-    [RelayCommand]
-    private Task CancelPlan() => SelectedProject is { } project && ProgressOf(project) is { IsActive: true } progress
-        ? RequestAsync(true,
+    private async Task AskAboutPlanAsync(ProjectViewModel project, WorkPlanProgress progress)
+    {
+        await RequestAsync(
+            () => SelectedProject == project && ProgressOf(project) is { IsActive: true } now && now.Plan.Id == progress.Plan.Id, // still this plan, still in progress
+            true,
             () => $"Cancel the plan \"{progress.Plan.Proposed.Goal}\"? No more of its runs will start. Running ones finish, and its tickets stay in the backlog.",
             async () =>
             {
                 await _eventLog.AppendAsync(new WorkPlanCancelled { RunId = progress.Plan.Id, CancelledBy = "desktop" });
                 StatusText = "Plan cancelled.";
             },
-            needsTicket: false)
+            needsTicket: false);
+        if (ConfirmText is not null)
+        {
+            _confirmingPlan = true;
+            OnPropertyChanged(nameof(IsConfirming));
+            OnPropertyChanged(nameof(IsConfirmingPlan));
+        }
+    }
+
+    /// <summary>Calling a plan off stops new runs from starting; running ones finish and its tickets stay in the backlog.</summary>
+    [RelayCommand]
+    private Task CancelPlan() => !IsBusy && SelectedProject is { } project && ProgressOf(project) is { IsActive: true } progress
+        ? AskAboutPlanAsync(project, progress)
         : Task.CompletedTask;
 
     /// <summary>

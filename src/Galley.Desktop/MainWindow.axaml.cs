@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -129,7 +130,24 @@ public partial class MainWindow : Window
             }
         }, RoutingStrategies.Tunnel);
 
-        _timer.Tick += async (_, _) => await viewModel.RefreshAsync();
+        // A release that never arrives must not leave the microphone open: the recording is thrown away.
+        TalkButton.AddHandler(PointerCaptureLostEvent, (_, _) => viewModel.DiscardTalking("the button was let go outside Galley."), RoutingStrategies.Direct | RoutingStrategies.Bubble);
+        Deactivated += (_, _) => viewModel.DiscardTalking("Galley lost the focus while you were talking.");
+
+        // A question that opens below the visible part of the list is brought into view.
+        IsVisibleProperty.Changed.AddClassHandler<Border, bool>((box, e) =>
+        {
+            if (e.NewValue.GetValueOrDefault() && box.Classes.Contains("confirm"))
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(box.BringIntoView, Avalonia.Threading.DispatcherPriority.Loaded);
+            }
+        });
+
+        _timer.Tick += async (_, _) =>
+        {
+            viewModel.EndOverlongRecording();
+            await viewModel.RefreshAsync();
+        };
         Opened += async (_, _) =>
         {
             await viewModel.RefreshAsync();
@@ -157,7 +175,7 @@ public partial class MainWindow : Window
             var error = await viewModel.AddProjectAsync(path);
             if (error is not null)
             {
-                viewModel.StatusText = error;
+                viewModel.ReportProblem(error); // the status bar alone is rewritten half a second later
             }
         }
     }
@@ -203,7 +221,7 @@ public partial class MainWindow : Window
         }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
         {
-            viewModel.StatusText = $"The picture could not be attached: {e.Message}";
+            viewModel.ReportProblem($"The picture could not be attached: {e.Message}");
             return;
         }
 

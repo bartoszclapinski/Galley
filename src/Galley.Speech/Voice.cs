@@ -20,6 +20,9 @@ public interface IVoice
     /// <summary>Stops recording and returns what was said, or null for silence, noise or a too short press.</summary>
     Task<string?> StopAndTranscribeAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>Stops recording and throws away what was recorded.</summary>
+    void DiscardRecording();
+
     /// <summary>Reads text aloud (Windows voices); cancels what is being read.</summary>
     void Speak(string text);
 
@@ -110,6 +113,22 @@ public sealed class WhisperVoice(string modelPath, string language = "pl") : IVo
         }
 
         return await TranscribeAsync(samples, cancellationToken);
+    }
+
+    public void DiscardRecording()
+    {
+        lock (_gate)
+        {
+            if (_recorder is null)
+            {
+                return;
+            }
+
+            _recorder.StopRecording();
+            _recorder.Dispose();
+            _recorder = null;
+            _samples = [];
+        }
     }
 
     /// <summary>Recognises speech in 16 kHz mono samples; silence, noise and Whisper's usual phantom phrases give null.</summary>

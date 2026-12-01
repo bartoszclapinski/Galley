@@ -87,11 +87,50 @@ public sealed partial class MainWindowViewModel
         {
             _voice!.StartRecording();
             IsRecording = true;
+            _recordingSince = _now();
             VoiceStatus = "";
         }
         catch (Exception e) when (e is InvalidOperationException or NAudio.MmException)
         {
             VoiceStatus = "No microphone: " + e.Message;
+        }
+    }
+
+    /// <summary>Hold-to-talk is for a sentence or two; a recording longer than this was not meant.</summary>
+    private static readonly TimeSpan LongestRecording = TimeSpan.FromMinutes(2);
+
+    private DateTimeOffset _recordingSince;
+
+    /// <summary>
+    /// Ends a recording whose release was missed (Galley lost the focus while the key or the button was held) and
+    /// throws it away: nothing said after that was meant for the Assistant, so nothing is sent or approved.
+    /// </summary>
+    public void DiscardTalking(string why)
+    {
+        if (!IsRecording)
+        {
+            return;
+        }
+
+        IsRecording = false;
+        try
+        {
+            _voice!.DiscardRecording();
+        }
+        catch (Exception e) when (e is InvalidOperationException or NAudio.MmException)
+        {
+            // the microphone is gone: nothing to discard
+        }
+
+        VoiceStatus = $"Recording stopped and not sent: {why}";
+    }
+
+    /// <summary>Called on the app's tick: a recording nothing ended is ended.</summary>
+    public void EndOverlongRecording()
+    {
+        if (IsRecording && _now() - _recordingSince > LongestRecording)
+        {
+            DiscardTalking($"it ran longer than {LongestRecording.TotalMinutes:0} minutes.");
         }
     }
 

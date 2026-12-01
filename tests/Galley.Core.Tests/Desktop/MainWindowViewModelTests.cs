@@ -513,7 +513,12 @@ public sealed class MainWindowViewModelTests : IDisposable
         Run("r1", Api, "T-1", outcome: null);
         var installed = 0;
         var vm = await CreateAsync(Api);
-        vm.DownloadNewerVersion = () => Task.FromResult<(string, Action)?>(("0.2.0", () => installed++));
+        string? refusal = null;
+        vm.DownloadNewerVersion = () => Task.FromResult<(string, Func<Task<string?>>)?>(("0.2.0", () =>
+        {
+            installed++;
+            return Task.FromResult(refusal);
+        }));
         await vm.RefreshAsync();
         await vm.RefreshAsync(); // the check runs beside the refresh; the next one shows its result
 
@@ -527,8 +532,20 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.RefreshAsync();
 
         Assert.Equal("Install Galley 0.2.0 and restart", vm.UpdateText);
-        vm.InstallUpdateCommand.Execute(null);
+
+        // An update that cannot be installed right now says why, where it is seen, and is looked for again.
+        refusal = "A galley command is still running from Galley's folder.";
+        await vm.InstallUpdateCommand.ExecuteAsync(null);
         Assert.Equal(1, installed);
+        Assert.Equal(refusal, vm.ActionError);
+        Assert.False(vm.HasUpdate);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.True(vm.HasUpdate);
+
+        refusal = null;
+        await vm.InstallUpdateCommand.ExecuteAsync(null);
+        Assert.Equal(2, installed);
     }
 
     [Fact]
@@ -1220,6 +1237,13 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         await vm.CancelPlanCommand.ExecuteAsync(null); // always asks
         Assert.Contains("Cancel the plan", vm.ConfirmText);
+        Assert.True(vm.IsConfirmingPlan); // asked in the plan's own strip, not among some ticket's buttons
+        Assert.False(vm.IsConfirming);
+        vm.CancelConfirmCommand.Execute(null);
+        Assert.False(vm.IsConfirmingPlan);
+        Assert.Empty(_log.Events.Select(e => e.Event).OfType<WorkPlanCancelled>());
+
+        await vm.CancelPlanCommand.ExecuteAsync(null);
         await vm.ConfirmCommand.ExecuteAsync(null);
 
         Assert.False(vm.HasPlan);
@@ -1738,6 +1762,14 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
 
         public void StartRecording() => Recording = true;
 
+        public int Discarded { get; private set; }
+
+        public void DiscardRecording()
+        {
+            Recording = false;
+            Discarded++;
+        }
+
         public Task<string?> StopAndTranscribeAsync(CancellationToken cancellationToken = default)
         {
             Recording = false;
@@ -1779,6 +1811,33 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         await vm.StopTalkingAsync();
         Assert.Single(_launcher.Asks);
         Assert.Equal("Heard nothing.", vm.VoiceStatus);
+    }
+
+    [Fact]
+    public async Task A_recording_whose_release_was_missed_is_thrown_away_and_nothing_is_sent()
+    {
+        var (vm, voice) = await WithVoiceAsync("Tak, zatwierdzam.");
+
+        // Galley lost the focus while the key was held: the key-up never comes.
+        vm.StartTalking();
+        vm.DiscardTalking("Galley lost the focus while you were talking.");
+        Assert.False(vm.IsRecording);
+        Assert.False(voice.Recording);
+        Assert.Equal(1, voice.Discarded);
+        Assert.Contains("not sent", vm.VoiceStatus);
+        await vm.StopTalkingAsync(); // the late key-up finds nothing to send
+        Assert.Empty(_launcher.Asks);
+
+        // One that nothing ended is ended after a while.
+        vm.StartTalking();
+        _now += TimeSpan.FromMinutes(1);
+        vm.EndOverlongRecording();
+        Assert.True(vm.IsRecording);
+        _now += TimeSpan.FromMinutes(2);
+        vm.EndOverlongRecording();
+        Assert.False(vm.IsRecording);
+        Assert.Equal(2, voice.Discarded);
+        Assert.Empty(_launcher.Asks);
     }
 
     [Fact]
