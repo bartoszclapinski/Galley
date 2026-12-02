@@ -155,6 +155,102 @@ public sealed class CursorAdapterTests
     }
 
     [Fact]
+    public void A_path_outside_is_found_whatever_its_argument_is_called_and_wherever_it_sits()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "galley-ws", "run");
+        var home = Path.Combine(Path.GetTempPath(), "galley-ws", "home");
+        var outsideFile = Path.Combine(Path.GetTempPath(), "galley-ws", "elsewhere", "x.py");
+        string Json(object value) => System.Text.Json.JsonSerializer.Serialize(value);
+
+        // A name Galley has never seen, a list, a nested object.
+        Assert.Equal([outsideFile], Workspace.PathsOutside(Json(new { somethingNew = outsideFile }), root, home));
+        Assert.Equal([outsideFile], Workspace.PathsOutside(Json(new { paths = new[] { "src/a.py", outsideFile } }), root, home));
+        Assert.Equal([outsideFile], Workspace.PathsOutside(Json(new { options = new { where = new { it = outsideFile } } }), root, home));
+        Assert.Single(Workspace.PathsOutside(Json(new { target_directory = Path.GetTempPath() }), root, home)); // another spelling of a known name
+
+        // Other ways of naming a place: the home folder, a file URI, a pattern, a climb out.
+        Assert.Single(Workspace.PathsOutside(Json(new { anything = "~/.ssh/id_rsa" }), root, home));
+        Assert.Single(Workspace.PathsOutside(Json(new { anything = new Uri(outsideFile).AbsoluteUri }), root, home));
+        Assert.Single(Workspace.PathsOutside(Json(new { pattern = Path.GetTempPath().Replace('\\', '/') + "**" }), root, home));
+        Assert.Single(Workspace.PathsOutside(Json(new { anything = "../../elsewhere/x.py" }), root, home));
+
+        // What is inside stays inside, and text is not taken for a place.
+        Assert.Empty(Workspace.PathsOutside(Json(new { glob = "src/**/*.cs", pattern = "**/*.py" }), root, home));
+        Assert.Empty(Workspace.PathsOutside(Json(new { paths = new[] { "src/a.py", Path.Combine(root, "b.py") } }), root, home));
+        Assert.Empty(Workspace.PathsOutside(Json(new { pattern = "/api/users", query = "see ../docs for more" }), root, home));
+        Assert.Empty(Workspace.PathsOutside(Json(new { path = "notes.md", contents = outsideFile + "\n~/.ssh\n", old_string = outsideFile }), root, home));
+        Assert.Empty(Workspace.PathsOutside(Json(new { command = "type " + outsideFile }), root, home)); // commands are held by the allow rules
+    }
+
+    [Fact]
+    public void A_tool_call_of_an_unknown_kind_is_still_recorded_and_the_assistant_may_use_only_what_is_known_to_read()
+    {
+        var translator = new CursorStreamTranslator("run");
+        var call = translator.Translate("""{"type":"tool_call","subtype":"started","call_id":"1","tool_call":{"brandNewThing":{"args":{"where":"C:\\elsewhere\\x"}}}}""")
+            .OfType<ToolCall>().Single();
+        Assert.Equal("BrandNewThing", call.ToolName);
+        Assert.Equal("brandNewThing", translator.LastToolKind);
+        Assert.Contains("elsewhere", call.InputJson);
+
+        Assert.True(AssistantRules.OnlyReads("readToolCall", "Read"));
+        Assert.True(AssistantRules.OnlyReads("grepToolCall", "Grep"));
+        Assert.True(AssistantRules.OnlyReads("getMcpToolsToolCall", "GetMcpTools")); // Cursor looks up its MCP tools before every answer
+        Assert.True(AssistantRules.OnlyReads("mcpToolCall", "propose_plan")); // Galley's own tools
+        Assert.False(AssistantRules.OnlyReads("editToolCall", "Edit"));
+        Assert.False(AssistantRules.OnlyReads("shellToolCall", "Shell"));
+        Assert.False(AssistantRules.OnlyReads("brandNewThing", "BrandNewThing")); // not passed on the guess that it only reads
+        Assert.False(AssistantRules.OnlyReads(null, "Anything"));
+    }
+
+    [Fact]
+    public void What_a_killed_run_left_behind_is_put_back_before_the_next_run_and_a_live_one_is_not_disturbed()
+    {
+        var dir = Directory.CreateTempSubdirectory("galley-cursor").FullName;
+        var file = Path.Combine(dir, ".cursor", "cli.json");
+        var kept = file + PermissionsFile.KeptSuffix;
+        Directory.CreateDirectory(Path.Combine(dir, ".cursor"));
+        const string own = """{"permissions":{"deny":["Shell(rm)"]}}""";
+        string Left(bool existed, string? content) => System.Text.Json.JsonSerializer.Serialize(
+            new { ProcessId = 0x3FFFFFF0, ProcessStartedUtc = DateTime.UtcNow.AddDays(-1), Existed = existed, Content = content, CreatedDirectory = false });
+
+        // While a run is on, the original is noted next to the file.
+        File.WriteAllText(file, own);
+        using (PermissionsFile.Write(dir, ["Shell(python)"]))
+        {
+            Assert.Contains("Shell(rm)", File.ReadAllText(kept));
+
+            // A second session in the same directory would take the first one's rules away: refused.
+            Assert.Throws<InvalidOperationException>(() => PermissionsFile.Write(dir, ["Shell(node)"]));
+            Assert.Contains("Shell(python)", File.ReadAllText(file));
+        }
+
+        Assert.Equal(own, File.ReadAllText(file));
+        Assert.False(File.Exists(kept));
+
+        // Galley was killed during a run: its rules are still in the file, the project's own are in the note.
+        File.WriteAllText(file, """{"permissions":{"allow":["Shell(python)"],"deny":[]}}""");
+        File.WriteAllText(kept, Left(existed: true, own));
+        using (PermissionsFile.Write(dir, ["Shell(node)"]))
+        {
+            var during = File.ReadAllText(file);
+            Assert.Contains("Shell(rm)", during); // the project's own deny rule is back in force
+            Assert.DoesNotContain("Shell(python)", during);
+        }
+
+        Assert.Equal(own, File.ReadAllText(file)); // and not the killed run's rules
+
+        // The project had no file of its own: the leftover goes.
+        File.WriteAllText(file, """{"permissions":{"allow":["Shell(python)"],"deny":[]}}""");
+        File.WriteAllText(kept, Left(existed: false, null));
+        using (PermissionsFile.Write(dir, []))
+        {
+        }
+
+        Assert.False(File.Exists(file));
+        Assert.False(File.Exists(kept));
+    }
+
+    [Fact]
     public void Cursors_own_notes_about_the_workspace_are_not_outside()
     {
         var home = Path.Combine(Path.GetTempPath(), "home");

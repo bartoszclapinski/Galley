@@ -17,6 +17,9 @@ public sealed class CursorStreamTranslator(string runId)
 
     public bool SawResult { get; private set; }
 
+    /// <summary>The kind of the tool call translated last, as Cursor names it (<c>readToolCall</c>, <c>mcpToolCall</c>, …).</summary>
+    public string? LastToolKind { get; private set; }
+
     public IEnumerable<RunEvent> Translate(string line)
     {
         if (string.IsNullOrWhiteSpace(line))
@@ -75,8 +78,16 @@ public sealed class CursorStreamTranslator(string runId)
             && (p.Name.EndsWith("ToolCall", StringComparison.Ordinal) || p.Name == "function"));
         if (kind.Value.ValueKind != JsonValueKind.Object)
         {
+            // A kind of call this code has not seen: still a tool call, so it is recorded and watched like any other.
+            kind = toolCall.EnumerateObject().FirstOrDefault(p => p.Value.ValueKind == JsonValueKind.Object);
+        }
+
+        if (kind.Value.ValueKind != JsonValueKind.Object)
+        {
             return [];
         }
+
+        LastToolKind = kind.Name;
 
         var id = GetString(root, "call_id") ?? "";
         var body = kind.Value;
