@@ -310,7 +310,7 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>Runs that had it keep its name in their history; nothing else is touched.</summary>
     [RelayCommand]
-    private Task DeleteProfile() => ChangeProfilesAsync(profiles =>
+    private Task DeleteProfile() => !IsDeletingProfile ? Task.CompletedTask : ChangeProfilesAsync(profiles => // only as the answer to "delete it?"
     {
         profiles.RemoveAll(p => string.Equals(p.Name, _editedProfile, StringComparison.OrdinalIgnoreCase));
         return null;

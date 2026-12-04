@@ -79,8 +79,15 @@ public sealed partial class MainWindowViewModel
     private bool _assistantWidthLoaded;
 
     /// <summary>Dragging the panel's edge: wider to the left, within sensible limits.</summary>
-    public void ResizeAssistant(double delta) =>
-        AssistantWidth = Math.Clamp(AssistantWidth - delta, AssistantWidthMin, AssistantWidthMax);
+    /// <param name="windowWidth">The window's width, when known: the panel leaves room for the screen beside it.</param>
+    public void ResizeAssistant(double delta, double? windowWidth = null)
+    {
+        var most = windowWidth is { } window ? Math.Clamp(window - ContentWidthMin, AssistantWidthMin, AssistantWidthMax) : AssistantWidthMax;
+        AssistantWidth = Math.Clamp(AssistantWidth - delta, AssistantWidthMin, most);
+    }
+
+    /// <summary>What is left for the screen next to the Assistant panel, at least.</summary>
+    private const double ContentWidthMin = 480;
 
     /// <summary>The drag ended: remember the width.</summary>
     public async Task SaveAssistantWidthAsync()

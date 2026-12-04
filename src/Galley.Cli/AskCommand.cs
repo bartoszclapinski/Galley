@@ -75,6 +75,12 @@ public static class AskCommand
             return 2;
         }
 
+        if (conversationId is not null && (conversationId.Length > 80 || conversationId.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-'))))
+        {
+            Console.Error.WriteLine("error: a conversation id is letters, digits and dashes only (it names a folder in Galley's home)");
+            return 2;
+        }
+
         conversationId ??= AssistantProjection.NewConversationId();
         model ??= agent == AgentNames.ClaudeCode ? DefaultModel : null;
         var message = string.Join(' ', words).Trim();

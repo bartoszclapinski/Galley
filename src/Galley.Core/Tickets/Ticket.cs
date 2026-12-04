@@ -39,9 +39,16 @@ public static class TicketParser
         }
 
         var body = lines[(end + 1)..];
+        var id = Required(fields, "id");
+        if (id.Length > 60 || id.Contains("..", StringComparison.Ordinal) || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')))
+        {
+            // It ends up in folder names (the run's log) and in the branch name.
+            throw new FormatException($"The ticket id '{id}' cannot be used: letters, digits, '-', '_' and '.' only (for example T-012).");
+        }
+
         return new Ticket
         {
-            Id = Required(fields, "id"),
+            Id = id,
             Title = Required(fields, "title"),
             Intent = IntentLines(body),
             Body = string.Join("\n", body).Trim(),

@@ -162,11 +162,21 @@ public sealed class GitHubPullRequests : IPullRequests
             ? ["pr", "merge", number.ToString(), flag]
             : ["pr", "merge", number.ToString(), flag, "--match-head-commit", headCommit]);
 
-        var json = await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "mergeCommit"]);
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.TryGetProperty("mergeCommit", out var commit) && commit.ValueKind == JsonValueKind.Object
-            ? commit.GetProperty("oid").GetString()
-            : null;
+        // The pull request is merged from here on. Reading the merge commit is a courtesy: if it fails (the network
+        // went away), the merge is still reported as done, without its commit, and recorded by whoever asked for it.
+        try
+        {
+            var json = await GhOrThrow(repositoryRoot, ["pr", "view", number.ToString(), "--json", "mergeCommit"]);
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("mergeCommit", out var commit) && commit.ValueKind == JsonValueKind.Object
+                && commit.TryGetProperty("oid", out var oid) && oid.ValueKind == JsonValueKind.String
+                    ? oid.GetString()
+                    : null;
+        }
+        catch (Exception e) when (e is GitException or JsonException)
+        {
+            return null;
+        }
     }
 
     public Task CloseAsync(string repositoryRoot, int number, string comment) =>

@@ -6,9 +6,16 @@
 ; touched here, neither on update nor on uninstall.
 ;
 ; Nothing is ever deleted that this installer did not put there. Every install carries the list of its own
-; files (.galley-files, written by scripts/publish.ps1). An update removes the files on the old list and then
-; writes the new ones; the uninstaller removes the files on its list. Whatever else is in the folder stays,
-; and the folder itself is removed only when it is empty.
+; files (.galley-files, written by scripts/publish.ps1). An update removes the files on the old list and puts
+; the new ones in their place; the uninstaller removes the files on its list. Whatever else is in the folder
+; stays, and the folder itself is removed only when it is empty.
+;
+; The new version is unpacked beside the old one first (.galley-new inside the install folder). Only when all
+; of it is there are the old files removed and the new ones moved into place, which takes a moment. So an
+; unpacking that fails (a full disk, a file that cannot be written) leaves the installed version as it was.
+;
+; For trying the installer out without touching the user's registration:  /DTESTMODE  leaves out the shortcut,
+; the registry entries and the PATH entry.
 ;
 ; Built by scripts/publish.ps1:  makensis /DVERSION=0.2.0 /DSOURCE=<folder with the app> /DOUTPUT=<setup.exe> galley.nsi
 ;
@@ -64,6 +71,12 @@ ${UnStrStr}
 
 !define MARKER ".galley-app"
 !define FILE_LIST ".galley-files"
+!define STAGE ".galley-new"
+
+!if /FileExists "${SOURCE}\${FILE_LIST}"
+!else
+  !error "SOURCE has no ${FILE_LIST}: the installer moves and later removes its files by that list (scripts/publish.ps1 writes it)"
+!endif
 
 !define MUI_ABORTWARNING
 
@@ -214,6 +227,74 @@ FunctionEnd
 !insertmacro RemoveInstalled ""
 !insertmacro RemoveInstalled "un."
 
+; Moves what was unpacked into $INSTDIR\${STAGE} into $INSTDIR, by the new version's list, and takes the emptied
+; staging folders away. $R5 = "1" when a file could not be put in place (it then still waits in the staging folder).
+Function MoveStaged
+  StrCpy $R5 "0"
+  ClearErrors
+  FileOpen $6 "$INSTDIR\${STAGE}\${FILE_LIST}" r
+  ${If} ${Errors}
+    StrCpy $R5 "1"
+    Return
+  ${EndIf}
+  ${Do}
+    ClearErrors
+    FileRead $6 $7
+    ${If} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    ${TrimNewLines} "$7" $7
+    StrCpy $8 $7 2
+    StrCpy $9 $7 "" 2
+    ${If} $8 == "F|"
+    ${AndIf} $9 != ""
+      ${GetParent} "$INSTDIR\$9" $R4
+      CreateDirectory "$R4"
+      Delete "$INSTDIR\$9"
+      ClearErrors
+      Rename "$INSTDIR\${STAGE}\$9" "$INSTDIR\$9"
+      ${If} ${Errors}
+        ; It could not be moved (what is there is held by something): copied over it instead, when that works.
+        ClearErrors
+        CopyFiles /SILENT "$INSTDIR\${STAGE}\$9" "$INSTDIR\$9"
+        ${If} ${Errors}
+          StrCpy $R5 "1"
+        ${Else}
+          Delete "$INSTDIR\${STAGE}\$9"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${Loop}
+  FileClose $6
+  ${If} $R5 == "1"
+    Return
+  ${EndIf}
+
+  ; The staging folders are empty now: removed deepest first, as the list has them, and never with what is in them.
+  ClearErrors
+  FileOpen $6 "$INSTDIR\${STAGE}\${FILE_LIST}" r
+  ${IfNot} ${Errors}
+    ${Do}
+      ClearErrors
+      FileRead $6 $7
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      ${TrimNewLines} "$7" $7
+      StrCpy $8 $7 2
+      StrCpy $9 $7 "" 2
+      ${If} $8 == "D|"
+      ${AndIf} $9 != ""
+        RMDir "$INSTDIR\${STAGE}\$9"
+      ${EndIf}
+    ${Loop}
+    FileClose $6
+  ${EndIf}
+  Delete "$INSTDIR\${FILE_LIST}"
+  Rename "$INSTDIR\${STAGE}\${FILE_LIST}" "$INSTDIR\${FILE_LIST}"
+  RMDir "$INSTDIR\${STAGE}"
+FunctionEnd
+
 ; ── install ─────────────────────────────────────────────────────────────────────────────────────────────
 
 Section "Galley" SecMain
@@ -223,9 +304,9 @@ Section "Galley" SecMain
   ; A first install wants a new or empty folder, so Galley's files are never mixed into someone else's.
   ; A folder that already holds Galley (the marker written below) is updated: the old version's own files are
   ; removed by its list and nothing else is touched, whatever was put into the folder since. An install from
-  ; before lists were kept has none: its files are simply overwritten.
+  ; before lists were kept has none: its files are simply replaced.
   ${If} ${FileExists} "$INSTDIR\${MARKER}"
-    Call RemoveInstalled
+    ; an update: the old files go further down, once the new ones are unpacked
   ${ElseIf} ${FileExists} "$INSTDIR\*.*"
     FindFirst $4 $5 "$INSTDIR\*.*"
     not_empty_loop:
@@ -248,13 +329,30 @@ Section "Galley" SecMain
     FindClose $4
   ${EndIf}
 
-  SetOutPath "$INSTDIR"
-  File /r "${SOURCE}\*.*"
+  ; The folder is Galley's from here on: said first, so an install that is interrupted can be run again into it.
+  CreateDirectory "$INSTDIR"
   FileOpen $3 "$INSTDIR\${MARKER}" w
   FileWrite $3 "${VERSION}"
   FileClose $3
+
+  ; Unpacked beside the installed version. If this fails the installer stops here, and what is installed still works.
+  SetOutPath "$INSTDIR\${STAGE}"
+  File /r "${SOURCE}\*.*"
+  SetOutPath "$INSTDIR"
+
+  ; All of the new version is on the disk: the old files go, the new ones are moved into their place.
+  Call RemoveInstalled
+  Call MoveStaged
+  ${If} $R5 == "1"
+    SetErrorLevel 6
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Some of Galley's files could not be put in place: another program is holding them. Close programs that use files in $INSTDIR (an editor, a terminal, an antivirus scan in progress) and run this installer again; it goes on where it stopped."
+    ${EndIf}
+    Abort
+  ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall Galley.exe"
 
+!ifndef TESTMODE
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
 
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -275,6 +373,7 @@ Section "Galley" SecMain
   ; The command line on the user's PATH: Galley's own code changes that one entry and nothing else.
   nsExec::Exec '"$INSTDIR\${CLI}" path add'
   Pop $0
+!endif
 SectionEnd
 
 Function .onInstSuccess

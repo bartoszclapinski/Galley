@@ -40,6 +40,12 @@ public static class ProcessRunner
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
         info.Environment["GCM_INTERACTIVE"] = "Never";
         info.Environment["GH_PROMPT_DISABLED"] = "1";
+        // Some of git's answers are read as text ("3 files changed", "not found"): they come in English whatever
+        // language git is set to, and file names come as they are, not quoted and escaped.
+        info.Environment["LC_ALL"] = "C";
+        info.Environment["GIT_CONFIG_COUNT"] = "1";
+        info.Environment["GIT_CONFIG_KEY_0"] = "core.quotePath";
+        info.Environment["GIT_CONFIG_VALUE_0"] = "false";
         var arguments = args.ToList();
         foreach (var arg in arguments)
         {
@@ -64,12 +70,19 @@ public static class ProcessRunner
         using var _ = process;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        if (stdin is not null)
+        try
         {
-            await process.StandardInput.WriteAsync(stdin);
-        }
+            if (stdin is not null)
+            {
+                await process.StandardInput.WriteAsync(stdin);
+            }
 
-        process.StandardInput.Close();
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // It exited before reading its input (gh not logged in, say): what it wrote to stderr is the error, below.
+        }
 
         var allowed = timeout ?? Timeout;
         using var limit = new CancellationTokenSource(allowed);

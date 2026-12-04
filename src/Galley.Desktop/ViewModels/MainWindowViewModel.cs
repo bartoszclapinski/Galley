@@ -40,6 +40,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly Dictionary<string, RunItemViewModel> _items = [];
     private readonly Dictionary<string, List<EventLineViewModel>> _lines = [];
     private GalleyConfig _config = new();
+    private string? _unknownKeysSaid;
     private DateTimeOffset _lastBacklogLoad = DateTimeOffset.MinValue;
     private bool _refreshing;
     private bool _rebuildingRows;
@@ -485,6 +486,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _lastBacklogLoad = _now();
         _config = await GalleyConfig.LoadAsync(_configPath);
+        if (_config.UnknownKeyNote is { } unknownKeys && unknownKeys != _unknownKeysSaid)
+        {
+            _unknownKeysSaid = unknownKeys; // once per set of keys: a mistyped key is a setting that is not set
+            ReportProblem(unknownKeys);
+        }
         LoadAssistantWidth();
         LoadColumns();
         SyncLimits();

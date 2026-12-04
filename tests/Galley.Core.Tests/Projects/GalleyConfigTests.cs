@@ -16,6 +16,25 @@ public sealed class GalleyConfigTests : IDisposable
     }
 
     [Fact]
+    public async Task Keys_galley_does_not_know_are_named_and_kept_when_the_file_is_saved()
+    {
+        Directory.CreateDirectory(_dir);
+        var path = Path.Combine(_dir, "projects.json");
+        await File.WriteAllTextAsync(path, """{"daily_budget": 5, "projects": [{"path": "C:\\repo", "chek": "npm test"}]}""");
+
+        var config = await GalleyConfig.LoadAsync(path);
+        Assert.Equal(0m, config.DailyBudgetUsd); // the mistyped key set nothing
+        Assert.Contains("daily_budget", config.UnknownKeyNote);
+        Assert.Contains("chek (project repo)", config.UnknownKeyNote);
+
+        await (config with { DailyBudgetUsd = 7m }).SaveAsync(path);
+        var saved = await File.ReadAllTextAsync(path);
+        Assert.Contains("\"daily_budget\": 5", saved); // still there for the owner to correct
+        Assert.Contains("\"chek\": \"npm test\"", saved);
+        Assert.Null((await GalleyConfig.LoadAsync(Path.Combine(_dir, "none.json"))).UnknownKeyNote);
+    }
+
+    [Fact]
     public async Task Missing_file_means_defaults()
     {
         var config = await GalleyConfig.LoadAsync(Path.Combine(_dir, "projects.json"));

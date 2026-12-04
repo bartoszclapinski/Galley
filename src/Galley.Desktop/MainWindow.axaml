@@ -860,7 +860,7 @@
                             <Border Background="White" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,8">
                                 <Grid ColumnDefinitions="*,340" ColumnSpacing="18">
                                     <StackPanel Spacing="5">
-                                        <TextBlock TextWrapping="Wrap"><Run Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding Key}" /><Run Text="  " /><Run FontWeight="SemiBold" Text="{Binding Title}" /></TextBlock>
+                                        <TextBlock TextWrapping="Wrap"><Run Classes="mono" FontSize="11.5" Foreground="#6B7078" Text="{Binding Key, Mode=OneWay}" /><Run Text="  " /><Run FontWeight="SemiBold" Text="{Binding Title, Mode=OneWay}" /></TextBlock>
                                         <TextBlock IsVisible="{Binding HasDescription}" Text="{Binding Description}" TextWrapping="Wrap" Foreground="#454A52" LineHeight="19" />
                                         <TextBlock Text="{Binding Intent}" TextWrapping="Wrap" LineHeight="19" />
                                     </StackPanel>
@@ -1159,9 +1159,9 @@
                                                             <Grid ColumnDefinitions="52,*,Auto" ColumnSpacing="8" Margin="0,0,0,6">
                                                                 <TextBlock Classes="mono small" Text="{Binding TicketId}" VerticalAlignment="Center" />
                                                                 <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
-                                                                    <Run Text="{Binding Agent}" FontWeight="SemiBold" />
+                                                                    <Run Text="{Binding Agent, Mode=OneWay}" FontWeight="SemiBold" />
                                                                     <Run Text=" · " />
-                                                                    <Run Text="{Binding Label}" Foreground="{Binding IsRunning, Converter={x:Static vm:Paint.RunningOrWaiting}}" />
+                                                                    <Run Text="{Binding Label, Mode=OneWay}" Foreground="{Binding IsRunning, Converter={x:Static vm:Paint.RunningOrWaiting}}" />
                                                                 </TextBlock>
                                                                 <TextBlock Grid.Column="2" Classes="mono small" Text="{Binding Time}" VerticalAlignment="Center" />
                                                             </Grid>
@@ -1363,15 +1363,15 @@
                                                 <Grid ctl:GridColumns.Layout="{Binding #Root.((vm:MainWindowViewModel)DataContext).RunsColumns}" Height="44">
                                                     <TextBlock Grid.Column="0" Classes="mono cell" FontSize="11.5" Text="{Binding TicketId}" VerticalAlignment="Center" />
                                                     <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0">
-                                                        <Run Text="{Binding Title}" FontWeight="SemiBold" />
+                                                        <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" />
                                                         <Run Text=" " />
-                                                        <Run Classes="sub" Text="{Binding Hint}" />
+                                                        <Run Classes="sub" Text="{Binding Hint, Mode=OneWay}" />
                                                         <Run Text=" " />
-                                                        <Run Text="{Binding OverlapText}" Foreground="#A8372A" FontSize="11" />
+                                                        <Run Text="{Binding OverlapText, Mode=OneWay}" Foreground="#A8372A" FontSize="11" />
                                                     </TextBlock>
                                                     <TextBlock Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                                        <Run Text="{Binding AgentText}" />
-                                                        <Run Classes="sub" Text="{Binding ModelText}" />
+                                                        <Run Text="{Binding AgentText, Mode=OneWay}" />
+                                                        <Run Classes="sub" Text="{Binding ModelText, Mode=OneWay}" />
                                                     </TextBlock>
                                                     <Border Grid.Column="3" Classes="pill" HorizontalAlignment="Left" VerticalAlignment="Center"
                                                             Classes.needs="{Binding IsNeedsYou}" Classes.review="{Binding IsInReview}" Classes.done="{Binding IsDone}"
@@ -1409,8 +1409,8 @@
                                                     <TextBlock Grid.Column="0" Classes="mono cell" FontSize="11.5" Text="{Binding TicketId}" VerticalAlignment="Center" />
                                                     <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" FontWeight="SemiBold" Text="{Binding Title}" />
                                                     <TextBlock Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                                        <Run Text="{Binding WaitingWho}" />
-                                                        <Run Classes="sub" Text="{Binding WaitingModel}" />
+                                                        <Run Text="{Binding WaitingWho, Mode=OneWay}" />
+                                                        <Run Classes="sub" Text="{Binding WaitingModel, Mode=OneWay}" />
                                                     </TextBlock>
                                                     <Border Grid.Column="3" Classes="pill" Classes.proposal="{Binding IsProposalRow}" Classes.asks="{Binding IsAskRow}" HorizontalAlignment="Left" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding StateText}" />
@@ -1492,9 +1492,9 @@
                             </StackPanel>
                         </DockPanel>
                         <TextBlock Classes="muted" TextWrapping="Wrap">
-                            <Run Text="{Binding RetroMaterial}" />
+                            <Run Text="{Binding RetroMaterial, Mode=OneWay}" />
                             <Run Text=" " />
-                            <Run Text="{Binding RetroBlockedReason}" />
+                            <Run Text="{Binding RetroBlockedReason, Mode=OneWay}" />
                         </TextBlock>
                         <TextBlock Text="{Binding RetroSummaryText}" TextWrapping="Wrap" LineHeight="20" Foreground="#454A52"
                                    IsVisible="{Binding RetroSummaryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -1835,10 +1835,10 @@
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="vm:ProfileLineViewModel">
                                                                     <TextBlock TextWrapping="Wrap" Margin="0,0,0,7">
-                                                                        <Run Text="{Binding Box}" />
+                                                                        <Run Text="{Binding Box, Mode=OneWay}" />
                                                                         <Run Text=" " />
-                                                                        <Run Text="{Binding Label}" />
-                                                                        <Run Text="{Binding NoteText}" Foreground="#6B7078" />
+                                                                        <Run Text="{Binding Label, Mode=OneWay}" />
+                                                                        <Run Text="{Binding NoteText, Mode=OneWay}" Foreground="#6B7078" />
                                                                     </TextBlock>
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>

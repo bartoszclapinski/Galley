@@ -140,7 +140,12 @@ public sealed class WhisperVoice(string modelPath, string language = "pl") : IVo
         }
 
         await WarmUpAsync();
-        await using var processor = _factory!.CreateBuilder().WithLanguage(language).WithPrompt(VoiceText.Vocabulary).Build();
+        if (_factory is null)
+        {
+            throw new InvalidOperationException("The speech model is not downloaded yet.");
+        }
+
+        await using var processor = _factory.CreateBuilder().WithLanguage(language).WithPrompt(VoiceText.Vocabulary).Build();
         var text = new System.Text.StringBuilder();
         await foreach (var segment in processor.ProcessAsync(samples, cancellationToken))
         {

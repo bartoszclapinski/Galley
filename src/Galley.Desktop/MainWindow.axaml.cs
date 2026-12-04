@@ -58,15 +58,27 @@ public partial class MainWindow : Window
         double? gripAt = null;
         AssistantGrip.PointerPressed += (_, e) =>
         {
-            gripAt = e.GetPosition(this).X;
-            e.Pointer.Capture(AssistantGrip);
+            if (e.GetCurrentPoint(AssistantGrip).Properties.IsLeftButtonPressed)
+            {
+                gripAt = e.GetPosition(this).X;
+                e.Pointer.Capture(AssistantGrip);
+            }
+        };
+        // A drag whose release never arrives ends here, so plain mouse movement does not go on resizing.
+        AssistantGrip.PointerCaptureLost += async (_, _) =>
+        {
+            if (gripAt is not null)
+            {
+                gripAt = null;
+                await viewModel.SaveAssistantWidthAsync();
+            }
         };
         AssistantGrip.PointerMoved += (_, e) =>
         {
             if (gripAt is { } from)
             {
                 var x = e.GetPosition(this).X;
-                viewModel.ResizeAssistant(x - from);
+                viewModel.ResizeAssistant(x - from, Bounds.Width);
                 gripAt = x;
             }
         };
@@ -100,6 +112,14 @@ public partial class MainWindow : Window
                 columnGrip = (from.Name, x);
             }
         }, RoutingStrategies.Bubble);
+        RunsHead.AddHandler(PointerCaptureLostEvent, async (_, _) =>
+        {
+            if (columnGrip is not null)
+            {
+                columnGrip = null;
+                await viewModel.SaveColumnsAsync();
+            }
+        }, RoutingStrategies.Direct | RoutingStrategies.Bubble);
         RunsHead.AddHandler(PointerReleasedEvent, async (_, e) =>
         {
             if (columnGrip is not null)

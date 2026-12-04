@@ -40,13 +40,17 @@ public sealed class ActivityBar : Control
             return;
         }
 
-        const double gap = 2;
+        // With many steps there is no room for gaps and minimum widths: the segments then share the width as they are.
+        var roomy = Bounds.Width - 2.0 * (items.Count - 1) >= items.Count;
+        var gap = roomy ? 2.0 : 0;
         var total = items.Sum(i => i.Seconds);
         var width = Bounds.Width - gap * (items.Count - 1);
         var x = 0.0;
+        using var clip = context.PushClip(new Rect(Bounds.Size));
         foreach (var (kind, seconds) in items)
         {
-            var w = Math.Max(1, width * seconds / total);
+            var w = total <= 0 ? width / items.Count : width * seconds / total;
+            w = roomy ? Math.Max(1, w) : w;
             context.FillRectangle(BrushOf(kind), new Rect(x, 0, w, Bounds.Height));
             x += w + gap;
         }

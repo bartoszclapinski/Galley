@@ -42,6 +42,8 @@ public sealed class AppUpdatesTests : IDisposable
 
         Assert.Equal(new AppRelease("0.3.0", "Galley-Setup-0.3.0.exe", "https://github.com/bartoszclapinski/Galley/releases/download/v0.3.0/Galley-Setup-0.3.0.exe", 1234, sha), release);
         Assert.Null(AppUpdates.Newer(Release("v0.2.0", "Galley-Setup-0.2.0.exe", 1234), "0.2.0")); // not newer
+        Assert.Null(AppUpdates.Newer(Release("v0.3.0", "Galley-Setup-0.3.0.exe", 1234), "0.2.0")); // no checksum: nothing to hold the download to
+        Assert.Null(AppUpdates.Newer(Release("v0.3.0", "Galley-Setup-0.3.0.exe", 1234, "md5:abc"), "0.2.0"));
         Assert.Null(AppUpdates.Newer(Release("v0.3.0", "Galley-Setup-0.3.0.exe", 1234, draft: true), "0.2.0"));
         Assert.Null(AppUpdates.Newer(Release("v0.3.0", "Galley-0.3.0.zip", 1234), "0.2.0")); // no installer in it
         Assert.Null(AppUpdates.Newer(Release("v0.3.0", "Galley-Setup-0.3.0.exe", 1234, host: "https://example.com/x"), "0.2.0")); // not from the project's releases

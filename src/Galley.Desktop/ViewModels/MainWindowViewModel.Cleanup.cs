@@ -31,6 +31,9 @@ public sealed partial class MainWindowViewModel
 
         // Deleting is in the hard minimum: it always asks, whatever the confirmation settings say.
         _confirmingCleanup = true;
+        _confirmingPlan = false;
+        _pendingAllowed = null; // this question stands on its own: not on the condition or the ticket of one asked before
+        _pendingTarget = null;
         _pendingAction = async () =>
         {
             var problems = await new CleanupActions(_eventLog).RunAsync(plan, "desktop");

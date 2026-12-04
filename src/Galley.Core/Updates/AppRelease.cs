@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Galley.Core.Updates;
 
 /// <summary>A newer release of Galley on GitHub and its Windows installer.</summary>
-public sealed record AppRelease(string Version, string InstallerName, string DownloadUrl, long Size, string? Sha256);
+public sealed record AppRelease(string Version, string InstallerName, string DownloadUrl, long Size, string Sha256);
 
 /// <summary>
 /// Updates: the app looks at the project's latest GitHub release, downloads the installer in the background and
@@ -50,6 +50,11 @@ public static class AppUpdates
                 {
                     var digest = Text(asset, "digest");
                     var sha = digest is not null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) && digest.Length == 7 + 64 ? digest[7..].ToLowerInvariant() : null;
+                    if (sha is null)
+                    {
+                        return null; // no checksum to hold the download to: such a release is not installed by itself
+                    }
+
                     return new AppRelease(version, InstallerName(version), url, bytes, sha);
                 }
             }
@@ -93,11 +98,6 @@ public static class AppUpdates
         if (!File.Exists(file) || new FileInfo(file).Length != release.Size)
         {
             return false;
-        }
-
-        if (release.Sha256 is null)
-        {
-            return true;
         }
 
         await using var stream = File.OpenRead(file);
@@ -145,8 +145,17 @@ public static class AppUpdates
                 return null;
             }
 
+            // No more than the release says the installer is: a longer answer is not it, and is not kept growing on the disk.
             await using var target = File.Create(part);
-            await file.Content.CopyToAsync(target, cancellationToken);
+            await using var source = await file.Content.ReadAsStreamAsync(cancellationToken);
+            var buffer = new byte[81920];
+            long written = 0;
+            int read;
+            while (written <= release.Size && (read = await source.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                written += read;
+            }
         }
 
         if (!await IsIntactAsync(part, release, cancellationToken))

@@ -43,7 +43,7 @@ public static partial class CursorCli
         var info = new System.Diagnostics.ProcessStartInfo(command.FileName)
         {
             RedirectStandardOutput = true,
-            RedirectStandardError = true,
+            RedirectStandardError = false, // not read here: redirected and unread it could fill its pipe and hold the listing up
             UseShellExecute = false,
             CreateNoWindow = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8,

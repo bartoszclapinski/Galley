@@ -11,6 +11,10 @@ public sealed record ProjectConfig
 {
     public required string Path { get; init; }
 
+    /// <summary>Keys of this project Galley does not know (a newer version's, or a typo): kept as they are when the file is saved.</summary>
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? UnknownKeys { get; init; }
+
     /// <summary>Display name; defaults to the folder name.</summary>
     public string? Name { get; init; }
 
@@ -145,6 +149,26 @@ public sealed record AgentProfile
 /// <summary>Galley's own settings, kept in <c>~/.galley/projects.json</c>.</summary>
 public sealed record GalleyConfig
 {
+    /// <summary>
+    /// Keys Galley does not know: written by a newer version, or mistyped (daily_budget for daily_budget_usd).
+    /// They are kept when the file is saved instead of being erased, and <see cref="UnknownKeyNote"/> names them.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? UnknownKeys { get; init; }
+
+    /// <summary>Said once where the owner sees it: a mistyped key means a setting he believes is set and is not.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? UnknownKeyNote
+    {
+        get
+        {
+            var names = (UnknownKeys?.Keys ?? Enumerable.Empty<string>())
+                .Concat(Projects.SelectMany(p => (p.UnknownKeys?.Keys ?? Enumerable.Empty<string>()).Select(k => $"{k} (project {System.IO.Path.GetFileName(p.Path)})")))
+                .ToList();
+            return names.Count == 0 ? null : $"projects.json has keys Galley does not know and ignores: {string.Join(", ", names)}. Check their spelling.";
+        }
+    }
+
     /// <summary>The owner's limit for a day, in USD; 0 (the default) = no daily limit.</summary>
     public decimal DailyBudgetUsd { get; init; }
 

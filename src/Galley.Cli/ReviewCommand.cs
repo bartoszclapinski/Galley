@@ -78,6 +78,12 @@ public static class ReviewCommand
             return 2;
         }
 
+        if (run.Branch is not null && runs.Runs.FirstOrDefault(r => r.RunId != run.RunId && r.Branch == run.Branch && r.Status == RunStatus.Running && HostProcess.IsAlive(r)) is { } later)
+        {
+            Console.Error.WriteLine($"error: run {later.RunId} is working on the same branch now; a review would judge its half-done work as {runId}'s. Review when it has finished.");
+            return 2;
+        }
+
         var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
         var project = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, root));
         agent ??= project?.ReviewAgent ?? AgentNames.ClaudeCode;

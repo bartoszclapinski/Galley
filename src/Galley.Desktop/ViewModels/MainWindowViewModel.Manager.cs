@@ -101,6 +101,7 @@ public sealed partial class MainWindowViewModel
                 continue; // at the round limit, or started for the Assistant often enough: the owner's decision again
             }
 
+            IsBusy = true; // a merge or a pull request takes seconds at GitHub: the owner's buttons for the same thing wait
             try
             {
                 var outcome = await CarryOutAsync(request, delegated: true);
@@ -115,6 +116,10 @@ public sealed partial class MainWindowViewModel
                     ProjectPath = request.Project, TicketId = request.TicketId,
                     Error = $"The Assistant's request \"{request.Summary}\" could not be carried out on its own: {e.Message}",
                 });
+            }
+            finally
+            {
+                IsBusy = false;
             }
         }
     }

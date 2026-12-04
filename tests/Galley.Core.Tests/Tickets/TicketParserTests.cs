@@ -19,6 +19,14 @@ public sealed class TicketParserTests
         Assert.Equal(["T-001", "T-002", null], files.Select(f => f.Ticket?.Id));
         Assert.NotNull(files[2].Error);
 
+        // An id becomes part of folder and branch names: one that would leave its folder is a broken row too.
+        foreach (var bad in (string[])[@"..\..\x", "a/b", "T:1", "T 1"])
+        {
+            Assert.Throws<FormatException>(() => TicketParser.Parse($"---\nid: {bad}\ntitle: t\n---\n"));
+        }
+
+        Assert.Equal("T_1.2-b", TicketParser.Parse("---\nid: T_1.2-b\ntitle: t\n---\n").Id);
+
         // And a title is written as one line, so it cannot add front-matter lines of its own.
         Assert.Equal("Fix login id: T-999 'now'", TicketWriter.OneLine("Fix login\r\nid: T-999 \"now\""));
     }

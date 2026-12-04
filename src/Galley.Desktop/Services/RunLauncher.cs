@@ -149,29 +149,34 @@ public sealed class ProcessRunLauncher : IRunLauncher
 {
     public void Start(LaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, BuildArguments(request),
-            () => onEarlyExit($"galley run could not start {Path.GetFileName(request.TicketPath)} (exit code 2). Try the same command in a terminal to see why."));
+            code => onEarlyExit(HeldNote(code) ?? $"galley run could not start {Path.GetFileName(request.TicketPath)} (exit code 2). Try the same command in a terminal to see why."));
 
     public void StartReview(ReviewLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, request.Arguments,
-            () => onEarlyExit($"galley review could not start for {request.RunId} (exit code 2). Try the same command in a terminal to see why."));
+            code => onEarlyExit(HeldNote(code) ?? $"galley review could not start for {request.RunId} (exit code 2). Try the same command in a terminal to see why."));
 
     public void StartRetro(RetroLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, request.Arguments,
-            () => onEarlyExit("galley retro could not start (exit code 2). Try the same command in a terminal to see why."));
+            code => onEarlyExit(HeldNote(code) ?? "galley retro could not start (exit code 2). Try the same command in a terminal to see why."));
 
     public void StartAsk(AskLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(Environment.CurrentDirectory, request.Arguments,
-            () => onEarlyExit("galley ask could not start (exit code 2). Try the same command in a terminal to see why."));
+            code => onEarlyExit(HeldNote(code) ?? "galley ask could not start (exit code 2). Try the same command in a terminal to see why."));
 
     public void StartEvaluation(EvaluationLaunchRequest request, Action<string> onEarlyExit) =>
         StartCli(request.ProjectPath, request.Arguments,
-            () => onEarlyExit($"galley evaluate could not start {request.TicketId} (exit code 2). Try the same command in a terminal to see why."));
+            code => onEarlyExit(HeldNote(code) ?? $"galley evaluate could not start {request.TicketId} (exit code 2). Try the same command in a terminal to see why."));
 
     public void StartArguments(string projectPath, IReadOnlyList<string> arguments, Action<string> onEarlyExit) =>
         StartCli(projectPath, arguments,
-            () => onEarlyExit($"galley {arguments.FirstOrDefault()} could not start (exit code 2). Try the same command in a terminal to see why."));
+            code => onEarlyExit(HeldNote(code) ?? $"galley {arguments.FirstOrDefault()} could not start (exit code 2). Try the same command in a terminal to see why."));
 
-    private static void StartCli(string workingDirectory, IEnumerable<string> arguments, Action onBadStart)
+    /// <summary>Exit code 3: galley did not start the work because today's budget does not cover it.</summary>
+    private static string? HeldNote(int exitCode) => exitCode == 3
+        ? "It did not start: today's budget does not cover it. Work that can wait is under Resume paused; otherwise raise the budget on the Usage screen."
+        : null;
+
+    private static void StartCli(string workingDirectory, IEnumerable<string> arguments, Action<int> onBadStart)
     {
         var (fileName, prefix) = LocateCli();
         var info = new ProcessStartInfo(fileName)
@@ -190,9 +195,10 @@ public sealed class ProcessRunLauncher : IRunLauncher
         process.Exited += (_, _) =>
         {
             // Exit code 2 = galley could not start (bad arguments, unreadable ticket); nothing reached the log.
-            if (process.ExitCode == 2)
+            // Exit code 3 = it held or refused the work for the day's budget.
+            if (process.ExitCode is 2 or 3)
             {
-                onBadStart();
+                onBadStart(process.ExitCode);
             }
 
             process.Dispose();

@@ -59,8 +59,16 @@ if ($Upload) {
     if ($LASTEXITCODE -ne 0) { throw "gh is not logged in (gh auth login)" }
     Push-Location $root
     try {
-        gh release create "v$version" $setup --title "Galley $version" --generate-notes
+        # What is uploaded must be what the tag points at: nothing uncommitted, nothing unpushed.
+        if (git status --porcelain) { throw "The working tree has uncommitted changes: the installer would hold code that is in no commit. Commit first." }
+        $commit = (git rev-parse HEAD).Trim()
+        git fetch --quiet origin
+        if (-not (git branch -r --contains $commit)) { throw "Commit $commit is not on origin yet. Push first." }
+        # A draft: installed copies start downloading a release as soon as it is published, so publishing is a
+        # second, deliberate step on GitHub (or: gh release edit v$version --draft=false).
+        gh release create "v$version" $setup --title "Galley $version" --generate-notes --target $commit --draft
         if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+        "Uploaded as a draft release v$version. Publish it on GitHub when you want installed copies to offer it."
     }
     finally { Pop-Location }
 }
