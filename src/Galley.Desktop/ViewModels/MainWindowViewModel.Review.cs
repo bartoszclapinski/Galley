@@ -225,7 +225,19 @@ public sealed partial class MainWindowViewModel
         : CheckFailed ? "The check failed. Send it back, or merge anyway: you will be asked to confirm."
         : null;
 
-    public string MergeLabel => CheckFailed ? "Merge anyway" : "Merge";
+    public string MergeLabel => CheckFailed || MergeConcern is not null ? "Merge anyway" : "Merge";
+
+    /// <summary>
+    /// Why Galley would not merge this on its own (the same list the Assistant's merge goes by, <see cref="MergeGate"/>):
+    /// no review or a failed one, intent not met, open findings, nothing that checked the work, a refusal on GitHub.
+    /// The owner may merge anyway; he is asked first and told this. What only needs waiting for is not a concern.
+    /// </summary>
+    private string? MergeConcern =>
+        Ticket is { State: TicketState.InReview } item && SelectedProject is { } project
+        && _pullRequestStatus.GetValueOrDefault(Key(project.Path, item.TicketId)) is { } status
+        && MergeGate.Refusal(item, status, []) is { Later: false } refusal
+            ? refusal.Reason
+            : null;
 
     // ── Check and reviewer ────────────────────────────────────────────────────
 
@@ -373,8 +385,8 @@ public sealed partial class MainWindowViewModel
         var touched = await ReadProtectedChangesAsync();
         var unread = touched is null;
         var named = touched is { Count: > 0 } ? string.Join(", ", touched) : null;
-        await RequestAsync(() => CanMerge, _config.Confirm.Merge || CheckFailed || unread || named is not null,
-        () => (CheckFailed ? $"The check {LatestCheck!.Command} FAILED. " : "")
+        await RequestAsync(() => CanMerge, _config.Confirm.Merge || CheckFailed || unread || named is not null || MergeConcern is not null,
+        () => (CheckFailed ? $"The check {LatestCheck!.Command} FAILED. " : MergeConcern is { } concern ? $"Galley would not merge this on its own: {concern} " : "")
             + (IsEvaluable && _evaluations.Latest(SelectedProject!.Path, Ticket!.TicketId) is not { Finished: not null }
                 ? "This instructions change was not tried on earlier tickets (Evaluate). " : "")
             + (unread ? "The changed files could not be read, so Galley cannot tell whether protected files are among them: look at the pull request first. " : "")

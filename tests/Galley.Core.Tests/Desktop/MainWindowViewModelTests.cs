@@ -2210,6 +2210,12 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     {
         Finished(pullRequest: 5);
         Tickets(Api, "T-1");
+        _log.Add(new CheckFinished { RunId = "r1", OccurredAt = _now, Command = "npm test", Passed = true, ExitCode = 0 });
+        var reviewed = new ReviewFinished
+        {
+            RunId = "r1", OccurredAt = _now, Agent = "claude-code", Model = "opus", Summary = "Good.",
+            Intent = [new IntentVerdict { Line = "works", Status = IntentStatus.Met }],
+        };
         await new GalleyConfig { Confirm = new ConfirmSettings { Merge = false } }.WithProject(new ProjectConfig { Path = Api }).SaveAsync(ConfigPath);
         var vm = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, _ => true,
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
@@ -2220,6 +2226,18 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         await vm.RefreshAsync();
         vm.SelectedProject = vm.Projects[0];
 
+        // Work nobody reviewed is not a clean merge: the owner may merge it, but is asked whatever the settings say,
+        // and told what the Assistant's merge would have been refused for.
+        Assert.Equal("Merge anyway", vm.MergeLabel);
+        await vm.MergeCommand.ExecuteAsync(null);
+        Assert.Contains("Galley would not merge this on its own: the latest run has no review", vm.ConfirmText);
+        Assert.Empty(_github.Merged);
+        vm.CancelConfirmCommand.Execute(null);
+
+        // Reviewed, the intent met, the check passed: one click, as the settings say.
+        _log.Add(reviewed);
+        await vm.RefreshAsync();
+        Assert.Equal("Merge", vm.MergeLabel);
         await vm.MergeCommand.ExecuteAsync(null);
 
         Assert.Null(vm.ConfirmText);
@@ -2663,7 +2681,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Assert.Equal("Check passed · npm test · 2.3 s", vm.CheckText);
         Assert.StartsWith("Review by sonnet · $0.04 · 0/1 intent lines met", vm.ReviewText);
         Assert.Equal(["Leftover debug print."], vm.ReviewFindings.Select(f => f.Text));
-        Assert.Equal("Merge", vm.MergeLabel);
+        Assert.Equal("Merge anyway", vm.MergeLabel); // the intent is only partly met: the owner may merge, and the button says what that is
     }
 
     [Fact]
