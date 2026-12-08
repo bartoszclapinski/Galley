@@ -198,6 +198,9 @@ public sealed record GalleyConfig
     /// <summary>Width of the Assistant panel in the app, as the owner last dragged it; null = the default.</summary>
     public int? AssistantWidth { get; init; }
 
+    /// <summary>The app's zoom (Ctrl and + or -), as the owner last set it; null = 100%.</summary>
+    public double? Zoom { get; init; }
+
     /// <summary>Widths of the Runs table's columns in the app, by name, as the owner set them (0 = hidden); null = the defaults.</summary>
     public IReadOnlyDictionary<string, int>? RunsColumns { get; init; }
 

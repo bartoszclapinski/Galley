@@ -119,6 +119,14 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
     /// <summary>Approved, but the owner has not started it: nothing runs.</summary>
     public bool WaitsForStart => IsActive && !Plan.IsStarted;
 
+    /// <summary>The owner approved it with a budget of 0: no limit for the plan as a whole (each run keeps its own amount, if it has one).</summary>
+    public bool HasNoLimit => Plan.Proposed.BudgetUsd == 0;
+
+    /// <summary>"$1.20 of $9.00 spent", or "$1.20 spent · no limit".</summary>
+    public string SpentText => HasNoLimit
+        ? FormattableString.Invariant($"${SpentUsd:0.00} spent · no limit")
+        : FormattableString.Invariant($"${SpentUsd:0.00} of ${Plan.Proposed.BudgetUsd:0.00} spent");
+
     public static WorkPlanProgress Of(
         WorkPlanState plan, IReadOnlyList<PlanItem> projectItems, IEnumerable<RunSummary> projectRuns, Func<RunSummary, bool> isHostAlive, decimal defaultTicketBudget)
     {
@@ -180,19 +188,31 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
         starting ??= [];
         decimal Own(PlanTicketProgress t) => t.Ticket.BudgetUsd ?? defaultTicketBudget;
         var slots = Plan.Proposed.MaxParallel - Tickets.Count(t => t.Status == PlanTicketStatus.Running) - starting.Count;
-        var left = Plan.Proposed.BudgetUsd - SpentUsd - ReservedUsd
+        var left = HasNoLimit ? decimal.MaxValue : Plan.Proposed.BudgetUsd - SpentUsd - ReservedUsd
             - Tickets.Where(t => starting.Contains(t.TicketId)).Sum(t => startingAmounts?.GetValueOrDefault(t.TicketId) is > 0 and var given ? given : Own(t));
 
         // What is left after the tickets with amounts of their own that still have to run, shared among those without.
         var notRun = Tickets.Where(t => t.Status is PlanTicketStatus.Ready or PlanTicketStatus.Waiting && !starting.Contains(t.TicketId)).ToList();
         var withoutAmount = notRun.Count(t => Own(t) == 0);
-        var share = withoutAmount == 0 ? 0 : Math.Floor(Math.Max(0, left - notRun.Sum(Own)) / withoutAmount * 100) / 100;
+        var share = withoutAmount == 0 || HasNoLimit ? 0 : Math.Floor(Math.Max(0, left - notRun.Sum(Own)) / withoutAmount * 100) / 100;
 
         var picked = new List<PlanTicketProgress>();
         // A ticket in skip could not be started a moment ago: it is passed over, and takes no slot and no budget meanwhile.
         foreach (var ticket in Tickets.Where(t => t.Status == PlanTicketStatus.Ready && !starting.Contains(t.TicketId) && skip?.Contains(t.TicketId) != true))
         {
             var own = Own(ticket);
+            if (HasNoLimit)
+            {
+                // No plan budget to share: a ticket without an amount runs without one, like any run with no limit.
+                if (picked.Count >= slots)
+                {
+                    break;
+                }
+
+                picked.Add(ticket);
+                continue;
+            }
+
             var budget = own == 0 ? share : own;
             if (picked.Count >= slots || budget > left || budget < SmallestGrantUsd)
             {
@@ -210,7 +230,7 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
     public string? Held(decimal defaultTicketBudget)
     {
         var ready = Tickets.FirstOrDefault(t => t.Status == PlanTicketStatus.Ready);
-        if (!IsActive || !Plan.IsStarted || ready is null)
+        if (!IsActive || !Plan.IsStarted || ready is null || HasNoLimit)
         {
             return null;
         }
@@ -236,7 +256,11 @@ public static class WorkPlanRules
     public const int MaxTickets = 12;
 
     /// <summary>What is wrong with the proposal (one line each); empty when it can be carried out.</summary>
-    public static IReadOnlyList<string> Problems(WorkPlanProposed plan)
+    /// <param name="byOwner">
+    /// The plan as the owner approves it: he may leave its budget at 0, no limit (his decision of 2026-11-24). The
+    /// Assistant may not: a limit is never zeroed by an agent.
+    /// </param>
+    public static IReadOnlyList<string> Problems(WorkPlanProposed plan, bool byOwner = false)
     {
         var problems = new List<string>();
         if (string.IsNullOrWhiteSpace(plan.Goal))
@@ -249,9 +273,9 @@ public static class WorkPlanRules
             problems.Add($"a plan has 1 to {MaxTickets} tickets (this one has {plan.Tickets.Count})");
         }
 
-        if (plan.BudgetUsd <= 0)
+        if (plan.BudgetUsd < 0 || (plan.BudgetUsd == 0 && !byOwner))
         {
-            problems.Add("the plan's budget must be a positive amount in USD");
+            problems.Add(byOwner ? "the plan's budget must be 0 (no limit) or a positive amount in USD" : "the plan's budget must be a positive amount in USD");
         }
 
         if (plan.MaxParallel is < 1 or > 8)

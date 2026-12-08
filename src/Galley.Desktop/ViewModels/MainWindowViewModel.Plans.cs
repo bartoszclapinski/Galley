@@ -137,7 +137,13 @@ public sealed partial class PlanProposalViewModel : ObservableObject
         $"{Count} · their budgets add up to ${Tickets.Sum(t => t.Budget ?? 0):0.00} · up to {State.Proposed.MaxParallel} runs at once");
 
     public string Totals => string.Create(CultureInfo.InvariantCulture,
-        $"{Count} · budget ${PlanTicketLineViewModel.Amount(BudgetText)?.ToString("0.00", CultureInfo.InvariantCulture) ?? "?"} for the whole plan · up to {State.Proposed.MaxParallel} runs at once");
+        $"{Count} · {PlanBudget(BudgetText) switch { 0 => "no limit", { } amount => $"budget ${amount:0.00}", null => "budget ?" }} for the whole plan · up to {State.Proposed.MaxParallel} runs at once");
+
+    /// <summary>The plan's budget as typed: a positive amount, 0 or nothing for no limit, null when it is not an amount.</summary>
+    public static decimal? PlanBudget(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? 0
+        : decimal.TryParse(text.Trim().TrimStart('$').Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) && amount >= 0 ? amount
+        : null;
 
     public string Approving => "Approving creates these tickets and starts nothing. Runs begin when you press Start plan: Galley then starts them by itself, "
         + "within the plan's budget and today's budget. A ticket that depends on others starts when you have merged them. Merging stays your click.";
@@ -146,7 +152,7 @@ public sealed partial class PlanProposalViewModel : ObservableObject
     public WorkPlanProposed Edited() => State.Proposed with
     {
         Tickets = Tickets.Select(t => t.Edited()).ToList(),
-        BudgetUsd = PlanTicketLineViewModel.Amount(BudgetText) ?? throw new InvalidOperationException("The plan's budget is not a positive amount in USD."),
+        BudgetUsd = PlanBudget(BudgetText) ?? throw new InvalidOperationException("The plan's budget is not an amount in USD (0 = no limit)."),
     };
 
     private void TotalsChanged()
@@ -240,7 +246,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var approved = proposal.Edited(); // with the owner's models, review and budgets
-        if (WorkPlanRules.Problems(approved) is { Count: > 0 } problems)
+        if (WorkPlanRules.Problems(approved, byOwner: true) is { Count: > 0 } problems)
         {
             throw new InvalidOperationException("This plan cannot be carried out: " + string.Join("; ", problems));
         }
@@ -393,6 +399,63 @@ public sealed partial class MainWindowViewModel
         RefreshPlanViews();
     }
 
+    /// <summary>How a plan's ticket runs: what the plan says, and the project's settings where it says nothing.</summary>
+    private static (string Agent, string? Model, string ReviewAgent, string Review) PlanSettings(Galley.Core.Projects.ProjectConfig config, PlanTicket ticket)
+    {
+        var agent = ticket.Agent ?? config.Agent ?? AgentNames.ClaudeCode;
+        var model = ticket.Model ?? (ticket.Profile is null ? config.Model : null); // a profile without a model means the agent's default
+        var reviewAgent = config.ReviewAgent ?? AgentNames.ClaudeCode;
+        return (agent, model, reviewAgent, ticket.Review ?? IntentReview.ReviewerModel(model, config.ReviewModel, reviewAgent) ?? IntentReview.Off);
+    }
+
+    /// <summary>
+    /// A ticket of the project's plan that has not run yet: the start fields show what the plan gave it, so a start
+    /// by hand runs as the plan would, and the owner sees the plan's settings rather than the project's.
+    /// </summary>
+    private void PrefillFromPlan(PlanItem? item)
+    {
+        if (item is not { RunCount: 0 } || SelectedProject is not { Config: { } config } project
+            || ProgressOf(project)?.Tickets.FirstOrDefault(t => string.Equals(t.TicketId, item.TicketId, StringComparison.OrdinalIgnoreCase)) is not { } planned)
+        {
+            return;
+        }
+
+        StartProfile = _config.FindProfile(planned.Ticket.Profile)?.Name ?? NoProfile;
+        var (agent, model, reviewAgent, review) = PlanSettings(config, planned.Ticket);
+        (StartAgent, StartModel, StartReviewAgent, StartReviewModel) = (KnownAgent(agent), model ?? "", KnownAgent(reviewAgent), review);
+        if (planned.Ticket.BudgetUsd is { } budget)
+        {
+            StartBudget = budget.ToString("0.00", CultureInfo.InvariantCulture); // typing an amount ticks it
+        }
+    }
+
+    /// <summary>
+    /// A ticket that ran before: the next round (Send back, Update with base, Start again) goes on as the last run
+    /// went, with its agent, model and reviewer, not the project's defaults. The owner can still change them.
+    /// </summary>
+    private void PrefillFromLatestRun(PlanItem? item)
+    {
+        // A run with a profile keeps it, and the profile fills the fields (see OnSelectedRowChanged).
+        if (item?.LatestRun is not { } latest || _config.FindProfile(latest.Profile) is not null)
+        {
+            return;
+        }
+
+        if (latest.Model is { } model)
+        {
+            (StartAgent, StartModel) = (KnownAgent(latest.Agent), model);
+        }
+        else if (KnownAgent(latest.Agent) != StartAgent)
+        {
+            (StartAgent, StartModel) = (KnownAgent(latest.Agent), ""); // that agent's default model
+        }
+
+        if (latest.Review is { Error: null, Model: { } reviewModel } review)
+        {
+            (StartReviewAgent, StartReviewModel) = (KnownAgent(review.Agent), reviewModel);
+        }
+    }
+
     /// <summary>What <see cref="AdvancePlans"/> wants recorded about the queue; written right after it, in the same refresh.</summary>
     private readonly List<RunEvent> _planQueue = [];
 
@@ -406,10 +469,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var config = project.Config!;
-        var agent = ticket.Ticket.Agent ?? config.Agent ?? AgentNames.ClaudeCode;
-        var model = ticket.Ticket.Model ?? (ticket.Ticket.Profile is null ? config.Model : null);
-        var reviewAgent = config.ReviewAgent ?? AgentNames.ClaudeCode;
-        var review = ticket.Ticket.Review ?? IntentReview.ReviewerModel(model, config.ReviewModel, reviewAgent) ?? IntentReview.Off;
+        var (agent, model, reviewAgent, review) = PlanSettings(config, ticket.Ticket);
         var budget = ticket.Ticket.BudgetUsd ?? DefaultTicketBudget(project);
         var (spent, reserved) = DailyBudget.Today(_projection.Runs, CostSummary.Other(_retros, _assistant), now, TimeZoneInfo.Local, _isHostAlive);
 
@@ -528,8 +588,7 @@ public sealed partial class MainWindowViewModel
 
         PlanTitle = current.Plan.Proposed.Goal;
         PlanWaitsForStart = current.WaitsForStart;
-        PlanProgressText = string.Create(CultureInfo.InvariantCulture,
-            $"{current.Merged} of {current.Tickets.Count} merged · ${current.SpentUsd:0.00} of ${current.Plan.Proposed.BudgetUsd:0.00} spent");
+        PlanProgressText = $"{current.Merged} of {current.Tickets.Count} merged · {current.SpentText}";
 
         string Ids(PlanTicketStatus status) => string.Join(", ", current.Tickets.Where(t => t.Status == status).Select(t => t.TicketId));
         var problems = current.Tickets.Where(t => _planProblems.ContainsKey(PlanKey(selected.Path, t.TicketId)))

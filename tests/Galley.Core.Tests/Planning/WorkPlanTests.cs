@@ -202,6 +202,24 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void A_plan_the_owner_left_without_a_limit_starts_by_slots_only_and_the_assistant_cannot_propose_one()
+    {
+        var plan = Approved(Proposal(budget: 0m, parallel: 2, tickets: [Ticket("a", budget: 99m), Ticket("b", budget: null), Ticket("c", budget: null)]));
+        var progress = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Planned), Item("T-003", TicketState.Planned)], Run("T-001", RunStatus.Completed, cost: 120m));
+
+        // Whatever was spent: tickets without an amount run without one, as many as the slots allow.
+        var start = progress.Startable(0m);
+        Assert.Equal(["T-002", "T-003"], start.Select(t => t.TicketId));
+        Assert.All(start, t => Assert.Null(t.GrantUsd));
+        Assert.Null(progress.Held(0m));
+        Assert.Equal("$120.00 spent · no limit", progress.SpentText);
+
+        Assert.Empty(WorkPlanRules.Problems(Proposal(budget: 0m), byOwner: true));
+        Assert.Contains("the plan's budget must be a positive amount in USD", WorkPlanRules.Problems(Proposal(budget: 0m)));
+        Assert.NotEmpty(WorkPlanRules.Problems(Proposal(budget: -1m), byOwner: true));
+    }
+
+    [Fact]
     public void A_dropped_ticket_blocks_what_depends_on_it_and_the_plan_ends_when_nothing_is_left_to_start()
     {
         var plan = Approved(Proposal());

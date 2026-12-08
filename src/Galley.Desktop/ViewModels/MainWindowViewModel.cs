@@ -492,6 +492,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ReportProblem(unknownKeys);
         }
         LoadAssistantWidth();
+        LoadZoom();
         LoadColumns();
         SyncLimits();
         SyncProfiles();
@@ -674,6 +675,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             PrefillBudget(earlier);
             StartProfile = NoProfile;
             StartProfile = _config.FindProfile(newValue?.Item?.LatestRun?.Profile)?.Name ?? NoProfile; // a later round keeps its profile
+            PrefillFromPlan(newValue?.Item);
+            PrefillFromLatestRun(newValue?.Item);
             StartBranch = "";
             ActionError = null;
             OnPropertyChanged(nameof(StartBranchPlaceholder));

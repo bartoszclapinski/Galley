@@ -22,6 +22,11 @@ public sealed record ChatMessageViewModel(string Role, string Text, string Meta)
 
     /// <summary>Written by Galley itself: a wake of the Assistant as the manager.</summary>
     public bool IsGalley => Role == Galley.Core.Assistant.Delegation.GalleyRole;
+
+    /// <summary>Requests decided after this answer asked for them: shown under it, in their place in the conversation.</summary>
+    public List<AssistantRequestViewModel> Requests { get; } = [];
+
+    public bool HasRequests => Requests.Count > 0;
 }
 
 /// <summary>A request of the Assistant: waiting for the owner, or decided.</summary>
@@ -124,6 +129,13 @@ public sealed partial class MainWindowViewModel
 
     public ObservableCollection<ChatMessageViewModel> AssistantMessages { get; } = [];
     public ObservableCollection<AssistantRequestViewModel> AssistantRequests { get; } = [];
+
+    /// <summary>
+    /// The requests shown below the conversation: those still waiting for the owner, and a decided one whose answer
+    /// has not come yet. A decided request stands under the answer that asked for it (<see cref="ChatMessageViewModel.Requests"/>),
+    /// so old ones do not pile up under the latest message.
+    /// </summary>
+    public ObservableCollection<AssistantRequestViewModel> AssistantRequestsAtEnd { get; } = [];
 
     public bool CanSendToAssistant => !IsAssistantThinking && (!string.IsNullOrWhiteSpace(AssistantInput) || HasAttachments);
 
@@ -366,16 +378,31 @@ public sealed partial class MainWindowViewModel
         SpeakNewAnswers(conversation);
         AssistantMessages.Clear();
         AssistantRequests.Clear();
-        foreach (var message in conversation?.Messages ?? [])
+        AssistantRequestsAtEnd.Clear();
+        var messages = conversation?.Messages ?? [];
+        var shown = new List<ChatMessageViewModel>();
+        var ordered = messages.ToList();
+        foreach (var message in ordered)
         {
             var meta = message.Role != "assistant" ? message.OccurredAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
                 : $"{message.Model}{(message.CostUsd is { } c ? " · " + Money(c) : "")}";
-            AssistantMessages.Add(new ChatMessageViewModel(message.Role, message.Error is null ? message.Text : "Could not answer: " + message.Error, meta));
+            shown.Add(new ChatMessageViewModel(message.Role, message.Error is null ? message.Text : "Could not answer: " + message.Error, meta));
         }
 
         foreach (var request in (conversation?.Requests ?? []).Concat(elsewhere))
         {
-            AssistantRequests.Add(new AssistantRequestViewModel(request));
+            var card = new AssistantRequestViewModel(request);
+            AssistantRequests.Add(card);
+
+            // A request is made while the Assistant answers, so the answer that asked for it is the first one recorded after it.
+            var answer = request.IsPending || conversation?.Requests.Contains(request) != true ? -1
+                : ordered.FindIndex(m => m.Role == "assistant" && m.OccurredAt >= request.Request.OccurredAt);
+            (answer < 0 ? (IList<AssistantRequestViewModel>)AssistantRequestsAtEnd : shown[answer].Requests).Add(card);
+        }
+
+        foreach (var message in shown)
+        {
+            AssistantMessages.Add(message);
         }
 
         AssistantChanged?.Invoke(this, EventArgs.Empty);

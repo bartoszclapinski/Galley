@@ -171,7 +171,7 @@ public sealed class GalleyState
 
             if (PlanProgress(project) is { IsActive: true } plan)
             {
-                text.AppendLine(Invariant($"  - plan in progress: \"{plan.Plan.Proposed.Goal}\": {plan.Merged} of {plan.Tickets.Count} merged, ${plan.SpentUsd:0.00} of ${plan.Plan.Proposed.BudgetUsd:0.00} spent"));
+                text.AppendLine(Invariant($"  - plan in progress: \"{plan.Plan.Proposed.Goal}\": {plan.Merged} of {plan.Tickets.Count} merged, ") + plan.SpentText);
                 foreach (var ticket in plan.Tickets)
                 {
                     text.AppendLine($"    - {ticket.TicketId} {ticket.Ticket.Title}: {ticket.Status.ToString().ToLowerInvariant()}{(ticket.WaitsFor.Count > 0 ? " (waits for " + string.Join(", ", ticket.WaitsFor) + ")" : "")}");

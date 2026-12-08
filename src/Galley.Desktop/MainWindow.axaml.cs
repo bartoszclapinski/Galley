@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Galley.Desktop.ViewModels;
@@ -78,7 +80,7 @@ public partial class MainWindow : Window
             if (gripAt is { } from)
             {
                 var x = e.GetPosition(this).X;
-                viewModel.ResizeAssistant(x - from, Bounds.Width);
+                viewModel.ResizeAssistant((x - from) / viewModel.Zoom, Bounds.Width / viewModel.Zoom);
                 gripAt = x;
             }
         };
@@ -108,7 +110,7 @@ public partial class MainWindow : Window
             if (columnGrip is { } from)
             {
                 var x = e.GetPosition(this).X;
-                viewModel.ResizeColumn(from.Name, x - from.At);
+                viewModel.ResizeColumn(from.Name, (x - from.At) / viewModel.Zoom);
                 columnGrip = (from.Name, x);
             }
         }, RoutingStrategies.Bubble);
@@ -129,6 +131,37 @@ public partial class MainWindow : Window
                 await viewModel.SaveColumnsAsync();
             }
         }, RoutingStrategies.Bubble);
+
+        // Zoom as in an editor: Ctrl and + or -, Ctrl and 0 back to 100%. The whole window scales, text and layout alike.
+        void ApplyZoom() => ZoomHost.LayoutTransform = viewModel.Zoom == 1 ? null : new ScaleTransform(viewModel.Zoom, viewModel.Zoom);
+        ApplyZoom();
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.Zoom))
+            {
+                ApplyZoom();
+            }
+        };
+        AddHandler(KeyDownEvent, async (_, e) =>
+        {
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                return;
+            }
+
+            var zoom = e.Key switch
+            {
+                Key.OemPlus or Key.Add => viewModel.ZoomInAsync(),
+                Key.OemMinus or Key.Subtract => viewModel.ZoomOutAsync(),
+                Key.D0 or Key.NumPad0 => viewModel.ZoomResetAsync(),
+                _ => null,
+            };
+            if (zoom is not null)
+            {
+                e.Handled = true;
+                await zoom;
+            }
+        }, RoutingStrategies.Tunnel);
 
         // Push to talk: hold the button, or F8 while Galley has the focus.
         TalkButton.AddHandler(PointerPressedEvent, (_, _) => viewModel.StartTalking(), RoutingStrategies.Tunnel);

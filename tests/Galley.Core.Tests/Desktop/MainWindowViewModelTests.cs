@@ -740,6 +740,25 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_next_round_goes_on_with_the_last_runs_agent_model_and_reviewer_not_the_projects_defaults()
+    {
+        Tickets(Api, "T-1");
+        _log.Add(new RunStarted { RunId = "r1", OccurredAt = _now, TicketId = "T-1", TicketTitle = "T-1", Agent = "claude-code", Model = "claude-opus-5-5@high", WorkingDirectory = Api });
+        _log.Add(new WorktreeCreated { RunId = "r1", OccurredAt = _now, RepositoryRoot = Api, Path = "/wt/r1", Branch = "galley/r1", BaseRef = "HEAD", BaseCommit = "b" });
+        _log.Add(new RunFinished { RunId = "r1", OccurredAt = _now, Outcome = RunOutcome.Completed });
+        _log.Add(new ReviewFinished { RunId = "r1", OccurredAt = _now, Agent = "claude-code", Model = "claude-fable-5-2" });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5", ReviewModel = "opus" });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
+
+        Assert.Equal(("claude-opus-5-5@high", "claude-fable-5-2"), (vm.StartModel, vm.StartReviewModel));
+        await vm.SendBackCommand.ExecuteAsync(null);
+        var round = Assert.Single(_launcher.Started);
+        Assert.Equal(("r1", "claude-opus-5-5@high", "claude-fable-5-2"), (round.ContinueRunId, round.Model, round.ReviewModel));
+    }
+
+    [Fact]
     public async Task A_round_that_could_not_start_is_not_recorded_as_sent_back()
     {
         Tickets(Api, "T-1");
@@ -867,6 +886,32 @@ public sealed class MainWindowViewModelTests : IDisposable
         var again = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, isHostAlive: _ => true, loadTickets: _ => Task.FromResult<IReadOnlyList<TicketFile>>([]), now: () => _now, launcher: _launcher, pullRequests: _github);
         await again.RefreshAsync();
         Assert.Equal(450, again.AssistantWidth); // the next start opens it as it was left
+    }
+
+    [Fact]
+    public async Task Zoom_goes_by_steps_within_limits_and_is_remembered()
+    {
+        var vm = await CreateAsync(Api);
+        Assert.Equal(1, vm.Zoom);
+
+        await vm.ZoomInAsync();
+        Assert.Equal(1.1, vm.Zoom);
+        for (var i = 0; i < 20; i++)
+        {
+            await vm.ZoomOutAsync();
+        }
+
+        Assert.Equal(MainWindowViewModel.ZoomSteps[0], vm.Zoom);
+        await vm.ZoomResetAsync();
+        Assert.Null((await GalleyConfig.LoadAsync(ConfigPath)).Zoom); // 100% is the default, nothing to keep
+
+        await vm.ZoomInAsync();
+        await vm.ZoomInAsync();
+        Assert.Equal(1.25, (await GalleyConfig.LoadAsync(ConfigPath)).Zoom);
+
+        var again = new MainWindowViewModel(_log, "galley.sqlite", ConfigPath, isHostAlive: _ => true, loadTickets: _ => Task.FromResult<IReadOnlyList<TicketFile>>([]), now: () => _now, launcher: _launcher, pullRequests: _github);
+        await again.RefreshAsync();
+        Assert.Equal(1.25, again.Zoom);
     }
 
     private WorkPlanProposed PlanFor(string project, decimal budget = 9m, int parallel = 3) => new()
@@ -1081,6 +1126,11 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.True(vm.PlanWaitsForStart);
         Assert.Contains("not started · Start plan starts: T-001, T-002", vm.PlanNextText);
         Assert.Equal("plan · starts when you start the plan", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-001").PlanNote);
+
+        // Opened, a plan's ticket offers what the plan gave it, not the project's settings: a start by hand runs as the plan would.
+        vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-003");
+        Assert.Equal(("claude-code", "claude-opus-5-5@high", "off", "1.50", true), (vm.StartAgent, vm.StartModel, vm.StartReviewModel, vm.StartBudget, vm.HasStartBudget));
+        vm.SelectedRow = null;
 
         await vm.StartPlanCommand.ExecuteAsync(null);
         Assert.False(vm.PlanWaitsForStart);
@@ -1731,6 +1781,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
         Assert.Equal(3, vm.PendingAssistantRequests);
         Assert.Equal("Assistant · 3", vm.AssistantButtonText);
         Assert.Empty(_launcher.Started); // nothing happens before approval
+        Assert.Equal(3, vm.AssistantRequestsAtEnd.Count); // what waits is below the conversation
 
         await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests[0]);
         var run = Assert.Single(_launcher.Started);
@@ -1744,6 +1795,14 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
 
         Assert.Equal(["Approved · Started T-1.", "Approved · Added ticket T-001.", "Rejected"], vm.AssistantRequests.Select(r => r.StatusText));
         Assert.Equal("Assistant", vm.AssistantButtonText);
+
+        // Decided, they stand under the answer that asked for them, and a later exchange comes after them.
+        _log.Add(new AssistantMessage { RunId = chat, OccurredAt = _now.AddMinutes(1), Role = "owner", Text = "Thanks" });
+        _log.Add(new AssistantMessage { RunId = chat, OccurredAt = _now.AddMinutes(1), Role = "assistant", Text = "Done." });
+        await vm.RefreshAsync();
+        Assert.Empty(vm.AssistantRequestsAtEnd);
+        Assert.Equal(3, vm.AssistantMessages[1].Requests.Count);
+        Assert.Empty(vm.AssistantMessages[3].Requests);
     }
 
     private sealed class FakeVoice(params string?[] heard) : Galley.Speech.IVoice
