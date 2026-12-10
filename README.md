@@ -1,5 +1,13 @@
 # Galley
 
+[![Tests](https://github.com/bartoszclapinski/Galley/actions/workflows/test.yml/badge.svg)](https://github.com/bartoszclapinski/Galley/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/bartoszclapinski/Galley)](https://github.com/bartoszclapinski/Galley/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/bartoszclapinski/Galley/total)](https://github.com/bartoszclapinski/Galley/releases)
+[![License: MIT](https://img.shields.io/github/license/bartoszclapinski/Galley)](LICENSE)
+![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)
+![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
+[![Last commit](https://img.shields.io/github/last-commit/bartoszclapinski/Galley)](https://github.com/bartoszclapinski/Galley/commits/main)
+
 **A desktop command center for a crew of AI coding agents.** Galley runs Claude Code and Cursor on your tickets in parallel, checks their work against what you asked for, and leaves every important decision to you.
 
 ![Runs: a finished ticket reviewed against its intent](docs/screenshots/app-runs.png)
