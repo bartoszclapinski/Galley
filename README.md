@@ -127,3 +127,7 @@ The desktop app on invented demo data (four made-up projects; no real code, cost
 | ![Run detail](docs/screenshots/app-run-detail.png) **Run detail:** step by step, where the time went, redirect or stop | ![Review](docs/screenshots/app-runs.png) **Review:** intent line by line, the reviewer's findings, the check, overlaps, your decision |
 | ![Retro](docs/screenshots/app-retro.png) **Retro:** proposed changes with evidence, accepted or rejected by you | ![Agents](docs/screenshots/app-agents.png) **Agents:** who works on the project, what they may do, their instructions and track record |
 | ![Workflow](docs/screenshots/app-workflow.png) **Workflow:** the stages of work and who decides at each | ![Usage](docs/screenshots/app-usage.png) **Usage:** spend per day, by role and by project, and the agents' limits |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
