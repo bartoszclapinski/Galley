@@ -53,6 +53,9 @@ public sealed record ProjectConfig
     /// <summary>The reviewer's agent: "claude-code" (default) or "cursor".</summary>
     public string? ReviewAgent { get; init; }
 
+    /// <summary>The agent profile a ticket's first round gets when none is picked; null = none.</summary>
+    public string? Profile { get; init; }
+
     /// <summary>Longest a run may work, in minutes; default 20 for agents that report no cost, else no limit.</summary>
     public int? TimeLimitMinutes { get; init; }
 
@@ -141,12 +144,18 @@ public sealed record AgentProfile
     /// <summary>The skills its runs get, by name (see <see cref="Galley.Core.Skills.SkillLibrary"/>).</summary>
     public IReadOnlyList<string> Skills { get; init; } = [];
 
+    /// <summary>The reviewer's agent for its runs; null = as the project has it.</summary>
+    public string? ReviewAgent { get; init; }
+
+    /// <summary>The reviewer's model for its runs ("off" = no review); null = as the project has it.</summary>
+    public string? ReviewModel { get; init; }
+
     // By content, the list too: the config is read again and again, and an unchanged profile is the same profile.
     public bool Equals(AgentProfile? other) => other is not null
-        && (Name, UseFor, Agent, Model, Instruction, BudgetUsd) == (other.Name, other.UseFor, other.Agent, other.Model, other.Instruction, other.BudgetUsd)
+        && (Name, UseFor, Agent, Model, Instruction, BudgetUsd, ReviewAgent, ReviewModel) == (other.Name, other.UseFor, other.Agent, other.Model, other.Instruction, other.BudgetUsd, other.ReviewAgent, other.ReviewModel)
         && Skills.SequenceEqual(other.Skills);
 
-    public override int GetHashCode() => HashCode.Combine(Name, UseFor, Agent, Model, Instruction, BudgetUsd, Skills.Count);
+    public override int GetHashCode() => HashCode.Combine(Name, UseFor, Agent, Model, Instruction, BudgetUsd, Skills.Count, ReviewModel);
 
     /// <summary>The model to use on <paramref name="agent"/>: another agent's model means nothing to it.</summary>
     public string? ModelFor(string agent) => agent == Agent ? Model : null;

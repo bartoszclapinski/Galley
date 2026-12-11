@@ -200,6 +200,39 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_projects_default_profile_and_the_profiles_reviewer_fill_a_first_round()
+    {
+        Tickets(Api, "T-1", "T-2", "T-3");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "opus" });
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Profiles = [new AgentProfile { Name = "Small", Model = "claude-haiku-5-5", ReviewModel = "claude-sonnet-5-5" }] }).SaveAsync(ConfigPath);
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        vm.SelectedProject = vm.Projects[0];
+        Assert.Contains("reviewed by", vm.ProfileCards.Single().Settings);
+
+        vm.ShowAgentsCommand.Execute(null);
+        Assert.Equal(MainWindowViewModel.NoProfile, vm.ProjectProfile);
+        vm.ProjectProfile = "Small";
+        await vm.SaveProjectCommandsCommand.ExecuteAsync(null);
+        Assert.Equal("Small", (await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single().Profile);
+
+        vm.ShowRunsCommand.Execute(null);
+        vm.SelectedRow = vm.SelectedProject!.Rows.Single(r => r.TicketId == "T-3");
+        Assert.Equal(("Small", "claude-haiku-5-5", "claude-sonnet-5-5"), (vm.StartProfile, vm.StartModel, vm.StartReviewModel));
+        vm.StartProfile = MainWindowViewModel.NoProfile;
+        Assert.Equal(("opus", ""), (vm.StartModel, vm.StartReviewModel)); // the project's own again
+        await vm.StartRunCommand.ExecuteAsync(null);
+        Assert.Equal("none", _launcher.Started.Single().Profile); // said, or the run would get the default
+
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "q1", Action = AssistantAction.StartRun, Project = Api, TicketId = "T-2", Summary = "Start T-2" });
+        await vm.RefreshAsync();
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests.Single());
+        var asked = _launcher.Started[1];
+        Assert.Equal(("Small", "claude-haiku-5-5", "claude-sonnet-5-5"), (asked.Profile, asked.Model, asked.ReviewModel));
+    }
+
+    [Fact]
     public async Task A_run_the_assistant_asked_for_gets_the_profiles_budget_and_not_one_of_a_deleted_profile()
     {
         var vm = await WithProfileAsync("T-1", "T-2");
@@ -1414,6 +1447,63 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Collection(vm.Limits,
             l => { Assert.Equal("claude 5h", l.Label); Assert.False(l.IsHigh); Assert.StartsWith("resets ", l.Resets); },
             l => { Assert.Equal("claude 7d", l.Label); Assert.True(l.IsHigh); });
+        Assert.False(vm.IsBudgetLow);
+    }
+
+    [Fact]
+    public async Task From_80_percent_of_the_daily_budget_the_header_warns_and_says_what_is_left()
+    {
+        Run("a", Api, "T-1", RunOutcome.Completed, cost: 8.5m);
+        var vm = await CreateAsync(Api);
+
+        Assert.True(vm.IsBudgetLow);
+        Assert.False(vm.IsOverBudget);
+        Assert.StartsWith("$1.50 left of today's $10.00 budget.", vm.CostTip);
+
+        Run("b", Api, "T-2", RunOutcome.Completed, cost: 2m);
+        await vm.RefreshAsync();
+        Assert.True(vm.IsOverBudget);
+        Assert.False(vm.IsBudgetLow); // red instead of amber
+    }
+
+    [Fact]
+    public async Task The_agents_screen_saves_the_projects_setup_and_check()
+    {
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Check = "dotnet test" });
+        vm.SelectedProject = vm.Projects[0];
+        vm.ShowAgentsCommand.Execute(null);
+
+        Assert.Equal(("", "dotnet test"), (vm.ProjectSetup, vm.ProjectCheck));
+        Assert.False(vm.CanSaveProjectCommands);
+
+        vm.ProjectSetup = "  npm ci ";
+        vm.ProjectCheck = " ";
+        Assert.True(vm.CanSaveProjectCommands);
+        await vm.SaveProjectCommandsCommand.ExecuteAsync(null);
+
+        var saved = (await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single();
+        Assert.Equal(("npm ci", null), (saved.Setup, saved.Check));
+        Assert.Equal(("npm ci", ""), (vm.ProjectSetup, vm.ProjectCheck));
+        Assert.False(vm.CanSaveProjectCommands);
+    }
+
+    [Fact]
+    public async Task A_retro_with_budget_zero_has_no_amount_of_its_own()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1");
+        Run("r1", Api, "T-1", RunOutcome.Completed);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        vm.OpenRetroCommand.Execute(null);
+
+        vm.RetroBudget = "abc";
+        Assert.False(vm.CanStartRetro);
+        vm.RetroBudget = "0";
+        Assert.True(vm.CanStartRetro);
+
+        vm.StartRetroCommand.Execute(null);
+        Assert.Equal("0", Assert.Single(_launcher.Retros).Arguments[^1]);
     }
 
     [Fact]

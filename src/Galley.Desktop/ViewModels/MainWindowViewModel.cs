@@ -243,6 +243,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] public partial string Budget { get; set; } = "";
     [ObservableProperty] public partial double BudgetFraction { get; set; }
     [ObservableProperty] public partial bool IsOverBudget { get; set; }
+
+    /// <summary>Most of today's budget is spent or held (from 80%): the cost in the top bar turns amber, its tip says what is left.</summary>
+    [ObservableProperty] public partial bool IsBudgetLow { get; set; }
+
+    [ObservableProperty] public partial string CostTip { get; set; } = "";
+
+    /// <summary>"$7.50 left of today's $40.00 budget." from 80% of the daily budget on; null before that.</summary>
+    private string? _budgetWarning;
     [ObservableProperty] public partial string CostWeek { get; set; } = "";
     [ObservableProperty] public partial string StatusText { get; set; } = "Loading…";
 
@@ -268,7 +276,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 {
                     TicketPath = ticketPath,
                     ProjectPath = SelectedProject.Path,
-                    Profile = ProfileForLaunch,
+                    Profile = ProfileForLaunch ?? (project.Profile is null ? null : AgentProfile.None), // "no profile" over the project's default
                     Agent = StartAgent,
                     Model = string.IsNullOrWhiteSpace(StartModel) ? null : StartModel.Trim(),
                     ReviewAgent = StartReviewAgent,
@@ -566,7 +574,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 var runs = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path)).ToList();
                 project.SetPlan(Plan.Build(project.TicketFiles, runs, _isHostAlive), CostSummary.Of(runs, now, zone, _retros.Retros
                         .Where(r => r.Finished?.CostUsd is not null && ProjectPaths.Same(r.ProjectPath, project.Path))
-                        .Select(r => (r.StartedAt, r.Finished!.CostUsd!.Value))).TodayUsd,
+                        .Select(r => (r.StartedAt, r.Finished!.CostUsd!.Value)), _isHostAlive).TodayUsd,
                     WaitingRows(project));
                 project.SetCard(now, _config.DailyBudgetUsd);
             }
@@ -603,7 +611,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RefreshHeader()
     {
-        var costs = CostSummary.Of(_projection.Runs, _now(), TimeZoneInfo.Local, CostSummary.Other(_retros, _assistant));
+        var costs = CostSummary.Of(_projection.Runs, _now(), TimeZoneInfo.Local, CostSummary.Other(_retros, _assistant), _isHostAlive);
         var budget = _config.DailyBudgetUsd;
         _costTodayUsd = costs.TodayUsd;
         CostToday = Money(costs.TodayUsd);
@@ -611,6 +619,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         BudgetFraction = budget > 0 ? (double)Math.Min(1m, costs.TodayUsd / budget) : 0;
         IsOverBudget = budget > 0 && costs.TodayUsd > budget;
         CostWeek = Money(costs.Last7DaysUsd) + " in 7 days";
+        var (spent, reserved) = DailyBudget.Today(_projection.Runs, CostSummary.Other(_retros, _assistant), _now(), TimeZoneInfo.Local, _isHostAlive);
+        _budgetWarning = DailyBudget.Warning(budget, spent, reserved);
+        IsBudgetLow = _budgetWarning is not null && !IsOverBudget;
+        var estimate = costs.EstimatedTodayUsd > 0 ? $" Today's {Money(costs.EstimatedTodayUsd)} is an estimate: runs that ended without reporting their cost count their whole budget." : "";
+        CostTip = (_budgetWarning is null ? CostWeek : $"{_budgetWarning} {CostWeek}.") + estimate;
 
         Limits.Clear();
         if (_projection.Limits.TryGetValue(AgentNames.ClaudeCode, out var limits))
@@ -674,7 +687,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _earlierBudget = earlier;
             PrefillBudget(earlier);
             StartProfile = NoProfile;
-            StartProfile = _config.FindProfile(newValue?.Item?.LatestRun?.Profile)?.Name ?? NoProfile; // a later round keeps its profile
+            // A later round keeps its profile; a first round gets the project's default profile.
+            StartProfile = _config.FindProfile(newValue?.Item?.LatestRun is { } latest ? latest.Profile : SelectedProject?.Config?.Profile)?.Name ?? NoProfile;
             PrefillFromPlan(newValue?.Item);
             PrefillFromLatestRun(newValue?.Item);
             StartBranch = "";

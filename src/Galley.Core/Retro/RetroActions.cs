@@ -86,6 +86,7 @@ public sealed partial class RetroActions(IEventLog eventLog, string configPath)
             ("allow", "add") => (project with { Allow = project.Allow.Contains(value) ? project.Allow : [.. project.Allow, value] }, $"allow += {value}"),
             ("allow", "remove") => (project with { Allow = project.Allow.Where(a => a != value).ToList() }, $"allow -= {value}"),
             ("allow", "set") => (project with { Allow = [value] }, $"allow = [{value}]"),
+            ("setup", _) => (project with { Setup = change.Op == "remove" ? null : Text() }, $"setup = {(change.Op == "remove" ? "(none)" : value)}"),
             ("check", _) => (project with { Check = change.Op == "remove" ? null : Text() }, $"check = {(change.Op == "remove" ? "(none)" : value)}"),
             ("model", "set") => (project with { Model = Text() }, $"model = {value}"),
             ("agent", "set") => (project with { Agent = Text() }, $"agent = {value}"),

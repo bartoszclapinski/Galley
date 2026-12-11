@@ -233,7 +233,7 @@ public sealed partial class MainWindowViewModel
     private async Task StartRetro()
     {
         RefreshRetro();
-        if (!CanStartRetro || SelectedProject is not { } project || !TryParseBudget(RetroBudget, out var budget))
+        if (!CanStartRetro || SelectedProject is not { } project || RetroBudgetToLaunch is not { } budget)
         {
             return;
         }
@@ -247,10 +247,11 @@ public sealed partial class MainWindowViewModel
                 Model = string.IsNullOrWhiteSpace(RetroModel) ? DefaultRetroModel(RetroAgent) : RetroModel.Trim(),
                 BudgetUsd = budget,
             };
-            var planned = DailyBudget.Planned(budget, RetroAgent, null);
+            var open = budget == 0; // 0 = no amount of its own: what is left of the day
+            var planned = open ? 0 : DailyBudget.Planned(budget, RetroAgent, null);
             if (BudgetRefusal(planned) is { } hold)
             {
-                await HoldAsync(project, "retro", null, $"Retro of {project.Name}", request.Arguments, planned, openBudget: false, hold);
+                await HoldAsync(project, "retro", null, $"Retro of {project.Name}", request.Arguments, planned, openBudget: open, hold);
                 return;
             }
 
@@ -300,7 +301,7 @@ public sealed partial class MainWindowViewModel
         RetroBlockedReason = running ? "A retro is running."
             : fresh == 0 ? "Nothing new to look at."
             : !project.IsRegistered ? "Add this repository as a project first."
-            : !TryParseBudget(RetroBudget, out _) ? "Budget must be a positive amount in USD."
+            : RetroBudgetToLaunch is null ? "Budget must be an amount in USD, or 0 for no limit."
             : null; // today's budget does not block: a retro it does not cover waits
 
         var key = latest is null ? null : $"{project.Path}|{latest.RetroId}|{latest.Finished?.OccurredAt}|{_retros.Retros.Sum(r => r.Decisions.Count)}|{running}";
@@ -353,6 +354,9 @@ public sealed partial class MainWindowViewModel
 
     partial void OnRetroAgentChanged(string value) => RefreshRetro();
     partial void OnRetroBudgetChanged(string value) => RefreshRetro();
+
+    /// <summary>The retro's budget as typed: an amount, 0 for none of its own (what is left of the day), null when unusable.</summary>
+    private decimal? RetroBudgetToLaunch => TryParseBudget(RetroBudget, out var budget) ? budget : IsZero(RetroBudget) ? 0 : null;
 
     /// <summary>A retro judges the whole process, so it gets a strong model, like the reviewer.</summary>
     private static string DefaultRetroModel(string agent) => agent == AgentNames.Cursor ? IntentReview.CursorDefaultReviewer : "opus";

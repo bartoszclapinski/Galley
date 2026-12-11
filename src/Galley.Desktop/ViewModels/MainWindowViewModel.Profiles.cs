@@ -26,8 +26,10 @@ public sealed record ProfileCardViewModel(AgentProfile Profile, string Record, s
         Profile.Agent,
         ModelName,
         Profile.BudgetUsd is { } budget ? "$" + budget.ToString("0.00", CultureInfo.InvariantCulture) + " per run" : "no limit of its own",
+        Profile.ReviewModel is not { } reviewer ? null
+            : reviewer == Galley.Core.Review.IntentReview.Off ? "no review" : $"reviewed by {ModelText.NameOf(reviewer.Split('@')[0])}",
         string.IsNullOrWhiteSpace(Profile.Instruction) ? "no instruction" : "with an instruction",
-    });
+    }.Where(s => s is not null));
 }
 
 /// <summary>A skill in the profile form, to tick or not.</summary>
@@ -79,6 +81,9 @@ public sealed partial class MainWindowViewModel
         if (_config.FindProfile(newValue) is { } profile)
         {
             (StartAgent, StartModel) = (KnownAgent(profile.Agent), profile.Model ?? "");
+            (StartReviewAgent, StartReviewModel) = profile.ReviewModel is { } reviewer
+                ? (KnownAgent(profile.ReviewAgent), reviewer)
+                : (KnownAgent(SelectedProject?.Config?.ReviewAgent), SelectedProject?.Config?.ReviewModel ?? "");
             PrefillBudget(_earlierBudget);
             if (profile.BudgetUsd is { } budget)
             {
@@ -89,6 +94,7 @@ public sealed partial class MainWindowViewModel
         {
             // Back to no profile: the project's own settings again.
             (StartAgent, StartModel) = (KnownAgent(SelectedProject?.Config?.Agent), SelectedProject?.Config?.Model ?? "");
+            (StartReviewAgent, StartReviewModel) = (KnownAgent(SelectedProject?.Config?.ReviewAgent), SelectedProject?.Config?.ReviewModel ?? "");
             PrefillBudget(_earlierBudget);
         }
     }
@@ -100,6 +106,7 @@ public sealed partial class MainWindowViewModel
         if (!ProfileNames.SequenceEqual(names))
         {
             var picked = StartProfile;
+            var projectPicked = ProjectProfile; // the combo box clears it while the list is refilled
             _syncingProfiles = true;
             ProfileNames.Clear();
             foreach (var name in names)
@@ -108,8 +115,11 @@ public sealed partial class MainWindowViewModel
             }
 
             StartProfile = names.Contains(picked) ? picked : NoProfile;
+            ProjectProfile = null; // through null: the combo box ignores the same value again after its list was refilled
+            ProjectProfile = names.Contains(projectPicked) ? projectPicked : _config.FindProfile(SelectedProject?.Config?.Profile)?.Name ?? NoProfile;
             _syncingProfiles = false;
             OnPropertyChanged(nameof(StartProfile));
+            OnPropertyChanged(nameof(ProjectProfile));
             OnPropertyChanged(nameof(HasProfiles));
         }
 
@@ -214,6 +224,10 @@ public sealed partial class MainWindowViewModel
     [ObservableProperty] public partial string ProfileAgent { get; set; } = AgentNames.ClaudeCode;
     [ObservableProperty] public partial string ProfileModel { get; set; } = "";
     [ObservableProperty] public partial string ProfileBudget { get; set; } = "";
+    [ObservableProperty] public partial string ProfileReviewAgent { get; set; } = AgentNames.ClaudeCode;
+
+    /// <summary>Empty = the reviewer the project has; "off" = no review.</summary>
+    [ObservableProperty] public partial string ProfileReviewModel { get; set; } = "";
     [ObservableProperty] public partial bool HasProfileBudget { get; set; }
     [ObservableProperty] public partial string ProfileError { get; set; } = "";
 
@@ -223,6 +237,11 @@ public sealed partial class MainWindowViewModel
     public ModelPickViewModel ProfileModelPick => field ??= With(
         Pick(() => ProfileAgent, () => ProfileModel, v => ProfileModel = v, nameof(ProfileAgent), nameof(ProfileModel)),
         agent => ProfileAgent = agent);
+
+    public ModelPickViewModel ProfileReviewerPick => field ??= With(
+        Pick(() => ProfileReviewAgent, () => ProfileReviewModel, v => ProfileReviewModel = v, nameof(ProfileReviewAgent), nameof(ProfileReviewModel), Galley.Core.Review.IntentReview.Off),
+        agent => ProfileReviewAgent = agent,
+        () => "as the project");
 
     [RelayCommand]
     private void NewProfile() => EditForm(null);
@@ -244,6 +263,8 @@ public sealed partial class MainWindowViewModel
         ProfileInstruction = profile?.Instruction ?? "";
         ProfileAgent = KnownAgent(profile?.Agent);
         ProfileModel = profile?.Model ?? "";
+        ProfileReviewAgent = KnownAgent(profile?.ReviewAgent);
+        ProfileReviewModel = profile?.ReviewModel ?? "";
         ProfileBudget = profile?.BudgetUsd?.ToString("0.00", CultureInfo.InvariantCulture) ?? "";
         HasProfileBudget = profile?.BudgetUsd is not null;
         FillSkillChoices(profile?.Skills ?? []);
@@ -279,6 +300,8 @@ public sealed partial class MainWindowViewModel
                 Name = name, UseFor = Trimmed(ProfileUseFor), Instruction = Trimmed(ProfileInstruction),
                 Agent = ProfileAgent, Model = Trimmed(ProfileModel), BudgetUsd = HasProfileBudget ? budget : null,
                 Skills = PickedSkills(),
+                ReviewModel = Trimmed(ProfileReviewModel),
+                ReviewAgent = Trimmed(ProfileReviewModel) is null ? null : ProfileReviewAgent,
             };
             await ChangeProfilesAsync(profiles =>
             {

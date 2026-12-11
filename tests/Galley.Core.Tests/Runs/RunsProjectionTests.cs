@@ -41,6 +41,54 @@ public sealed class RunsProjectionTests
     }
 
     [Fact]
+    public void A_run_that_ended_without_reporting_its_cost_counts_its_whole_budget_as_an_estimate()
+    {
+        var projection = new RunsProjection();
+        var day = T0.AddHours(2);
+        bool Alive(RunSummary r) => r.RunId == "live";
+        void Run(string id, decimal? budget, bool agentStarted, bool finished, decimal? reported = null, string agent = "claude-code")
+        {
+            projection.Apply(S(Started(id) with { BudgetUsd = budget, Agent = agent }));
+            if (agentStarted)
+            {
+                projection.Apply(S(new AgentSessionStarted { RunId = id, OccurredAt = T0.AddMinutes(1), SessionId = "s-" + id }));
+            }
+
+            if (reported is not null)
+            {
+                projection.Apply(S(new UsageReported { RunId = id, OccurredAt = T0.AddMinutes(5), CostUsd = reported }));
+            }
+
+            if (finished)
+            {
+                projection.Apply(S(new RunFinished { RunId = id, OccurredAt = T0.AddMinutes(10), Outcome = RunOutcome.Failed, Error = "killed" }));
+            }
+        }
+
+        Run("killed", 3m, agentStarted: true, finished: true);             // killed after the grace period: counted as $3
+        Run("gone", 2m, agentStarted: true, finished: false);              // its Galley process is gone: counted as $2
+        Run("live", 5m, agentStarted: true, finished: false);              // still working: held by the daily budget, not spent
+        Run("reported", 4m, agentStarted: true, finished: true, reported: 0.7m);
+        Run("setup", 6m, agentStarted: false, finished: true);             // ended before the agent started: cost nothing
+        Run("open", null, agentStarted: true, finished: true);             // no amount of its own: unknown, not guessed
+        Run("cursor", 8m, agentStarted: true, finished: true, agent: "cursor"); // billed by its plan
+
+        Assert.Equal(3m, projection.Find("killed")!.EstimatedCostUsd(Alive));
+        Assert.Equal(2m, projection.Find("gone")!.EstimatedCostUsd(Alive));
+        Assert.Null(projection.Find("live")!.EstimatedCostUsd(Alive));
+        Assert.Null(projection.Find("reported")!.EstimatedCostUsd(Alive));
+        Assert.Null(projection.Find("setup")!.EstimatedCostUsd(Alive));
+        Assert.Null(projection.Find("open")!.EstimatedCostUsd(Alive));
+        Assert.True(projection.Find("open")!.CostUnknown(Alive));
+        Assert.Null(projection.Find("cursor")!.EstimatedCostUsd(Alive));
+
+        var today = CostSummary.Of(projection.Runs, day, TimeZoneInfo.Utc, isHostAlive: Alive);
+        Assert.Equal(5.7m, today.TodayUsd);
+        Assert.Equal(5m, today.EstimatedTodayUsd);
+        Assert.Equal((5.7m, 5m), DailyBudget.Today(projection.Runs, [], day, TimeZoneInfo.Utc, Alive)); // spent, and held by the live run
+    }
+
+    [Fact]
     public void A_started_run_is_running_until_it_finishes()
     {
         var projection = new RunsProjection();

@@ -24,7 +24,7 @@ public static class RetroCommand
           --cwd <dir>       the project (default: current directory)
           --agent <name>    claude-code or cursor (default: claude-code)
           --model <name>    the model (default: a strong one: opus, or claude-opus-5-5-high on cursor)
-          --budget <usd>    spending limit (default: 2.00)
+          --budget <usd>    spending limit (default: 2.00; 0 = what is left of today's budget, or no limit)
           --all             look at every run, not only those since the last retro
         """;
 
@@ -32,7 +32,7 @@ public static class RetroCommand
     {
         string projectPath = Directory.GetCurrentDirectory(), agent = AgentNames.ClaudeCode;
         string? model = null;
-        var budget = 2.00m;
+        decimal? budget = 2.00m;
         var all = false;
         try
         {
@@ -45,8 +45,8 @@ public static class RetroCommand
                     case "--agent": agent = Value(); break;
                     case "--model": model = Value(); break;
                     case "--budget":
-                        budget = Galley.Core.Runs.Usd.TryParse(Value(), out var b)
-                            ? b : throw new ArgumentException("--budget must be a positive number, e.g. 2.00");
+                        budget = Galley.Core.Runs.Usd.TryParseLimit(Value(), out var b)
+                            ? b : throw new ArgumentException("--budget must be an amount, e.g. 2.00, or 0 for no limit");
                         break;
                     case "--all": all = true; break;
                     case "--help" or "-h": Console.Error.WriteLine(Usage); return 2;
@@ -88,16 +88,26 @@ public static class RetroCommand
             .ToDictionary(g => g.Key, g => g.First().Ticket!.Intent);
 
         var config = await GalleyConfig.LoadAsync(GalleyPaths.Config);
-        var planned = DailyBudget.Planned(budget, agent, null);
-        if ((await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config)).BudgetRefusal(planned, DateTimeOffset.Now) is { } overBudget)
+        var today = await Galley.Core.Assistant.GalleyState.LoadAsync(eventLog, GalleyPaths.Config);
+        var asked = budget; // what stands on the command line, also for the queue
+        string? nothingLeft = null;
+        if (budget is null && AgentNames.ReportsCost(agent))
+        {
+            // No amount of its own: the retro may use what is left of the day (no daily budget either = no limit).
+            budget = today.LeftToday(DateTimeOffset.Now);
+            nothingLeft = budget is < 0.05m ? "Nothing is left of today's budget; raise the daily budget (Usage screen in the app, or daily_budget_usd in projects.json)." : null;
+        }
+
+        var planned = asked is null ? 0 : DailyBudget.Planned(asked, agent, null);
+        if ((nothingLeft ?? today.BudgetRefusal(planned, DateTimeOffset.Now)) is { } overBudget)
         {
             return await HeldCommand.HoldOrRefuseAsync(eventLog, config, projectPath, overBudget,
             [
                 new("retro", null, $"Retro of {Path.GetFileName(Path.TrimEndingDirectorySeparator(projectPath))}",
                 [
                     "retro", "--cwd", projectPath, "--agent", agent, .. model is null ? (string[])[] : ["--model", model],
-                    "--budget", budget.ToString(CultureInfo.InvariantCulture), .. all ? (string[])["--all"] : [],
-                ], planned, false),
+                    "--budget", (asked ?? 0).ToString(CultureInfo.InvariantCulture), .. all ? (string[])["--all"] : [],
+                ], planned, asked is null),
             ]);
         }
 

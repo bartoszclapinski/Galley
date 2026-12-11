@@ -486,6 +486,12 @@
         <Style Selector="Border.switch.locked"><Setter Property="Opacity" Value="0.45" /></Style>
         <Style Selector="Border.knob"><Setter Property="Width" Value="16" /><Setter Property="Height" Value="16" /><Setter Property="CornerRadius" Value="8" /><Setter Property="Background" Value="White" /><Setter Property="HorizontalAlignment" Value="Left" /><Setter Property="Margin" Value="2,0" /></Style>
         <Style Selector="Border.switch.on Border.knob"><Setter Property="HorizontalAlignment" Value="Right" /></Style>
+        <!-- today's spend from 80% of the daily budget (amber) and past it (red); last, so they win -->
+        <Style Selector="TextBlock.cost"><Setter Property="Foreground" Value="#17191C" /></Style>
+        <Style Selector="TextBlock.mono.low"><Setter Property="Foreground" Value="#9A5A0B" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+        <Style Selector="TextBlock.mono.over"><Setter Property="Foreground" Value="#A8321F" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+        <Style Selector="ProgressBar.spend.low"><Setter Property="Foreground" Value="#D18E35" /></Style>
+        <Style Selector="ProgressBar.spend.over"><Setter Property="Foreground" Value="#A8321F" /></Style>
     </Window.Styles>
 
     <Window.Resources>
@@ -1032,9 +1038,9 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" ToolTip.Tip="{Binding CostWeek}">
-                        <TextBlock Classes="mono" FontSize="11" Foreground="#17191C" Text="{Binding CostToday}" />
-                        <TextBlock Classes="mono small" Text="{Binding Budget}" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" ToolTip.Tip="{Binding CostTip}">
+                        <TextBlock Classes="mono cost" Classes.low="{Binding IsBudgetLow}" Classes.over="{Binding IsOverBudget}" FontSize="11" Text="{Binding CostToday}" />
+                        <TextBlock Classes="mono small" Classes.cost="{Binding IsBudgetLow}" Classes.low="{Binding IsBudgetLow}" Classes.over="{Binding IsOverBudget}" Text="{Binding Budget}" />
                     </StackPanel>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
                     <Button Classes="brand" Content="Galley" Command="{Binding ShowAllProjectsCommand}" />
@@ -1499,7 +1505,7 @@
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" VerticalAlignment="Center" DataContext="{Binding RetroModelPick}" />
-                                <TextBox Classes="field" Width="64" Text="{Binding RetroBudget}" ToolTip.Tip="Budget in USD" />
+                                <TextBox Classes="field" Width="64" Text="{Binding RetroBudget}" ToolTip.Tip="Budget in USD; 0 = no limit of its own (what is left of the day)" />
                                 <Button Classes="send" Content="Run retro" Command="{Binding StartRetroCommand}" IsEnabled="{Binding CanStartRetro}" Margin="4,0,0,0"
                                         ToolTip.Tip="Look back at the runs since the last retro: causes of failures and at most three proposals" />
                             </StackPanel>
@@ -1718,6 +1724,27 @@
                         <TextBlock Classes="mono small" Text="who works on this project, with what, and how it went · last 30 days" Margin="8,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
+                <!-- the project's commands: setup before the agent, check after it -->
+                <Border DockPanel.Dock="Top" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,12" IsVisible="{Binding SelectedProject.IsRegistered}">
+                    <StackPanel Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Classes="caps" Text="PROJECT SETTINGS" VerticalAlignment="Center" />
+                            <TextBlock Classes="muted small" Text="commands run in the run's worktree; empty = none" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Grid ColumnDefinitions="70,*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="8">
+                            <TextBlock Text="Setup" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1" Classes="field mono" Text="{Binding ProjectSetup}" PlaceholderText="e.g. npm ci, dotnet restore"
+                                     ToolTip.Tip="Runs in a new worktree before the agent starts. If it fails, or leaves files git would commit, the run ends before the agent costs anything." />
+                            <TextBlock Grid.Row="1" Text="Check" VerticalAlignment="Center" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Classes="field mono" Text="{Binding ProjectCheck}" PlaceholderText="e.g. dotnet test, npm test"
+                                     ToolTip.Tip="Runs after the agent finishes; the agent is told about it, and the reviewer sees whether it passed." />
+                            <TextBlock Grid.Row="2" Text="Profile" VerticalAlignment="Center" IsVisible="{Binding HasProfiles}" />
+                            <ComboBox Grid.Row="2" Grid.Column="1" Classes="field" IsVisible="{Binding HasProfiles}" ItemsSource="{Binding ProfileNames}" SelectedItem="{Binding ProjectProfile}" MinWidth="180" Padding="8,3"
+                                      ToolTip.Tip="The agent profile a ticket's first round gets when you start it; you can still pick another. Later rounds keep their own" />
+                            <Button Grid.Column="2" Grid.RowSpan="3" Classes="send" Content="Save" Command="{Binding SaveProjectCommandsCommand}" IsEnabled="{Binding CanSaveProjectCommands}" VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
                 <!-- agent profiles: the owner's own, shared by all projects -->
                 <Border DockPanel.Dock="Top" BorderBrush="#E4E6E9" BorderThickness="0,0,0,1" Padding="18,12">
                     <ScrollViewer MaxHeight="620">
@@ -1759,7 +1786,12 @@
                                     <TextBlock Grid.Row="1" Text="Use for" VerticalAlignment="Center" />
                                     <TextBox Grid.Row="1" Grid.Column="1" Classes="field" Text="{Binding ProfileUseFor}" PlaceholderText="Which tickets it is for: the Assistant picks by this, e.g. small mechanical changes in one or two files" />
                                     <TextBlock Grid.Row="2" Text="Agent" VerticalAlignment="Center" />
-                                    <ctl:ModelMenu Grid.Row="2" Grid.Column="1" Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding ProfileModelPick}" />
+                                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                                        <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding ProfileModelPick}" />
+                                        <TextBlock Text="Reviewer" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                        <ctl:ModelMenu Classes="boxed" HorizontalAlignment="Left" DataContext="{Binding ProfileReviewerPick}"
+                                                       ToolTip.Tip="Who reviews the runs of this profile. Default: the reviewer the project has (Start run shows it)" />
+                                    </StackPanel>
                                     <TextBlock Grid.Row="3" Text="Instruction" Margin="0,6,0,0" />
                                     <TextBox Grid.Row="3" Grid.Column="1" Classes="note" Text="{Binding ProfileInstruction}" AcceptsReturn="True" TextWrapping="Wrap" Height="110"
                                              PlaceholderText="Added to the prompt of every run with this profile, e.g. write the test first" />
@@ -1953,7 +1985,7 @@
                                 <StackPanel Grid.Column="0" Classes="tile">
                                     <TextBlock Classes="caps" Text="SPEND TODAY" />
                                     <TextBlock Classes="tileValue" Text="{Binding UsageToday}" />
-                                    <ProgressBar Classes="spend" Value="{Binding UsageBudgetFraction}" Margin="16,2,16,4" />
+                                    <ProgressBar Classes="spend" Classes.low="{Binding IsBudgetLow}" Classes.over="{Binding IsOverBudget}" Value="{Binding UsageBudgetFraction}" Margin="16,2,16,4" />
                                     <TextBlock Classes="muted" Text="{Binding UsageTodayText}" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Classes="tile">

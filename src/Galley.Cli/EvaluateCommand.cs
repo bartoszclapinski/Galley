@@ -179,7 +179,7 @@ public static class EvaluateCommand
                 Check = project?.Check,
                 Setup = project?.Setup,
                 ReviewModel = IntentReview.ReviewerModel(original.RequestedModel, project?.ReviewModel, reviewAgent),
-                TimeLimit = minutes is { } m ? TimeSpan.FromMinutes(m) : null,
+                TimeLimit = minutes is > 0 and var m ? TimeSpan.FromMinutes(m) : null, // 0 = no time limit
                 InstructionsOverride = instructions,
                 Profile = profile,
                 Skills = Galley.Core.Skills.SkillLibrary.Pick(Galley.Core.Skills.SkillLibrary.Load(GalleyPaths.Home), profile?.Skills ?? []).Found,

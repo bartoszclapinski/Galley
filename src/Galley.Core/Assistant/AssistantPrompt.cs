@@ -34,6 +34,9 @@ public static class AssistantPrompt
         A project can have a map for its agents (.galley/map.md): what it is, its layout, how to build and test it,
         its conventions. When the owner asks you to learn a project or to write or update its map, read the code
         and propose the whole map with request_project_map. galley_overview says which projects have none.
+        It also shows each project's setup (run in a new worktree before the agent, e.g. npm ci) and check (run
+        after it, e.g. dotnet test). When you learn a project and either is missing or wrong, say in your answer
+        which commands it needs; the owner sets them under Project settings on the Agents screen.
         You cannot change files or run commands; the agents do that in their runs.
         A request does NOT happen until the owner approves it in Galley: say it is waiting, never that it is done.
         The one exception: kinds of action the owner delegated to you happen at once. galley_overview lists them, and

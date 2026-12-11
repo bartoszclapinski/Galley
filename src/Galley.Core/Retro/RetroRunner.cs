@@ -16,7 +16,7 @@ public sealed class RetroRunner(IEventLog eventLog, IAgentAdapter adapter, strin
 {
     public const int MaxProposals = 3;
 
-    public static readonly string[] SettingKeys = ["allow", "check", "model", "agent", "review_model", "review_agent", "time_limit_minutes", "budget_usd"];
+    public static readonly string[] SettingKeys = ["allow", "setup", "check", "model", "agent", "review_model", "review_agent", "time_limit_minutes", "budget_usd"];
 
     public const string Schema = """
         {"type":"object","properties":{
@@ -31,7 +31,7 @@ public sealed class RetroRunner(IEventLog eventLog, IAgentAdapter adapter, strin
             "cause":{"type":"string","enum":["spec_gap","missing_context","missing_procedure","missing_check","environment","model_limit"]},
             "change":{"type":"string","description":"instructions: the exact text to add to .galley/instructions.md (say what to remove, if anything); settings or process: what to change"},
             "setting":{"type":"object","description":"only for layer settings","properties":{
-              "key":{"type":"string","enum":["allow","check","model","agent","review_model","review_agent","time_limit_minutes","budget_usd"]},
+              "key":{"type":"string","enum":["allow","setup","check","model","agent","review_model","review_agent","time_limit_minutes","budget_usd"]},
               "op":{"type":"string","enum":["set","add","remove"]},
               "value":{"type":"string"}},
               "required":["key","op","value"]},
@@ -47,7 +47,7 @@ public sealed class RetroRunner(IEventLog eventLog, IAgentAdapter adapter, strin
         IReadOnlyList<Runs.RunSummary> runs,
         IReadOnlyDictionary<string, IReadOnlyList<string>> intentByTicket,
         string? model,
-        decimal maxBudgetUsd,
+        decimal? maxBudgetUsd,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var retroId = $"retro-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..4]}";
@@ -112,14 +112,15 @@ public sealed class RetroRunner(IEventLog eventLog, IAgentAdapter adapter, strin
             .AppendLine("   - missing_context: the agent did not know a convention or a trap → project instructions")
             .AppendLine("   - missing_procedure: the agent knew the goal but got the steps wrong → project instructions (a procedure)")
             .AppendLine("   - missing_check: a defect passed the checks → a new test or check command")
-            .AppendLine("   - environment: missing tools, permissions, flaky tests → settings (allow, check)")
+            .AppendLine("   - environment: missing tools, dependencies or permissions, flaky tests → settings (allow, setup, check)")
             .AppendLine("   - model_limit: too large or too vague for the model in the role → settings (model, agent) or smaller tickets")
             .AppendLine($"2. Propose at most {MaxProposals} changes, the ones with the biggest effect. Each must cite at least two runs as")
             .AppendLine("   evidence (by run id), name its layer and state a measurable expected effect. Layers:")
             .AppendLine($"   - instructions: text for {ProjectInstructions.RelativePath}, which every agent gets in its prompt. Short, concrete")
             .AppendLine("     rules; never repeat what the instructions already say. Put the exact text to add in `change`.")
             .AppendLine($"   - settings: one project setting in `setting` (keys: {string.Join(", ", SettingKeys)}). For allow, values")
-            .AppendLine("     use Claude Code syntax, e.g. Bash(git log:*); keep them as narrow as the evidence needs.")
+            .AppendLine("     use Claude Code syntax, e.g. Bash(git log:*); keep them as narrow as the evidence needs. setup is the command")
+            .AppendLine("     Galley runs in a new worktree before the agent starts, e.g. npm ci when the agent lacked node_modules.")
             .AppendLine("   - process: how the owner writes tickets or reviews, or how Galley works; advice only.")
             .AppendLine("   Propose nothing for one-off accidents. Fewer, well-founded proposals are better than many. No proposals is fine.")
             .AppendLine()

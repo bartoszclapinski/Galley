@@ -107,6 +107,8 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        SyncProjectCommands();
+
         var now = _now();
         var since = now.AddDays(-RecordDays);
         var today = DateOnly.FromDateTime(now.ToLocalTime().DateTime);

@@ -155,7 +155,7 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
                     : PlanTicketStatus.Ready,
             };
             status[ticket.Key] = now;
-            tickets.Add(new PlanTicketProgress(ticket, id, now, runs.Where(r => r.TicketId == id).Sum(r => r.CostUsd ?? 0), waitsFor));
+            tickets.Add(new PlanTicketProgress(ticket, id, now, runs.Where(r => r.TicketId == id).Sum(r => r.CostOrEstimateUsd(isHostAlive)), waitsFor));
         }
 
         var ids = tickets.Select(t => t.TicketId).ToHashSet(StringComparer.OrdinalIgnoreCase);

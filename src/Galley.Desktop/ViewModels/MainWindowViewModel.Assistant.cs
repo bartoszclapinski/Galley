@@ -238,22 +238,22 @@ public sealed partial class MainWindowViewModel
                     throw new InvalidOperationException($"{item.TicketId} is being started already.");
                 }
 
-                var profile = _config.FindProfile(request.Profile);
+                var profile = _config.FindProfile(request.Profile ?? p.Config?.Profile); // none named: the project's default
                 if (profile is null && request.Profile is { } gone)
                 {
                     throw new InvalidOperationException($"The agent profile \"{gone}\" does not exist any more.");
                 }
 
                 var budget = profile?.BudgetUsd ?? RunBudgetOrOpen(p.Config);
-                var agent = request.Agent ?? p.Config!.Agent ?? AgentNames.ClaudeCode;
-                var model = request.Model ?? p.Config!.Model;
-                var reviewAgent = p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
-                var reviewModel = IntentReview.ReviewerModel(model, p.Config.ReviewModel, reviewAgent) ?? IntentReview.Off;
+                var agent = request.Agent ?? profile?.Agent ?? p.Config!.Agent ?? AgentNames.ClaudeCode;
+                var model = request.Model ?? (profile is null ? p.Config!.Model : profile.ModelFor(agent)); // --agent replaces the profile's model too
+                var reviewAgent = (profile?.ReviewModel is null ? null : profile.ReviewAgent) ?? p.Config!.ReviewAgent ?? AgentNames.ClaudeCode;
+                var reviewModel = IntentReview.ReviewerModel(model, profile?.ReviewModel ?? p.Config!.ReviewModel, reviewAgent) ?? IntentReview.Off;
                 var planned = DailyBudget.Planned(budget, agent, reviewModel == IntentReview.Off ? null : reviewAgent);
                 var start = new LaunchRequest
                 {
                     TicketPath = path, ProjectPath = p.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = reviewModel,
-                    BudgetUsd = budget, Allow = p.Config.Allow, Profile = profile?.Name,
+                    BudgetUsd = budget, Allow = p.Config!.Allow, Profile = profile?.Name,
                 };
                 var open = start.BudgetUsd == 0; // no amount of its own: it takes what is left of the day
                 if ((BudgetRefusal(planned) ?? (open && DailyBudget.Planned(1m, agent, reviewModel == IntentReview.Off ? null : reviewAgent) > 0 ? NothingLeftToday() : null)) is { } hold)

@@ -34,9 +34,14 @@ public sealed class RunItemViewModel(RunSummary summary, Func<RunSummary, bool>?
     /// <summary>Until now while running; until the last event for a finished or abandoned run.</summary>
     public string Duration => Format(
         (Summary.FinishedAt ?? (IsAbandoned ? Summary.LastEventAt : DateTimeOffset.UtcNow)) - Summary.StartedAt);
-    /// <summary>USD when the agent reports it; else tokens (Cursor bills the plan and reports no cost).</summary>
+    /// <summary>
+    /// USD when the agent reports it; else tokens (Cursor bills the plan and reports no cost). A run that ended
+    /// without reporting its cost shows its whole budget as an estimate, which is what the daily budget counts.
+    /// </summary>
     public string Cost => Summary switch
     {
+        _ when Summary.EstimatedCostUsd(_isHostAlive) is { } guess => "~$" + guess.ToString("0.000", CultureInfo.InvariantCulture) + " (estimate)",
+        _ when Summary.CostUnknown(_isHostAlive) => "cost unknown",
         { CostUsd: { } c } => "$" + c.ToString("0.000", CultureInfo.InvariantCulture),
         { Tokens: > 0 } s => Tokens(s.Tokens),
         _ => "–",

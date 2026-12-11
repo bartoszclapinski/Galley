@@ -131,7 +131,7 @@ public static class Plan
             SourcePath = sourcePath,
             LatestRun = latest,
             RunCount = runs?.Count ?? 0,
-            TotalCostUsd = runs?.Sum(r => r.CostUsd ?? 0) ?? 0,
+            TotalCostUsd = runs?.Sum(r => r.CostOrEstimateUsd(isHostAlive)) ?? 0,
             PullRequestNumber = pullRequest?.PullRequestNumber,
             PullRequestUrl = pullRequest?.PullRequestUrl,
             Decision = decision,
@@ -140,15 +140,21 @@ public static class Plan
 }
 
 /// <summary>Spending: runs (with their reviews) plus what else cost money, e.g. retros and the Assistant.</summary>
-public sealed record CostSummary(decimal TodayUsd, decimal Last7DaysUsd)
+/// <param name="EstimatedTodayUsd">The part of today's spending that is an estimate (see <see cref="RunSummary.EstimatedCostUsd"/>).</param>
+public sealed record CostSummary(decimal TodayUsd, decimal Last7DaysUsd, decimal EstimatedTodayUsd = 0)
 {
-    public static CostSummary Of(IEnumerable<RunSummary> runs, DateTimeOffset now, TimeZoneInfo zone, IEnumerable<(DateTimeOffset At, decimal Usd)>? other = null)
+    /// <param name="isHostAlive">Tells a run still working from one whose Galley process is gone; null: every run in the log as "running" still works.</param>
+    public static CostSummary Of(IEnumerable<RunSummary> runs, DateTimeOffset now, TimeZoneInfo zone, IEnumerable<(DateTimeOffset At, decimal Usd)>? other = null, Func<RunSummary, bool>? isHostAlive = null)
     {
+        isHostAlive ??= _ => true;
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
-        decimal day = 0, week = 0;
+        decimal day = 0, week = 0, estimated = 0;
+        var all = runs.ToList();
         // Each amount on the day it was reported; a run without dated reports (an older log) on the day it started.
-        var spent = runs.SelectMany(r => r.Spending.Count > 0 ? r.Spending : [(r.StartedAt, r.CostUsd ?? 0)]);
-        foreach (var (at, cost) in spent.Concat(other ?? []))
+        var spent = all.SelectMany(r => r.Spending.Count > 0 ? r.Spending : [(r.StartedAt, r.CostUsd ?? 0)]);
+        // A run that ended without reporting its cost counts its whole budget, on the day it ended.
+        var estimates = all.Where(r => r.EstimatedCostUsd(isHostAlive) is not null).Select(r => (At: r.FinishedAt ?? r.LastEventAt, Usd: r.EstimatedCostUsd(isHostAlive)!.Value)).ToList();
+        foreach (var (at, cost) in spent.Concat(estimates).Concat(other ?? []))
         {
             var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime);
             if (date == today)
@@ -162,7 +168,8 @@ public sealed record CostSummary(decimal TodayUsd, decimal Last7DaysUsd)
             }
         }
 
-        return new CostSummary(day, week);
+        estimated = estimates.Where(e => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(e.At, zone).DateTime) == today).Sum(e => e.Usd);
+        return new CostSummary(day, week, estimated);
     }
 
     /// <summary>What retros and the Assistant cost: they count toward the daily budget like runs do.</summary>

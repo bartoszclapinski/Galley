@@ -90,7 +90,8 @@ public sealed partial class MainWindowViewModel
             // A run's cost includes its review; here they are told apart.
             // Money counts on the day it was reported: the agent's when the run ended, a review's when it was done (it may be done again days later).
             spend.Add(new Spend(run.FinishedAt ?? run.StartedAt, path, run.EvaluationId is null ? "author" : "evaluation", run.Agent, run.RequestedModel ?? run.Model ?? "default",
-                reports && run.CostUsd is { } total ? Math.Max(0, total - (review ?? 0)) : null, run.Tokens));
+                run.EstimatedCostUsd(_isHostAlive) is { } guess ? guess // ended without reporting: its whole budget, as the daily budget counts it
+                : reports && run.CostUsd is { } total ? Math.Max(0, total - (review ?? 0)) : null, run.Tokens));
             if (run.Review is { } r && (review is not null || r.Error is null))
             {
                 spend.Add(new Spend(r.OccurredAt, path, "reviewer", r.Agent, r.Model ?? "default", review, 0));
@@ -130,8 +131,12 @@ public sealed partial class MainWindowViewModel
         // Tiles.
         UsageToday = Money(Usd(day));
         UsageTodayText = budget > 0
-            ? $"of {Money(budget)} daily budget · when it is used up, new runs and retros wait; the Assistant still answers"
+            ? _budgetWarning is { } warning ? warning + " When it is used up, new runs and retros wait; the Assistant still answers." : $"of {Money(budget)} daily budget · when it is used up, new runs and retros wait; the Assistant still answers"
             : "no daily budget · nothing limits a day's spending; set one below";
+        if (CostSummary.Of(_projection.Runs, now, TimeZoneInfo.Local, isHostAlive: _isHostAlive).EstimatedTodayUsd is > 0 and var estimate)
+        {
+            UsageTodayText += $" {Money(estimate)} of today is an estimate: runs that ended without reporting their cost count their whole budget.";
+        }
         UsageBudgetFraction = budget > 0 ? (double)Math.Min(1m, Usd(day) / budget) : 0;
         UsageWeek = Money(Usd(week));
         UsageWeekText = $"{Money(Usd(week) / 7)} a day on average";

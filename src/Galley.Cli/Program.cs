@@ -77,13 +77,14 @@ if (args.Length < 2 || args[0] != "run")
                             holding it back from other runs; without a daily budget, nothing limits it
           --base <ref>      where run branches start (default: the project's base branch as it is on origin now,
                             see "base_branch" in projects.json; without an origin, the current HEAD)
-          --profile <name>  an agent profile (Agents screen): its agent, model, budget, instruction and skills; --model and
-                            --budget still win, and --agent replaces both its agent and its model. A later round keeps the profile of the round it continues;
+          --profile <name>  an agent profile (Agents screen): its agent, model, budget, reviewer, instruction and skills; --model,
+                            --budget and --review-* still win, and --agent replaces both its agent and its model. Default: the
+                            project's profile ("profile" in projects.json). A later round keeps the profile of the round it continues;
                             "none" starts it without one
           --agent <name>    claude-code or cursor (default: the project's agent, else claude-code)
           --model <name>    model, e.g. haiku, sonnet, opus; composer-2.5 for cursor (default: the agent's default)
           --budget <usd>    spending limit per run (default: the project's budget_usd, else 0; Cursor reports no cost, see --time-limit)
-          --time-limit <min>  longest the agent may work (default: 20 for cursor, none for claude-code)
+          --time-limit <min>  longest the agent may work, 0 = no limit (default: 20 for cursor, none for claude-code)
           --allow <tool>    extra tool the agent may use without asking, e.g. "Bash(dotnet test:*)"; repeatable
           --review-agent <name>  the reviewer's agent (default: the project's review_agent, else claude-code)
           --review-model <name>  the reviewer's model, or "off" (default: the project's review_model,
@@ -197,11 +198,18 @@ var projectPath = resume?.Workspace.RepositoryRoot ?? options.WorkingDirectory;
 var project = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, projectPath));
 
 // A profile that was asked for must exist; one a later round only inherits may have been deleted since.
-var profile = config.FindProfile(options.Profile ?? previousProfile);
+// A first round without --profile gets the project's default profile; a later round keeps its own.
+var projectProfile = options.ContinueRunId is null ? project?.Profile : null;
+var profile = config.FindProfile(options.Profile ?? previousProfile ?? projectProfile);
 if (profile is null && options.Profile is { } wanted && wanted != AgentProfile.None)
 {
     Console.Error.WriteLine($"error: there is no agent profile '{wanted}'{(config.Profiles.Count > 0 ? $" (profiles: {string.Join(", ", config.Profiles.Select(p => p.Name))})" : "")}");
     return 2;
+}
+
+if (profile is null && options.Profile is null && previousProfile is null && projectProfile is not null)
+{
+    Console.Error.WriteLine($"note: the project's default profile '{projectProfile}' is gone; the run goes without a profile.");
 }
 
 if (profile is null && options.Profile is null && previousProfile is not null)
@@ -223,7 +231,7 @@ if (resume is { SessionId: not null } && agent != previousAgent)
     resume = resume with { SessionId = null }; // another agent cannot go on in this one's session
 }
 
-var reviewAgent = options.ReviewAgent ?? project?.ReviewAgent ?? AgentNames.ClaudeCode;
+var reviewAgent = options.ReviewAgent ?? profile?.ReviewAgent ?? project?.ReviewAgent ?? AgentNames.ClaudeCode;
 foreach (var name in (string[])[agent, reviewAgent])
 {
     if (!AgentNames.All.Contains(name))
@@ -239,7 +247,7 @@ var model = options.Model ?? (options.Agent is null ? profile?.ModelFor(agent) :
 IAgentAdapter Adapter(string name) => AgentFactory.Create(name, config, options.ExtraTools);
 
 // The daily budget: going over it is the owner's decision, so no run starts past it, whoever asked for the run.
-var reviewerModel = IntentReview.ReviewerModel(model, options.ReviewModel ?? project?.ReviewModel, reviewAgent);
+var reviewerModel = IntentReview.ReviewerModel(model, options.ReviewModel ?? profile?.ReviewModel ?? project?.ReviewModel, reviewAgent);
 // One start at a time: held from this check until the runs are in the log, so a second start sees what this one took.
 // Never held for long: it is let go when every run has started, and after two minutes whatever happens.
 using var startLock = await StartLock.AcquireAsync(GalleyPaths.Home, TimeSpan.FromSeconds(60));
@@ -345,7 +353,7 @@ var settings = new RunSettings
     Setup = project?.Setup,
     Protected = project?.Protected ?? [],
     ReviewModel = reviewerModel,
-    TimeLimit = timeLimitMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null,
+    TimeLimit = timeLimitMinutes is > 0 and var minutes ? TimeSpan.FromMinutes(minutes) : null, // 0 = no time limit
 };
 
 // The owner lowers the day's budget while runs are going on: a run it no longer covers pauses, as it would have
@@ -470,9 +478,9 @@ internal sealed record RunArguments(
                 case "--profile": profile = Value(); break;
                 case "--review-agent": reviewAgent = Value(); break;
                 case "--time-limit":
-                    timeLimit = int.TryParse(Value(), NumberStyles.None, CultureInfo.InvariantCulture, out var t) && t > 0
+                    timeLimit = int.TryParse(Value(), NumberStyles.None, CultureInfo.InvariantCulture, out var t)
                         ? t
-                        : throw new ArgumentException("--time-limit must be a whole number of minutes, e.g. 20");
+                        : throw new ArgumentException("--time-limit must be a whole number of minutes, e.g. 20 (0 = no time limit)");
                     break;
                 case var arg when arg.StartsWith("--", StringComparison.Ordinal): throw new ArgumentException($"unknown option {arg}");
                 case var arg: tickets.Add(arg); break;

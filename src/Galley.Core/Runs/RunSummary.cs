@@ -1,3 +1,4 @@
+using Galley.Core.Agents;
 using Galley.Core.Events;
 
 namespace Galley.Core.Runs;
@@ -54,6 +55,30 @@ public sealed record RunSummary
 
     /// <summary>What the agent itself reported so far (without reviews), to tell a new report's share.</summary>
     public decimal AuthorCostUsd { get; init; }
+
+    /// <summary>The agent started working: it reported its session.</summary>
+    public bool AgentStarted { get; init; }
+
+    /// <summary>The agent reported its cost in USD at least once.</summary>
+    public bool CostReported { get; init; }
+
+    /// <summary>
+    /// The agent started, the run is over (or the Galley process that ran it is gone), and the agent never said
+    /// what it cost: a crash, a kill after the grace period, a computer that went off. Cursor reports no USD at all,
+    /// so this never applies to it.
+    /// </summary>
+    public bool CostUnknown(Func<RunSummary, bool> isHostAlive) =>
+        AgentStarted && !CostReported && AgentNames.ReportsCost(Agent) && (Status != RunStatus.Running || !isHostAlive(this));
+
+    /// <summary>
+    /// What a run whose cost is unknown counts as: its whole budget, since it may have spent up to that. Null when
+    /// the cost is known, or the run had no amount of its own (its cost is then simply unknown, shown as such).
+    /// </summary>
+    public decimal? EstimatedCostUsd(Func<RunSummary, bool> isHostAlive) =>
+        BudgetUsd is > 0 and var budget && CostUnknown(isHostAlive) ? budget : null;
+
+    /// <summary>The reported cost plus the estimate of a run that never reported it.</summary>
+    public decimal CostOrEstimateUsd(Func<RunSummary, bool> isHostAlive) => (CostUsd ?? 0) + (EstimatedCostUsd(isHostAlive) ?? 0);
 
     /// <summary>What the run may spend in USD; while it runs, the rest of this is held from the daily budget.</summary>
     public decimal? BudgetUsd { get; init; }
@@ -229,7 +254,7 @@ public sealed class RunsProjection
                     ? [.. run.DismissedFindings.Where(f => f != d.Finding), d.Finding]
                     : [.. run.DismissedFindings.Where(f => f != d.Finding)],
             },
-            AgentSessionStarted s => run with { Model = s.Model ?? run.Model, AgentVersion = s.AgentVersion ?? run.AgentVersion, SessionId = s.SessionId.Length > 0 ? s.SessionId : run.SessionId },
+            AgentSessionStarted s => run with { AgentStarted = true, Model = s.Model ?? run.Model, AgentVersion = s.AgentVersion ?? run.AgentVersion, SessionId = s.SessionId.Length > 0 ? s.SessionId : run.SessionId },
             BranchHeadRecorded h => run with { Head = h.Commit },
             ChangesCommitted c => run with
             {
@@ -258,7 +283,7 @@ public sealed class RunsProjection
             // The agent reports its total so far; what is new since its last report is what was spent now.
             UsageReported u => run with
             {
-                Turns = u.Turns, CostUsd = u.CostUsd, Tokens = u.InputTokens + u.OutputTokens,
+                Turns = u.Turns, CostUsd = u.CostUsd, Tokens = u.InputTokens + u.OutputTokens, CostReported = run.CostReported || u.CostUsd is not null,
                 AuthorCostUsd = u.CostUsd ?? run.AuthorCostUsd,
                 Spending = u.CostUsd is { } total && total - run.AuthorCostUsd > 0 ? [.. run.Spending, (u.OccurredAt, total - run.AuthorCostUsd)] : run.Spending,
             },

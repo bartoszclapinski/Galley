@@ -141,7 +141,7 @@ public sealed class GalleyState
     public string Overview(DateTimeOffset now)
     {
         var text = new StringBuilder();
-        var cost = CostSummary.Of(Runs.Runs, now, TimeZoneInfo.Local, OtherCosts);
+        var cost = CostSummary.Of(Runs.Runs, now, TimeZoneInfo.Local, OtherCosts, IsHostAlive);
         text.AppendLine(Config.DailyBudgetUsd > 0
             ? Invariant($"Today: ${cost.TodayUsd:0.00} of the ${Config.DailyBudgetUsd:0.00} daily budget (runs, reviews, retros and the Assistant; Cursor runs use the Cursor plan and are not counted).")
             : Invariant($"Today: ${cost.TodayUsd:0.00} spent; the owner set no daily budget (runs, reviews, retros and the Assistant; Cursor runs use the Cursor plan and are not counted)."));
@@ -163,7 +163,7 @@ public sealed class GalleyState
         foreach (var project in Projects)
         {
             var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");
-            text.AppendLine($"- {project.Name} ({project.Config.Path}): {string.Join(", ", counts)}{(ProjectMap.Exists(project.Config.Path) ? "" : "; no map for agents yet")}");
+            text.AppendLine($"- {project.Name} ({project.Config.Path}): {string.Join(", ", counts)}{(ProjectMap.Exists(project.Config.Path) ? "" : "; no map for agents yet")}; setup: {project.Config.Setup ?? "none"}; check: {project.Config.Check ?? "none"}");
             if (Plans.Pending(project.Config.Path) is { } waiting)
             {
                 text.AppendLine($"  - a plan waits for the owner's approval: \"{waiting.Proposed.Goal}\" ({waiting.Proposed.Tickets.Count} tickets)");
@@ -292,8 +292,10 @@ public sealed class GalleyState
         _ => state.ToString().ToLowerInvariant(),
     };
 
-    private static string Cost(RunSummary run) =>
-        run.CostUsd is { } c ? Invariant($"${c:0.000}") : run.Tokens > 0 ? $"{run.Tokens} tokens" : "no cost";
+    private string Cost(RunSummary run) =>
+        run.EstimatedCostUsd(IsHostAlive) is { } guess ? Invariant($"cost not reported, counted as its whole budget ${guess:0.00} (an estimate)")
+        : run.CostUnknown(IsHostAlive) ? "cost not reported (unknown)"
+        : run.CostUsd is { } c ? Invariant($"${c:0.000}") : run.Tokens > 0 ? $"{run.Tokens} tokens" : "no cost";
 
     private static string Invariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
 }

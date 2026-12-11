@@ -490,7 +490,8 @@ public sealed partial class MainWindowViewModel
         var planned = DailyBudget.Planned(budget, agent, review == IntentReview.Off ? null : reviewAgent);
         var request = new LaunchRequest
         {
-            Profile = _config.FindProfile(ticket.Ticket.Profile)?.Name, // deleted since: the agent and model written in the plan still hold
+            // Deleted since: the agent and model written in the plan still hold. None in the plan: not the project's default either.
+            Profile = _config.FindProfile(ticket.Ticket.Profile)?.Name ?? (config.Profile is null ? null : Galley.Core.Projects.AgentProfile.None),
             TicketPath = path, ProjectPath = project.Path, Agent = agent, Model = model, ReviewAgent = reviewAgent, ReviewModel = review,
             BudgetUsd = budget, Allow = config.Allow, BaseRef = MergedBase(project, ticket), Branch = ticket.Ticket.Branch,
         };

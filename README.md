@@ -70,7 +70,7 @@ galley run .galley/tickets/T-001.md --cwd path/to/repo --model sonnet --budget 0
 ### Runs and isolation
 - One worktree and branch per run (`galley/T-001-add-multiplication`, or your own pattern with `branch_pattern`).
 - Branches start from the base branch as it is on GitHub, not from what you have checked out.
-- A new worktree is a bare checkout. Set the project's `setup` (e.g. `npm ci`, `dotnet restore`) and Galley runs it before the agent starts, so the agent can build and test. A setup that fails, or leaves files git does not ignore, stops the run before the agent costs anything.
+- A new worktree is a bare checkout. Set the project's `setup` (e.g. `npm ci`, `dotnet restore`) under **Project settings** on the Agents screen and Galley runs it before the agent starts, so the agent can build and test. A setup that fails, or leaves files git does not ignore, stops the run before the agent costs anything.
 - Agents read and write only inside their worktree. Shell commands run only if the project allows them (`allow`).
 - Claude Code runs without your personal settings, plugins or MCP servers; the project's own settings still apply.
 - The Cursor CLI cannot be confined to a folder on Windows, so Galley watches every file operation and stops a Cursor run at the first one outside its worktree.
@@ -95,6 +95,8 @@ galley run .galley/tickets/T-001.md --cwd path/to/repo --model sonnet --budget 0
 All on the **Usage** screen, all optional (0 = no limit):
 - daily budget, budget per run, the Assistant per answer, rounds per ticket, time per run;
 - work the day's budget does not cover **waits** and starts with **Resume paused**;
+- from 80% of the daily budget the day's spend in the top bar turns amber and says what is left;
+- a run that ended without reporting its cost (a crash, a kill) counts its whole budget, shown as an estimate;
 - a run that hits a limit while working is **paused**, not failed: its changes are committed and it can resume in the same session;
 - Cursor reports no cost, so Cursor runs are limited by time instead.
 
@@ -115,7 +117,8 @@ All on the **Usage** screen, all optional (0 = no limit):
 - A plan budget of 0 (set by you, not the Assistant) means no limit for the plan.
 
 ### Agent profiles and skills
-- **Profiles** on the Agents screen: named ways of doing a ticket (agent, model, instruction, budget, what it is for), shared by all projects. The Assistant picks one by what it is for.
+- **Profiles** on the Agents screen: named ways of doing a ticket (agent, model, reviewer, instruction, budget, what it is for), shared by all projects. The Assistant picks one by what it is for.
+- A project can have a **default profile** (Project settings on the Agents screen): a ticket's first round gets it unless you pick another.
 - **Skills**: folders with a `SKILL.md` in `~/.galley/skills/<name>/` (Claude Code's skill folders work as they are). Tick them in a profile and its runs get them; Galley records which runs opened which skill.
 - Neither gives permissions. Read a skill before you tick it: it steers your agents.
 
@@ -143,7 +146,7 @@ All on the **Usage** screen, all optional (0 = no limit):
 - Event log: `~/.galley/galley.sqlite` (append-only, the source of truth); raw agent output: `~/.galley/runs/<run-id>/`.
 - `GALLEY_HOME` moves all of `~/.galley` elsewhere.
 
-Useful per-project keys: `agent`, `model`, `review_agent`, `review_model` (`"off"` turns review off), `setup`, `check`, `allow`, `budget_usd`, `base_branch`, `branch_pattern`, `merge_method`, `time_limit_minutes`.
+Useful per-project keys: `agent`, `model`, `review_agent`, `review_model` (`"off"` turns review off), `setup`, `check`, `profile`, `allow`, `budget_usd`, `base_branch`, `branch_pattern`, `merge_method`, `time_limit_minutes`.
 
 ## Build from source
 

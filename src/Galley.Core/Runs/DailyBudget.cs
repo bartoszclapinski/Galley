@@ -24,7 +24,7 @@ public static class DailyBudget
         var reserved = all
             .Where(r => r.Status == RunStatus.Running && r.BudgetUsd is not null && isHostAlive(r))
             .Sum(r => Math.Max(0, r.BudgetUsd!.Value - (r.CostUsd ?? 0)));
-        return (CostSummary.Of(all, now, zone, other).TodayUsd, reserved);
+        return (CostSummary.Of(all, now, zone, other, isHostAlive).TodayUsd, reserved);
     }
 
     /// <summary>

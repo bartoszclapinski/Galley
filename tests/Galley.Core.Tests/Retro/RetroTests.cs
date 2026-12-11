@@ -106,6 +106,8 @@ public sealed class RetroTests
         Assert.Equal(["Bash(python:*)", "Bash(git log:*)"], RetroActions.Apply(project, new SettingChange { Key = "allow", Op = "add", Value = "Bash(git log:*)" }).Project.Allow);
         Assert.Empty(RetroActions.Apply(project, new SettingChange { Key = "allow", Op = "remove", Value = "Bash(python:*)" }).Project.Allow);
         Assert.Equal("dotnet test", RetroActions.Apply(project, new SettingChange { Key = "check", Op = "set", Value = "dotnet test" }).Project.Check);
+        Assert.Equal("npm ci", RetroActions.Apply(project, new SettingChange { Key = "setup", Op = "set", Value = "npm ci" }).Project.Setup);
+        Assert.Null(RetroActions.Apply(project with { Setup = "npm ci" }, new SettingChange { Key = "setup", Op = "remove", Value = "" }).Project.Setup);
         Assert.Equal(30, RetroActions.Apply(project, new SettingChange { Key = "time_limit_minutes", Op = "set", Value = "30" }).Project.TimeLimitMinutes);
         Assert.Throws<InvalidOperationException>(() => RetroActions.Apply(project, new SettingChange { Key = "time_limit_minutes", Op = "set", Value = "soon" }));
         Assert.Throws<InvalidOperationException>(() => RetroActions.Apply(project, new SettingChange { Key = "model", Op = "add", Value = "x" }));
