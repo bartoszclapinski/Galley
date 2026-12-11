@@ -36,6 +36,12 @@ public sealed record ProjectConfig
     public string? Check { get; init; }
 
     /// <summary>
+    /// Command that makes a new worktree buildable, e.g. "npm ci" or "dotnet restore"; run by Galley before the agent
+    /// starts (not again in a later round, which works in the same worktree). It must leave only files git ignores.
+    /// </summary>
+    public string? Setup { get; init; }
+
+    /// <summary>
     /// Files and directories (ending in "/") agents should not change in passing, e.g. "tests/conftest.py" or
     /// ".github/"; .galley/ always is. A change to them is pointed out to the reviewer and before a merge.
     /// </summary>

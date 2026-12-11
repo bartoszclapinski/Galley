@@ -78,8 +78,11 @@ public static class IntentReview
     /// <summary>At most this many characters of the changes since the previous round are quoted; the full diff follows anyway.</summary>
     public const int MaxRoundDiffChars = 40_000;
 
+    /// <summary>At most this many characters of the agent's report are quoted to the reviewer.</summary>
+    public const int MaxReportChars = 8_000;
+
     public static string BuildPrompt(Ticket ticket, string diff, CheckFinished? check, string? instructions = null, IReadOnlyList<string>? protectedChanges = null,
-        EarlierRounds? earlier = null, string? map = null)
+        EarlierRounds? earlier = null, string? map = null, string? report = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are reviewing another agent's work on ticket {ticket.Id}: {ticket.Title}")
@@ -130,6 +133,16 @@ public static class IntentReview
             }
 
             prompt.AppendLine();
+        }
+
+        if (!string.IsNullOrWhiteSpace(report))
+        {
+            // The pull request's description is made of this report: an Intent line about what the description says can be judged from it.
+            var text = report.Trim();
+            prompt.AppendLine("The agent's report when it finished. It goes into the pull request's description, which you cannot open; judge Intent lines about")
+                .AppendLine("that description from this text. For everything else it is only the agent's claim: check the code.")
+                .AppendLine("```").AppendLine(text.Length > MaxReportChars ? text[..MaxReportChars] + "\n[...]" : text).AppendLine("```")
+                .AppendLine();
         }
 
         AppendEarlierRounds(prompt, earlier);

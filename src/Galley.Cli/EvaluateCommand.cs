@@ -177,6 +177,7 @@ public static class EvaluateCommand
                 Model = original.RequestedModel,
                 MaxBudgetUsd = perRun,
                 Check = project?.Check,
+                Setup = project?.Setup,
                 ReviewModel = IntentReview.ReviewerModel(original.RequestedModel, project?.ReviewModel, reviewAgent),
                 TimeLimit = minutes is { } m ? TimeSpan.FromMinutes(m) : null,
                 InstructionsOverride = instructions,

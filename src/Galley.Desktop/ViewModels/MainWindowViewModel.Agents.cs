@@ -163,6 +163,7 @@ public sealed partial class MainWindowViewModel
                     new("Budget", config?.BudgetUsd is { } budget ? $"{Money(budget)} / run · stop at limit" : AgentNames.ReportsCost(agent) ? "none set" : "no cost reported (plan)"),
                     new("Time limit", config?.TimeLimitMinutes is { } minutes ? $"{minutes} min" : agent == AgentNames.Cursor ? "20 min (default)" : "none set"),
                     new("Reviewed by", reviewer.Model is null ? "nobody (review off)" : $"{reviewer.Agent} · {reviewer.Model}"),
+                    new("Setup", config?.Setup ?? "none set"),
                     new("Check", config?.Check ?? "none set"),
                 ],
                 Allowed =

@@ -212,6 +212,7 @@ public sealed partial class MainWindowViewModel
         AgentRoles.Clear();
         AgentRoles.Add(new("Author", $"{author.Item1} · {author.Item2}", "does the tickets", config?.Allow.Count > 0 ? "may run: " + string.Join(", ", config.Allow) : "may only edit files in its worktree", "#418AD1"));
         AgentRoles.Add(new("Reviewer", $"{reviewAgent} · {reviewModel}", "reviews vs intent, read-only", "a different model than the author", "#C8942D"));
+        AgentRoles.Add(new("Setup", config?.Setup ?? "none", "prepares a new worktree", config?.Setup is null ? "set \"setup\" in projects.json (e.g. npm ci)" : "a failed setup stops the run before the agent", "#9AA0A8"));
         AgentRoles.Add(new("Check", config?.Check ?? "none", "runs after every run", config?.Check is null ? "set \"check\" in projects.json" : "a failing check needs Merge anyway", "#9AA0A8"));
         AgentRoles.Add(new("Assistant", $"{AssistantAgent} · {(string.IsNullOrWhiteSpace(AssistantModel) ? AssistantModelPick.DefaultText : AssistantModel.Trim())}", "talks, asks for actions", "only Galley's tools; " + AssistantModeText, "#D15D4D"));
         AgentRoles.Add(new("Retro", $"{AgentNames.ClaudeCode} · {DefaultRetroModel(AgentNames.ClaudeCode)}", "proposes changes", "read-only; you approve each change", "#418AD1"));

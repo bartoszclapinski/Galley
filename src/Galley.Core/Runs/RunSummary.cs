@@ -98,6 +98,9 @@ public sealed record RunSummary
     /// <summary>The project's check after this run (null: not configured, or the run did not complete).</summary>
     public CheckFinished? Check { get; init; }
 
+    /// <summary>The project's setup before the agent started (null: none configured, or a later round).</summary>
+    public SetupFinished? Setup { get; init; }
+
     /// <summary>The reviewer's verdict on this run.</summary>
     public ReviewFinished? Review { get; init; }
 
@@ -215,6 +218,7 @@ public sealed class RunsProjection
             PullRequestOpened pr => run with { PullRequestNumber = pr.Number, PullRequestUrl = pr.Url, BaseBranch = pr.BaseBranch ?? run.BaseBranch },
             TicketDecided d => run with { Decision = d },
             CheckFinished c => run with { Check = c },
+            SetupFinished s => run with { Setup = s },
 
             // The review is part of the run, so its cost is too (the author's cost comes first, in usage).
             // A review done again keeps the owner's dismissals of the findings it repeats word for word.

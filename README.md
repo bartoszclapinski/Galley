@@ -70,6 +70,7 @@ galley run .galley/tickets/T-001.md --cwd path/to/repo --model sonnet --budget 0
 ### Runs and isolation
 - One worktree and branch per run (`galley/T-001-add-multiplication`, or your own pattern with `branch_pattern`).
 - Branches start from the base branch as it is on GitHub, not from what you have checked out.
+- A new worktree is a bare checkout. Set the project's `setup` (e.g. `npm ci`, `dotnet restore`) and Galley runs it before the agent starts, so the agent can build and test. A setup that fails, or leaves files git does not ignore, stops the run before the agent costs anything.
 - Agents read and write only inside their worktree. Shell commands run only if the project allows them (`allow`).
 - Claude Code runs without your personal settings, plugins or MCP servers; the project's own settings still apply.
 - The Cursor CLI cannot be confined to a folder on Windows, so Galley watches every file operation and stops a Cursor run at the first one outside its worktree.
@@ -79,6 +80,7 @@ galley run .galley/tickets/T-001.md --cwd path/to/repo --model sonnet --budget 0
 ### Review
 - After every run: the project's `check` command (e.g. `dotnet test`), then a reviewer agent on a different model with read-only tools.
 - The reviewer marks each intent line as met, partly or missed, and separates **findings** (must be fixed) from **notes** (remarks).
+- The reviewer reads the agent's report too, which becomes the pull request's description, so an intent line about that description can be judged.
 - From round 2 on, the reviewer knows what earlier rounds said and checks whether its findings were fixed.
 - Mark a finding **Not a problem** and it is not passed on or raised again.
 - When the work is not clean (no review, intent not met, open findings, a failing check), the button reads **Merge anyway** and asks first, saying why.
@@ -141,7 +143,7 @@ All on the **Usage** screen, all optional (0 = no limit):
 - Event log: `~/.galley/galley.sqlite` (append-only, the source of truth); raw agent output: `~/.galley/runs/<run-id>/`.
 - `GALLEY_HOME` moves all of `~/.galley` elsewhere.
 
-Useful per-project keys: `agent`, `model`, `review_agent`, `review_model` (`"off"` turns review off), `check`, `allow`, `budget_usd`, `base_branch`, `branch_pattern`, `merge_method`, `time_limit_minutes`.
+Useful per-project keys: `agent`, `model`, `review_agent`, `review_model` (`"off"` turns review off), `setup`, `check`, `allow`, `budget_usd`, `base_branch`, `branch_pattern`, `merge_method`, `time_limit_minutes`.
 
 ## Build from source
 

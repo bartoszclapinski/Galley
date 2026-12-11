@@ -342,6 +342,7 @@ var settings = new RunSettings
     OpenBudget = openBudget,
     Continue = resume,
     Check = project?.Check,
+    Setup = project?.Setup,
     Protected = project?.Protected ?? [],
     ReviewModel = reviewerModel,
     TimeLimit = timeLimitMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null,

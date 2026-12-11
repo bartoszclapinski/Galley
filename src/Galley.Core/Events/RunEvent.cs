@@ -23,6 +23,7 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(BranchPushed), "branch_pushed")]
 [JsonDerivedType(typeof(PullRequestOpened), "pull_request_opened")]
 [JsonDerivedType(typeof(CheckFinished), "check_finished")]
+[JsonDerivedType(typeof(SetupFinished), "setup_finished")]
 [JsonDerivedType(typeof(ReviewFinished), "review_finished")]
 [JsonDerivedType(typeof(TicketDecided), "ticket_decided")]
 [JsonDerivedType(typeof(RetroStarted), "retro_started")]
@@ -244,6 +245,22 @@ public sealed record PullRequestOpened : RunEvent
 }
 
 /// <summary>The project's check command (e.g. its tests) ran in the run's worktree after the agent finished.</summary>
+/// <summary>
+/// The project's setup (e.g. "npm ci"), run by Galley in a new worktree before the agent starts, so the agent finds
+/// the project buildable. A failed setup ends the run before the agent costs anything.
+/// </summary>
+public sealed record SetupFinished : RunEvent
+{
+    public required string Command { get; init; }
+    public required bool Passed { get; init; }
+    public int? ExitCode { get; init; }
+    public bool TimedOut { get; init; }
+    public long DurationMs { get; init; }
+
+    /// <summary>The last lines of the command's output.</summary>
+    public string Output { get; init; } = "";
+}
+
 public sealed record CheckFinished : RunEvent
 {
     public required string Command { get; init; }

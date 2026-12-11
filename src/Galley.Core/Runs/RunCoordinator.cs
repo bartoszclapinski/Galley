@@ -55,6 +55,9 @@ public sealed record RunSettings
     /// <summary>The project's check command (e.g. "dotnet test"), run in the worktree after the agent finishes.</summary>
     public string? Check { get; init; }
 
+    /// <summary>The project's setup command (e.g. "npm ci"), run in a new worktree before the agent starts.</summary>
+    public string? Setup { get; init; }
+
     /// <summary>Model of the reviewer that judges the result against the Intent; null = no review.</summary>
     public string? ReviewModel { get; init; }
 
@@ -297,6 +300,41 @@ public sealed class RunCoordinator(
             yield break;
         }
 
+        // A new worktree is a bare checkout: the project's setup makes it buildable before the agent starts, and a
+        // setup that fails or leaves files git would commit ends the run before the agent costs anything.
+        if (resume is null && !string.IsNullOrWhiteSpace(settings.Setup))
+        {
+            var command = settings.Setup.Trim();
+            CheckFinished ran;
+            try
+            {
+                ran = await _checks.RunAsync(runId, command, workspace.Path, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                ran = new CheckFinished { RunId = runId, Command = command, Passed = false, Output = "Stopped before the setup finished." };
+            }
+
+            yield return await RecordAsync(new SetupFinished
+            {
+                RunId = runId, Command = command, Passed = ran.Passed, ExitCode = ran.ExitCode, TimedOut = ran.TimedOut, DurationMs = ran.DurationMs, Output = ran.Output,
+            });
+            var problem = !ran.Passed ? $"The project's setup `{command}` failed, so the agent was not started."
+                : await SetupLeftoversAsync(workspace.Path) is { Length: > 0 } leftovers
+                    ? $"The project's setup `{command}` left files git does not ignore ({leftovers}), so the agent was not started: its commit would include them. Add them to .gitignore."
+                    : null;
+            if (problem is not null)
+            {
+                if (progress.HasSkills)
+                {
+                    RunSkills.Remove(workspace.Path);
+                }
+
+                yield return await RecordAsync(new RunFinished { RunId = runId, Outcome = cancellationToken.IsCancellationRequested ? RunOutcome.Stopped : RunOutcome.Failed, Error = problem });
+                yield break;
+            }
+        }
+
         // A later round starts in a worktree an agent has written to. If a run before it ended without tidying up (a
         // crash), tool settings an agent left there would now apply to this agent: they are put back first.
         if (resume is not null)
@@ -357,7 +395,7 @@ public sealed class RunCoordinator(
             var request = new AgentRunRequest
             {
                 RunId = runId,
-                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions, ProjectMap.Read(workspace.RepositoryRoot), settings.Profile?.Instruction, settings.Skills),
+                Prompt = BuildPrompt(ticket, resume, conflicts, settings.Check, instructions, ProjectMap.Read(workspace.RepositoryRoot), settings.Profile?.Instruction, settings.Skills, settings.Setup),
                 WorkingDirectory = workspace.Path,
                 Model = settings.Model,
                 MaxBudgetUsd = settings.MaxBudgetUsd,
@@ -548,7 +586,7 @@ public sealed class RunCoordinator(
                 if (settings.ReviewModel is { } reviewModel)
                 {
                     var review = stop.IsCancellationRequested ? null
-                        : await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, settings.Protected, stop.Token,
+                        : await ReviewAsync(runId, ticket, workspace, reviewModel, settings.MaxBudgetUsd - authorCost, check, instructions, settings.Protected, finished.Summary, stop.Token,
                             resume is { EarlierReviews.Count: > 0 } ? new EarlierRounds(resume.Round, resume.EarlierReviews, resume.Note, resume.PreviousCommit) { Dismissed = resume.DismissedFindings } : null);
                     if (stop.IsCancellationRequested)
                     {
@@ -583,9 +621,24 @@ public sealed class RunCoordinator(
         }
     }
 
+    /// <summary>What the setup left that git would commit (a few paths), or empty.</summary>
+    private static async Task<string> SetupLeftoversAsync(string worktree)
+    {
+        try
+        {
+            var status = await GitCli.RunAsync(worktree, "status", "--porcelain", "--untracked-files=normal");
+            var paths = status.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(l => l.Length > 3 ? l[3..] : l).ToList();
+            return paths.Count == 0 ? "" : string.Join(", ", paths.Take(5)) + (paths.Count > 5 ? $" and {paths.Count - 5} more" : "");
+        }
+        catch (GitException e)
+        {
+            return $"git status failed: {e.Message}";
+        }
+    }
+
     public static string BuildPrompt(
         Ticket ticket, ContinueRun? resume = null, IReadOnlyList<string>? conflicts = null, string? check = null, string? instructions = null, string? map = null, string? profileInstruction = null,
-        IReadOnlyList<Skill>? skills = null)
+        IReadOnlyList<Skill>? skills = null, string? setup = null)
     {
         var prompt = new StringBuilder()
             .AppendLine($"You are working on ticket {ticket.Id}: {ticket.Title}")
@@ -672,6 +725,12 @@ public sealed class RunCoordinator(
                 .AppendLine("When you finish, list each Intent line and say whether it is met, partly met or missed, and how you checked it.");
         }
 
+        if (!string.IsNullOrWhiteSpace(setup))
+        {
+            prompt.AppendLine()
+                .AppendLine($"Galley ran the project's setup `{setup.Trim()}` in this worktree before you started: its dependencies are in place, so you can build and test.");
+        }
+
         if (!string.IsNullOrWhiteSpace(check))
         {
             prompt.AppendLine()
@@ -706,7 +765,7 @@ public sealed class RunCoordinator(
         var workspace = new RunWorkspace(root, path, branch, baseRef, baseCommit, run.BaseBranch);
         await workspaces.RevertToolSettingsAsync(workspace); // the reviewer works in a folder an agent wrote to
         var (instructions, _) = ProjectInstructions.Read(workspace.Path);
-        var review = await ReviewAsync(run.RunId, ticket, workspace, model, budget, run.Check, instructions, protectedPaths, stop, earlier);
+        var review = await ReviewAsync(run.RunId, ticket, workspace, model, budget, run.Check, instructions, protectedPaths, run.Summary, stop, earlier);
         if (review is not null)
         {
             await RecordAsync(review);
@@ -716,8 +775,8 @@ public sealed class RunCoordinator(
     }
 
     private async Task<ReviewFinished?> ReviewAsync(
-        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal? budget, CheckFinished? check, string? instructions, IReadOnlyList<string> protectedPaths, CancellationToken stop,
-        EarlierRounds? earlier = null)
+        string runId, Ticket ticket, RunWorkspace workspace, string model, decimal? budget, CheckFinished? check, string? instructions, IReadOnlyList<string> protectedPaths, string? report,
+        CancellationToken stop, EarlierRounds? earlier = null)
     {
         if (budget is < IntentReview.MinBudgetUsd and var left)
         {
@@ -756,7 +815,7 @@ public sealed class RunCoordinator(
         {
             RunId = runId,
             Prompt = IntentReview.BuildPrompt(ticket, diff, check, instructions, ProtectedPaths.Changed(ProtectedPaths.FilesInDiff(diff), protectedPaths), earlier,
-                ProjectMap.Read(workspace.RepositoryRoot)),
+                ProjectMap.Read(workspace.RepositoryRoot), report),
             WorkingDirectory = workspace.Path,
             Model = model,
             MaxBudgetUsd = budget,
