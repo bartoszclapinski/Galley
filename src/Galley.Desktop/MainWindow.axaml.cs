@@ -210,27 +210,26 @@ public partial class MainWindow : Window
         Closed += (_, _) => _timer.Stop();
     }
 
-    private async void AddProject_Click(object? sender, RoutedEventArgs e)
+    private async void ChooseNewFolder_Click(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainWindowViewModel viewModel)
+        if (DataContext is MainWindowViewModel viewModel && await PickFolderAsync("The project's folder") is { } path)
         {
-            return;
+            await viewModel.ChooseNewFolderAsync(path);
         }
+    }
 
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+    private async void NewFolderIn_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel && await PickFolderAsync("Where the new project folder goes") is { } path)
         {
-            Title = "Add a project (a git repository)",
-            AllowMultiple = false,
-        });
-
-        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
-        {
-            var error = await viewModel.AddProjectAsync(path);
-            if (error is not null)
-            {
-                viewModel.ReportProblem(error); // the status bar alone is rewritten half a second later
-            }
+            await viewModel.CreateNewFolderAsync(path);
         }
+    }
+
+    private async Task<string?> PickFolderAsync(string title)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title, AllowMultiple = false });
+        return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
     }
 
     private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"];

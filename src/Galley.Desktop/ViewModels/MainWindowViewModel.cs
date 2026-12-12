@@ -345,8 +345,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SyncExpanded();
     }
 
-    /// <summary>Adds a folder as a project (its git repository root). Returns an error message, or null.</summary>
-    public async Task<string?> AddProjectAsync(string folder)
+    /// <summary>Adds a folder as a project (its git repository root), named <paramref name="name"/> when that differs from the folder's name. Returns an error message, or null.</summary>
+    public async Task<string?> AddProjectAsync(string folder, string? name = null)
     {
         var (exitCode, root, _) = await GitCli.TryRunAsync(folder, "rev-parse", "--show-toplevel");
         if (exitCode != 0)
@@ -355,7 +355,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         var path = ProjectPaths.Normalize(root);
-        _config = (await GalleyConfig.LoadAsync(_configPath)).WithProject(new ProjectConfig { Path = path });
+        var named = name is { Length: > 0 } && name != System.IO.Path.GetFileName(path) ? name : null;
+        _config = (await GalleyConfig.LoadAsync(_configPath)).WithProject(new ProjectConfig { Path = path, Name = named });
         await _config.SaveAsync(_configPath);
         _lastBacklogLoad = DateTimeOffset.MinValue;
         await RefreshAsync();

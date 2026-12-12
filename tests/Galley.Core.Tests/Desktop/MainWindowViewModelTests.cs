@@ -29,10 +29,15 @@ public sealed class MainWindowViewModelTests : IDisposable
         {
             if (Directory.Exists(_dir))
             {
+                foreach (var file in Directory.EnumerateFiles(_dir, "*", SearchOption.AllDirectories))
+                {
+                    File.SetAttributes(file, FileAttributes.Normal); // git marks objects read-only
+                }
+
                 Directory.Delete(_dir, recursive: true);
             }
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // a git process started by the view model may still be finishing in the folder; temp files are fine to leave
         }
@@ -1516,6 +1521,110 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         Assert.Contains("not a git repository", error);
         Assert.Empty((await GalleyConfig.LoadAsync(ConfigPath)).Projects);
+    }
+
+    private static GitHubConnect FakeGh(List<string> calls) => new((_, args) =>
+    {
+        calls.Add(string.Join(' ', args));
+        return Task.FromResult(args is ["api", "user", ..] ? (0, "bob\n", "") : args is ["api", "user/orgs", ..] ? (0, "acme\n", "") : (0, "", ""));
+    });
+
+    [Fact]
+    public async Task Add_project_takes_a_plain_folder_through_a_repository_and_a_first_commit_to_a_project()
+    {
+        var vm = await CreateAsync(Array.Empty<string>());
+        var calls = new List<string>();
+        vm.GitHub = FakeGh(calls);
+        var folder = Path.Combine(_dir, "markdock");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "CLAUDE.md"), "# brief\n");
+
+        vm.OpenAddProjectCommand.Execute(null);
+        await vm.ChooseNewFolderAsync(folder);
+        Assert.Equal("markdock", vm.NewProjectName);
+        Assert.True(vm.CanCreateRepository);
+        Assert.False(vm.CanFinishAddProject);
+
+        await vm.CreateRepositoryCommand.ExecuteAsync(null);
+        await GitCli.RunAsync(folder, "config", "user.name", "Owner");
+        await GitCli.RunAsync(folder, "config", "user.email", "owner@example.com");
+        await vm.ChooseNewFolderAsync(folder); // looked at again, now with the identity
+        Assert.Contains("CLAUDE.md", vm.NewFilesText);
+        Assert.True(vm.CanMakeFirstCommit);
+
+        vm.NewProjectName = "Mark Dock";
+        Assert.Equal("Mark-Dock", vm.GitHubRepositoryName);
+        await vm.MakeFirstCommitCommand.ExecuteAsync(null);
+        Assert.Equal(FolderGit.Ready, vm.NewFolder!.Git);
+        Assert.True(vm.ShowGitHubChoices);
+        Assert.Equal(["bob", "acme"], vm.GitHubOwners);
+        Assert.Equal("bob", vm.GitHubOwner);
+        Assert.True(vm.CanCreateOnGitHub);
+        Assert.False(vm.CanFinishAddProject); // GitHub is decided first, even if the decision is "not now"
+
+        vm.GitHubCreateChosen = false;
+        vm.GitHubNotNowChosen = true;
+        Assert.False(vm.CanCreateOnGitHub);
+        Assert.True(vm.CanFinishAddProject);
+        await vm.FinishAddProjectCommand.ExecuteAsync(null);
+
+        Assert.False(vm.IsAddingProject);
+        var project = Assert.Single((await GalleyConfig.LoadAsync(ConfigPath)).Projects);
+        Assert.True(ProjectPaths.Same(folder, project.Path));
+        Assert.Equal("Mark Dock", project.Name);
+        Assert.DoesNotContain(calls, c => c.StartsWith("repo", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Add_project_creates_the_GitHub_repository_only_after_the_owner_says_yes()
+    {
+        var vm = await CreateAsync(Array.Empty<string>());
+        var calls = new List<string>();
+        vm.GitHub = FakeGh(calls);
+        var folder = Path.Combine(_dir, "notes");
+        Directory.CreateDirectory(folder);
+        await GitCli.RunAsync(folder, "init", "--quiet", "-b", "main");
+        await GitCli.RunAsync(folder, "config", "user.name", "Owner");
+        await GitCli.RunAsync(folder, "config", "user.email", "owner@example.com");
+        await GitCli.RunAsync(folder, "commit", "--quiet", "--allow-empty", "-m", "first");
+
+        vm.OpenAddProjectCommand.Execute(null);
+        await vm.ChooseNewFolderAsync(folder);
+        await vm.RecheckGitHubCommand.ExecuteAsync(null);
+        vm.CreateOnGitHubCommand.Execute(null);
+
+        Assert.Contains("private repository bob/notes", vm.AddProjectConfirmText);
+        Assert.False(vm.CanFinishAddProject);
+        Assert.DoesNotContain(calls, c => c.StartsWith("repo", StringComparison.Ordinal));
+
+        vm.CancelAddProjectStepCommand.Execute(null);
+        Assert.Null(vm.AddProjectConfirmText);
+        Assert.DoesNotContain(calls, c => c.StartsWith("repo", StringComparison.Ordinal));
+
+        vm.GitHubPrivate = false;
+        vm.CreateOnGitHubCommand.Execute(null);
+        Assert.Contains("PUBLIC", vm.AddProjectConfirmText);
+        await vm.ConfirmAddProjectStepCommand.ExecuteAsync(null);
+        Assert.Contains(calls, c => c.StartsWith("repo create bob/notes --public --source", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Add_project_makes_a_new_folder_named_after_the_project_but_not_over_an_existing_one()
+    {
+        var vm = await CreateAsync(Array.Empty<string>());
+        Directory.CreateDirectory(Path.Combine(_dir, "Taken"));
+        vm.OpenAddProjectCommand.Execute(null);
+
+        vm.NewProjectName = "Taken";
+        await vm.CreateNewFolderAsync(_dir);
+        Assert.Contains("exists already", vm.AddProjectError);
+        Assert.Null(vm.NewFolder);
+
+        vm.NewProjectName = "Fresh";
+        await vm.CreateNewFolderAsync(_dir);
+        Assert.Null(vm.AddProjectError);
+        Assert.True(Directory.Exists(Path.Combine(_dir, "Fresh")));
+        Assert.Equal(FolderGit.NotRepository, vm.NewFolder!.Git);
     }
 
     [Fact]

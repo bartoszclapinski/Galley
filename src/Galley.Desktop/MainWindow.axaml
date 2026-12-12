@@ -1098,12 +1098,112 @@
             <ScrollViewer IsVisible="{Binding IsAllProjects}" Background="White">
                 <StackPanel Margin="24,22,24,40" Spacing="18" MaxWidth="1440" HorizontalAlignment="Stretch">
                     <DockPanel>
-                        <Button DockPanel.Dock="Right" Classes="ghost" Content="+ Add project" Click="AddProject_Click" />
+                        <Button DockPanel.Dock="Right" Classes="ghost" Content="+ Add project" Command="{Binding OpenAddProjectCommand}" IsVisible="{Binding !IsAddingProject}" />
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <TextBlock Text="All projects" FontSize="20" FontWeight="Bold" VerticalAlignment="Bottom" />
                             <TextBlock Classes="muted" Text="{Binding TodayText}" VerticalAlignment="Bottom" Margin="0,0,0,3" />
                         </StackPanel>
                     </DockPanel>
+
+                    <!-- Add project: folder, git repository, first commit, GitHub; one line per step. -->
+                    <Border IsVisible="{Binding IsAddingProject}" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" Classes="cardHead"><TextBlock Classes="caps" Text="ADD PROJECT" /></Border>
+                            <Grid Margin="16,14" ColumnDefinitions="90,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="14">
+                                <TextBlock Grid.Row="0" Classes="caps" Text="NAME" VerticalAlignment="Center" />
+                                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                                    <TextBox Classes="field" Width="260" Text="{Binding NewProjectName}" PlaceholderText="the project's name" />
+                                    <TextBlock Classes="muted" VerticalAlignment="Center" Text="names a new folder, the README of an empty one and the GitHub repository" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="1" Classes="caps" Text="FOLDER" VerticalAlignment="Center" />
+                                <DockPanel Grid.Row="1" Grid.Column="1">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                                        <Button Classes="ghost" Content="Choose folder…" Click="ChooseNewFolder_Click" IsEnabled="{Binding !IsAddProjectBusy}" />
+                                        <Button Classes="ghost" Content="New folder in…" Click="NewFolderIn_Click" IsEnabled="{Binding !IsAddProjectBusy}"
+                                                ToolTip.Tip="Pick where it goes; the new folder is called after the project's name." />
+                                    </StackPanel>
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Classes="mono" Text="{Binding NewFolderText}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Classes="muted" Text="{Binding NewFolderInsideText}" TextWrapping="Wrap"
+                                                   IsVisible="{Binding NewFolderInsideText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <TextBlock Grid.Row="2" Classes="caps" Text="GIT" VerticalAlignment="Top" Margin="0,6,0,0" />
+                                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="8">
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                                            <Button Classes="ghost" Content="Create repository" Command="{Binding CreateRepositoryCommand}" IsVisible="{Binding CanCreateRepository}" />
+                                            <Button Classes="ghost" Content="Make first commit" Command="{Binding MakeFirstCommitCommand}" IsVisible="{Binding ShowFirstCommit}" IsEnabled="{Binding CanMakeFirstCommit}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding NewGitText}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock Classes="muted" Text="{Binding NewFilesText}" TextWrapping="Wrap"
+                                               IsVisible="{Binding NewFilesText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <Border Classes="blocked" IsVisible="{Binding NewIdentityProblem, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                        <SelectableTextBlock Text="{Binding NewIdentityProblem}" TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="3" Classes="caps" Text="GITHUB" VerticalAlignment="Top" Margin="0,6,0,0" />
+                                <StackPanel Grid.Row="3" Grid.Column="1" Spacing="10">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Classes="link" Content="Check again" Command="{Binding RecheckGitHubCommand}" IsVisible="{Binding HasGitHubProblem}" Margin="12,0,0,0" />
+                                        <TextBlock DockPanel.Dock="Right" Classes="muted" Text="{Binding GitHubAccountText}" TextWrapping="Wrap" MaxWidth="520" VerticalAlignment="Center"
+                                                   Classes.conflict="{Binding HasGitHubProblem}" IsVisible="{Binding ShowGitHubChoices}" />
+                                        <TextBlock Text="{Binding NewGitHubText}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <StackPanel Spacing="8" IsVisible="{Binding ShowGitHubChoices}">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Classes="ghost" Content="Create on GitHub" Command="{Binding CreateOnGitHubCommand}" IsEnabled="{Binding CanCreateOnGitHub}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                                <RadioButton GroupName="github" Content="Create new" IsChecked="{Binding GitHubCreateChosen}" MinWidth="130" />
+                                                <TextBlock Classes="muted" Text="owner" VerticalAlignment="Center" />
+                                                <ComboBox Classes="field" ItemsSource="{Binding GitHubOwners}" SelectedItem="{Binding GitHubOwner}" MinWidth="130" Padding="8,3" IsEnabled="{Binding GitHubCreateChosen}" />
+                                                <TextBlock Classes="muted" Text="name" VerticalAlignment="Center" />
+                                                <TextBox Classes="field" Width="200" Text="{Binding GitHubRepositoryName}" IsEnabled="{Binding GitHubCreateChosen}" />
+                                                <RadioButton GroupName="visibility" Content="private" IsChecked="{Binding GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" Margin="8,0,0,0" />
+                                                <RadioButton GroupName="visibility" Content="public" IsChecked="{Binding !GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Classes="ghost" Content="Connect" Command="{Binding ConnectGitHubCommand}" IsEnabled="{Binding CanConnectGitHub}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                                <RadioButton GroupName="github" Content="Connect existing" IsChecked="{Binding GitHubConnectChosen}" MinWidth="130" />
+                                                <TextBox Classes="field" Width="420" Text="{Binding GitHubUrl}" PlaceholderText="https://github.com/you/project" IsEnabled="{Binding GitHubConnectChosen}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <RadioButton GroupName="github" Content="Not now" IsChecked="{Binding GitHubNotNowChosen}" MinWidth="130" />
+                                            <TextBlock Classes="muted" Text="runs work without GitHub; pull requests need it (it can be connected later)" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border Grid.Row="4" Grid.ColumnSpan="2" Classes="confirm" IsVisible="{Binding IsAddProjectConfirming}">
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                                            <Button Classes="primary" Content="Yes, do it" Command="{Binding ConfirmAddProjectStepCommand}" />
+                                            <Button Classes="ghost" Content="Cancel" Command="{Binding CancelAddProjectStepCommand}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding AddProjectConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </Border>
+                                <Border Grid.Row="4" Grid.ColumnSpan="2" Classes="failed" IsVisible="{Binding HasAddProjectError}">
+                                    <SelectableTextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding AddProjectError, Mode=OneWay}" /></SelectableTextBlock>
+                                </Border>
+
+                                <DockPanel Grid.Row="5" Grid.ColumnSpan="2">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                                        <Button Classes="primary" Content="Add project" Command="{Binding FinishAddProjectCommand}" IsEnabled="{Binding CanFinishAddProject}" />
+                                        <Button Classes="ghost" Content="Cancel" Command="{Binding CancelAddProjectCommand}" />
+                                    </StackPanel>
+                                    <TextBlock Classes="muted" Text="{Binding AddProjectHint}" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                                </DockPanel>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
 
                     <Border BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
                         <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="1" Background="#E4E6E9">

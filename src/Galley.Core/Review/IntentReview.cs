@@ -164,6 +164,9 @@ public static class IntentReview
             .AppendLine("- findings: what must be fixed before this is merged. Behaviour that is wrong or broken on a path a user or the tests really take,")
             .AppendLine("  lost data, a security hole, a breach of the project's instructions, removed or weakened tests, unrelated or leftover files.")
             .AppendLine("  For a finding you can point at the code and say what goes wrong and when.")
+            .AppendLine("Before you call anything a finding, try to disprove it: look for the guard, the check or the caller that makes it")
+            .AppendLine("harmless. Report only what survives. When a signature, return value or behaviour changed, read the callers too,")
+            .AppendLine("including code the diff did not touch: a caller that still passes or expects the old thing is a finding.")
             .AppendLine("- notes: everything else worth a sentence. Style, formatting and naming, small cleanups, an edge case you could not verify")
             .AppendLine("  or that no code path reaches today, ideas for later. Notes never send the work back; the owner reads them and decides.")
             .AppendLine("Every finding costs another round of work, so when in doubt it is a note. Leave a list empty when there is nothing for it. Do not invent problems.");

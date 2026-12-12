@@ -97,6 +97,8 @@ public sealed class IntentReviewTests
         var prompt = IntentReview.BuildPrompt(new Galley.Core.Tickets.Ticket { Id = "T-1", Title = "t", Body = "b", Intent = Intent }, "diff", null);
         Assert.Contains("- notes:", prompt);
         Assert.Contains("when in doubt it is a note", prompt);
+        Assert.Contains("try to disprove it", prompt);
+        Assert.Contains("including code the diff did not touch", prompt);
     }
 
     [Fact]
