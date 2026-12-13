@@ -163,6 +163,20 @@ public sealed partial class MainWindowViewModel
             : $"Learn {project.Name}: read its code and propose a map of the project for the agents.";
     }
 
+    /// <summary>A new project starts with the Assistant: it reads the brief and designs, asks, then plans the skeleton first.</summary>
+    [RelayCommand]
+    private void StartProject()
+    {
+        if (SelectedProject is not { } project)
+        {
+            return;
+        }
+
+        IsAssistantOpen = true;
+        AssistantInput = $"Start {project.Name}: read what is in its folder (brief, docs, designs), ask me what is unclear, "
+            + "then propose a plan whose first ticket is the project's skeleton.";
+    }
+
     public string MapButtonText => SelectedProject is { } project && ProjectMap.Exists(project.Path) ? "Update map" : "Learn project";
 
     public string MapButtonTip => SelectedProject is { } project && ProjectMap.Exists(project.Path)

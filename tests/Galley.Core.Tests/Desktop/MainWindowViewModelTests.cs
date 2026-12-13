@@ -1698,6 +1698,29 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Start_project_is_offered_for_a_project_without_tickets_and_prepares_the_Assistant()
+    {
+        Tickets(Web, "W-1");
+        var vm = await CreateAsync(Api, Web);
+
+        var web = vm.Projects.Single(p => p.Name == "web");
+        Assert.False(web.CanStartProject);
+        var api = vm.Projects.Single(p => p.Name == "api");
+        Assert.True(api.CanStartProject);
+        Assert.Contains("Start project", api.Hint);
+
+        vm.SelectProjectCommand.Execute(api);
+        vm.IsAssistantOpen = false;
+        vm.StartProjectCommand.Execute(null);
+
+        Assert.True(vm.IsAssistantOpen);
+        Assert.StartsWith("Start api: read what is in its folder", vm.AssistantInput);
+        Assert.Contains("first ticket is the project's skeleton", vm.AssistantInput);
+        Assert.Contains("first ticket is the skeleton", Galley.Core.Assistant.AssistantPrompt.Preamble);
+        Assert.Contains("Write no map while there is no code", Galley.Core.Assistant.AssistantPrompt.Preamble);
+    }
+
+    [Fact]
     public async Task Add_project_makes_a_new_folder_named_after_the_project_but_not_over_an_existing_one()
     {
         var vm = await CreateAsync(Array.Empty<string>());

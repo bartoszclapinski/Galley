@@ -53,8 +53,12 @@ public sealed class ProjectViewModel(string path, ProjectConfig? config) : Obser
 
     public int BrokenTicketFiles => TicketFiles.Count(f => f.Ticket is null);
 
+    /// <summary>A new project: no tickets and no map yet. The Assistant reads what is in the folder and plans the first tickets.</summary>
+    public bool CanStartProject => IsRegistered && Items.Count == 0 && TicketFiles.Count == 0 && !ProjectMap.Exists(Path);
+
     /// <summary>Shown when there is nothing to plan yet.</summary>
     public string? Hint => Items.Count > 0 ? null
+        : CanStartProject ? $"No tickets yet. Start project asks the Assistant to read the folder and plan the first tickets (they are Markdown files in {TicketStore.Directory(Path)})."
         : IsRegistered ? $"No tickets yet. Add Markdown tickets to {TicketStore.Directory(Path)}"
         : "This repository is not added as a project; only its past runs are shown.";
 

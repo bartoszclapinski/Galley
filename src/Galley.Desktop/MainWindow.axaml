@@ -1327,7 +1327,10 @@
                                     ToolTip.Tip="Take what waits for the budget out of the queue without starting it (paused runs stay)" />
                             <Button Classes="ghost" Content="Connect to GitHub" Command="{Binding OpenConnectGitHubCommand}" IsVisible="{Binding CanOpenConnectGitHub}"
                                     ToolTip.Tip="This repository has no origin: create a GitHub repository for it, or connect an existing one (asks first). Pull requests need it." />
-                            <Button Classes="ghost" Content="{Binding MapButtonText}" Command="{Binding LearnProjectCommand}" ToolTip.Tip="{Binding MapButtonTip}" />
+                            <Button Classes="ghost" Content="Start project" Command="{Binding StartProjectCommand}" IsVisible="{Binding SelectedProject.CanStartProject, FallbackValue=False}"
+                                    ToolTip.Tip="A new project: the Assistant reads what is in the folder (a brief, docs, designs), asks what is unclear, then proposes a plan whose first ticket is the project's skeleton" />
+                            <Button Classes="ghost" Content="{Binding MapButtonText}" Command="{Binding LearnProjectCommand}" ToolTip.Tip="{Binding MapButtonTip}"
+                                    IsVisible="{Binding !SelectedProject.CanStartProject, FallbackValue=True}" />
                             <Button Classes="ghost" Content="Open in editor" Command="{Binding OpenProjectInEditorCommand}"
                                     ToolTip.Tip="Open the project's folder in your editor (VS Code or Cursor, whichever is found; or &quot;editor&quot; in projects.json). A run's own files are in its worktree: open that from the ticket" />
                             <Button Classes="ghost" Content="Folder" Command="{Binding OpenProjectFolderCommand}" ToolTip.Tip="Open the project's folder in the file manager" />
