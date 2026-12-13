@@ -32,7 +32,7 @@
 3. Install the agents' CLIs you want to use:
    - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`)
    - optionally the [Cursor CLI](https://cursor.com/cli) (`agent`)
-   - [GitHub CLI](https://cli.github.com/) (`gh`) for pull requests
+   - [GitHub CLI](https://cli.github.com/) (`gh`) for pull requests and for creating or connecting a project's GitHub repository (log in once with `gh auth login`)
 
 Notes:
 - The installer is not code-signed yet, so SmartScreen asks once.
@@ -41,8 +41,8 @@ Notes:
 
 ## Quick start
 
-1. Open Galley and **Add project**: any git repository with a GitHub remote.
-2. Write a ticket, or ask the **Assistant** to draft one (or a whole plan).
+1. Open Galley and **Add project**: an existing repository, a plain folder, or a new one (see [New projects](#new-projects)).
+2. Write a ticket, or ask the **Assistant** to draft one (or a whole plan). A new project starts with **Start project**.
 3. **Start** it. Watch the run; when it ends, Galley runs your check and the reviewer.
 4. Read the review, then **Merge**, **Send back** with a note, or **Drop**.
 
@@ -100,6 +100,14 @@ All on the **Usage** screen, all optional (0 = no limit):
 - a run that hits a limit while working is **paused**, not failed: its changes are committed and it can resume in the same session;
 - Cursor reports no cost, so Cursor runs are limited by time instead.
 
+### New projects
+- **Add project** takes a folder step by step: a new or existing folder, a git repository (`git init`), a first commit (you see the file list first; `.gitignore` is respected, an empty folder gets a `README.md`), then GitHub.
+- GitHub: create a new repository (private preselected, your account or one of your organisations), connect an existing one by its address, or **Not now** (runs work without GitHub; pull requests need it). Creating or connecting is asked first, naming exactly what goes where.
+- Galley never touches a GitHub token: it works through your `gh` login (`gh auth login` in a terminal). Connecting refuses a repository whose history is not this folder's; nothing is force-pushed.
+- A project without a GitHub repository gets **Connect to GitHub** in its header later.
+- **Start project** (a project with no tickets and no map) asks the Assistant to read the folder (a brief, docs, designs), ask what is unclear, and plan the first stage: the skeleton first (layout, one passing test, build and test commands), then tickets that depend on it.
+- Once the skeleton is merged, the Assistant asks for the project's **setup** and **check** commands (you approve the exact commands) and **Learn project** writes the map.
+
 ### The Assistant
 - Talk in your own words in the **Assistant** panel (or `galley ask "…"`): what needs me, what failed and why, split this work, start T-004.
 - It reads Galley's state, your projects' code and their GitHub issues and pull requests. It cannot change a file, run a command or change anything on GitHub.
@@ -124,6 +132,7 @@ All on the **Usage** screen, all optional (0 = no limit):
 
 ### Project map
 - **Learn project** asks the Assistant to read the code and propose `.galley/map.md` (layout, how to build and test, conventions). After you approve it, every run and review gets it.
+- When the project's setup or check command is missing or wrong, the Assistant asks to set it. Those commands run on your machine, so this always waits for your **Approve**.
 
 ### Retro and evaluation
 - **Retro** reads the runs since the last one and gives every failure one cause (`spec_gap`, `missing_context`, `missing_procedure`, `missing_check`, `environment`, `model_limit`).
