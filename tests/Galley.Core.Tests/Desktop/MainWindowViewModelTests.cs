@@ -2879,6 +2879,33 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     }
 
     [Fact]
+    public async Task Project_commands_the_assistant_asks_for_are_saved_when_the_owner_approves_them_and_one_left_out_stays()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1");
+        _log.Add(new AssistantRequested
+        {
+            RunId = "conversation-1", OccurredAt = _now, RequestId = "q1", Action = AssistantAction.SetProjectCommands, Project = Api,
+            Setup = "npm ci", Summary = "Set the commands of api: setup: npm ci",
+        });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Check = "npm test" });
+        vm.SelectedProject = vm.Projects[0];
+        await vm.RefreshAsync();
+
+        var request = vm.SelectedProject.Rows.Single(r => r.IsRequestRow).Request!;
+        Assert.Contains("setup (before the agent): npm ci", request.Details); // the owner approves the command itself
+        Assert.DoesNotContain("check", request.Details);
+        Assert.Null((await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single().Setup); // nothing before the click
+
+        await vm.ApproveRequestCommand.ExecuteAsync(request);
+
+        var saved = (await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single();
+        Assert.Equal("npm ci", saved.Setup);
+        Assert.Equal("npm test", saved.Check);
+        Assert.Contains("setup npm ci · check npm test", _log.Events.Select(e => e.Event).OfType<AssistantRequestDecided>().Single().Outcome);
+    }
+
+    [Fact]
     public async Task An_at_sign_in_a_message_offers_tickets_by_name_and_a_pasted_image_goes_along_as_a_file()
     {
         Directory.CreateDirectory(Api);

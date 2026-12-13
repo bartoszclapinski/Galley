@@ -78,6 +78,10 @@ public sealed class AssistantTests
         Assert.False(Delegation.ActsAlone(some, AssistantAction.OpenPullRequest));
         Assert.False(Delegation.ActsAlone(some, AssistantAction.StartRetro)); // cannot be delegated at all
         Assert.False(Delegation.ActsAlone(some, AssistantAction.SaveProjectMap));
+        Assert.False(Delegation.ActsAlone(new GalleyConfig { Delegate = new DelegateSettings { DraftTicket = true, StartRun = true, StopRun = true, SendBack = true, OpenPr = true, Merge = true } },
+            AssistantAction.SetProjectCommands)); // commands run on the owner's machine: never without a click
+        Assert.False(Delegation.ByVoice(AssistantAction.SetProjectCommands));
+        Assert.Contains("the project's setup and check commands", Delegation.Describe(some));
 
         // No round limit set: the Assistant sends back on its own into rounds 2 and 3, then it is the owner's again.
         Assert.True(Delegation.ActsAlone(some, AssistantAction.SendBack, round: 2));

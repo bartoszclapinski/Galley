@@ -47,6 +47,12 @@ public enum AssistantAction
 
     /// <summary>Merge the ticket's pull request. Carried out only when <see cref="Galley.Core.Review.MergeGate"/> lets it through.</summary>
     Merge,
+
+    /// <summary>
+    /// Set the project's setup and/or check command (<see cref="AssistantRequested.Setup"/>, <see cref="AssistantRequested.Check"/>).
+    /// Galley runs them on the owner's machine in every new worktree, so this is never delegated.
+    /// </summary>
+    SetProjectCommands,
 }
 
 /// <summary>
@@ -81,6 +87,11 @@ public sealed record AssistantRequested : RunEvent
 
     public IReadOnlyList<string> Intent { get; init; } = [];
     public string? Body { get; init; }
+
+    /// <summary>Set project commands: the new setup and check; null leaves that one as it is.</summary>
+    public string? Setup { get; init; }
+
+    public string? Check { get; init; }
 
     /// <summary>One line for the owner: what will happen.</summary>
     public required string Summary { get; init; }

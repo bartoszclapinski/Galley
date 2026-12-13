@@ -266,6 +266,37 @@ public sealed class GalleyTools
         }, state);
     }
 
+    [McpServerTool(Name = "request_project_commands")]
+    [Description("Ask to set a project's setup command (run by Galley in every new worktree before the agent starts, e.g. npm ci or dotnet restore; "
+        + "it must leave only files git ignores) and/or its check command (run after the agent finishes, e.g. npm test or dotnet test; a failing check blocks a merge). "
+        + "Name only commands the code really defines (package.json scripts, the solution, the build files you read). Give one or both; one you leave out stays as it is. "
+        + "They run on the owner's machine, so the owner always approves them in Galley.")]
+    public static async Task<string> ProjectCommandsRequest(
+        [Description("Setup command (optional)")] string? setup = null,
+        [Description("Check command (optional)")] string? check = null,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        setup = string.IsNullOrWhiteSpace(setup) ? null : setup.Trim();
+        check = string.IsNullOrWhiteSpace(check) ? null : check.Trim();
+        if (setup is null && check is null)
+        {
+            return "Neither a setup nor a check command was given: nothing was requested.";
+        }
+
+        var parts = new[] { setup is null ? null : $"setup: {setup}", check is null ? null : $"check: {check}" }.Where(s => s is not null);
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.SetProjectCommands, Project = p.Config.Path, Setup = setup, Check = check,
+            Summary = $"Set the commands of {p.Name}: {string.Join(" · ", parts)}",
+        }, state);
+    }
+
     [McpServerTool(Name = "request_start_run")]
     [Description("Ask to start an agent on a ticket (in its own worktree). Agent: claude-code or cursor; model e.g. sonnet, opus, haiku (claude-code) or composer-2.5, grok-4.7-high (cursor). Omit both to use the project's defaults.")]
     public static async Task<string> StartRun(

@@ -63,6 +63,18 @@ public sealed partial class MainWindowViewModel
         ProjectProfile = saved.Item4 ?? NoProfile;
     }
 
+    /// <summary>The Assistant's request, approved: the given commands replace the project's (one left out stays).</summary>
+    private async Task<string> SetProjectCommandsAsync(ProjectViewModel project, string? setup, string? check)
+    {
+        var config = await GalleyConfig.LoadAsync(_configPath);
+        var own = config.Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, project.Path))
+            ?? throw new InvalidOperationException($"{project.Name} is not in projects.json any more.");
+        var updated = own with { Setup = setup ?? own.Setup, Check = check ?? own.Check };
+        await (config with { Projects = config.Projects.Select(p => p == own ? updated : p).ToList() }).SaveAsync(_configPath);
+        _lastBacklogLoad = DateTimeOffset.MinValue; // new settings: reload them (Project settings shows them after the refresh)
+        return $"{project.Name}: setup {updated.Setup ?? "(none)"} · check {updated.Check ?? "(none)"}. New runs use them.";
+    }
+
     [RelayCommand]
     private Task SaveProjectCommands() => !CanSaveProjectCommands || SelectedProject is not { } project ? Task.CompletedTask : RunActionAsync(async () =>
     {

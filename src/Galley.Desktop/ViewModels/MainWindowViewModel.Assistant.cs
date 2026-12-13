@@ -40,6 +40,10 @@ public sealed record AssistantRequestViewModel(AssistantRequestState State)
         State.Request.Action == AssistantAction.DraftTicket && State.Request.Intent.Count > 0 ? "Intent:\n" + string.Join("\n", State.Request.Intent.Select(l => "• " + l)) : null,
         State.Request.Action == AssistantAction.SendBack && !string.IsNullOrWhiteSpace(State.Request.Note) ? "Note for the agent:\n" + State.Request.Note.Trim() : null,
         State.Request.Action == AssistantAction.SaveProjectMap && !string.IsNullOrWhiteSpace(State.Request.Body) ? "The map, as every agent of this project will get it:\n" + State.Request.Body.Trim() : null,
+        State.Request.Action == AssistantAction.SetProjectCommands
+            ? "Commands Galley will run on this machine in every new worktree of the project:\n"
+              + string.Join("\n", new[] { State.Request.Setup is { } s ? $"setup (before the agent): {s}" : null, State.Request.Check is { } c ? $"check (after the agent): {c}" : null }.Where(l => l is not null))
+            : null,
     }.Where(part => part is not null));
     public bool HasDetails => Details.Length > 0;
     public bool IsPending => State.IsPending;
@@ -223,6 +227,9 @@ public sealed partial class MainWindowViewModel
                 OnPropertyChanged(nameof(MapButtonText));
                 OnPropertyChanged(nameof(MapButtonTip));
                 return $"Saved to {ProjectMap.RelativePath}; runs and reviews started from now on get it.";
+
+            case AssistantAction.SetProjectCommands:
+                return await SetProjectCommandsAsync(Required(project), request.Setup, request.Check);
 
             case AssistantAction.StartRun:
             {
