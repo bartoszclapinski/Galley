@@ -21,8 +21,11 @@
                     <ComboBox Classes="field" ItemsSource="{Binding GitHubOwners}" SelectedItem="{Binding GitHubOwner}" MinWidth="130" Padding="8,3" IsEnabled="{Binding GitHubCreateChosen}" />
                     <TextBlock Classes="muted" Text="name" VerticalAlignment="Center" />
                     <TextBox Classes="field" Width="200" Text="{Binding GitHubRepositoryName}" IsEnabled="{Binding GitHubCreateChosen}" />
-                    <RadioButton Content="private" IsChecked="{Binding GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" Margin="8,0,0,0" />
-                    <RadioButton Content="public" IsChecked="{Binding !GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" />
+                    <!-- A panel of their own: radio buttons without a group name form one group per parent, and these two must not take Create new along. -->
+                    <StackPanel Orientation="Horizontal" Spacing="10" Margin="8,0,0,0">
+                        <RadioButton Content="private" IsChecked="{Binding GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" />
+                        <RadioButton Content="public" IsChecked="{Binding !GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" />
+                    </StackPanel>
                 </StackPanel>
             </DockPanel>
             <DockPanel>
