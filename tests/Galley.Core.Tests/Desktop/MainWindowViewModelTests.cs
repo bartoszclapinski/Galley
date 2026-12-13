@@ -62,6 +62,7 @@ public sealed class MainWindowViewModelTests : IDisposable
             // These tests have no git repositories: a run's branch stands somewhere, and it changed nothing protected,
             // unless a test says otherwise.
             ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
+            InspectFolder = _ => Task.FromException<FolderInspection>(new GitException("no repository in these tests")),
             ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
         };
         await vm.RefreshAsync();
@@ -1608,6 +1609,94 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Contains(calls, c => c.StartsWith("repo create bob/notes --public --source", StringComparison.Ordinal));
     }
 
+
+    private static async Task<string> RepositoryWithCommitAsync(string folder, string? origin = null)
+    {
+        Directory.CreateDirectory(folder);
+        await GitCli.RunAsync(folder, "init", "--quiet", "-b", "main");
+        await GitCli.RunAsync(folder, "config", "user.name", "Owner");
+        await GitCli.RunAsync(folder, "config", "user.email", "owner@example.com");
+        await GitCli.RunAsync(folder, "commit", "--quiet", "--allow-empty", "-m", "first");
+        if (origin is not null)
+        {
+            await GitCli.RunAsync(folder, "remote", "add", "origin", origin);
+        }
+
+        return folder;
+    }
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            await Task.Delay(25);
+        }
+    }
+
+    [Fact]
+    public async Task Connect_to_GitHub_is_offered_only_for_a_project_whose_repository_has_no_origin()
+    {
+        await RepositoryWithCommitAsync(Api);
+        await RepositoryWithCommitAsync(Web, origin: "https://gitlab.com/bob/web.git");
+        var gitHub = await RepositoryWithCommitAsync(Path.Combine(_dir, "hub"), origin: "https://github.com/bob/hub.git");
+        var vm = await CreateAsync(Api, Web, gitHub);
+        vm.InspectFolder = ProjectFolder.InspectAsync;
+
+        vm.SelectProjectCommand.Execute(vm.Projects.Single(p => p.Name == "api"));
+        await Until(() => vm.SelectedProjectGit is not null);
+        Assert.True(vm.CanOpenConnectGitHub);
+        Assert.Null(vm.SelectedOriginNote);
+
+        vm.SelectProjectCommand.Execute(vm.Projects.Single(p => p.Name == "web"));
+        await Until(() => vm.SelectedProjectGit is not null);
+        Assert.False(vm.CanOpenConnectGitHub);
+        Assert.Contains("not on GitHub", vm.SelectedOriginNote);
+
+        vm.SelectProjectCommand.Execute(vm.Projects.Single(p => p.Name == "hub"));
+        await Until(() => vm.SelectedProjectGit is not null);
+        Assert.False(vm.CanOpenConnectGitHub);
+        Assert.Null(vm.SelectedOriginNote);
+    }
+
+    [Fact]
+    public async Task Connect_to_GitHub_creates_the_repository_after_the_owner_says_yes_and_closes()
+    {
+        await RepositoryWithCommitAsync(Api);
+        var vm = await CreateAsync(Api);
+        vm.InspectFolder = ProjectFolder.InspectAsync;
+        var calls = new List<string>();
+        vm.GitHub = new GitHubConnect(async (cwd, args) =>
+        {
+            calls.Add(string.Join(' ', args));
+            if (args is ["repo", "create", ..])
+            {
+                await GitCli.RunAsync(cwd, "remote", "add", "origin", "https://github.com/bob/api.git"); // what gh does
+            }
+
+            return args is ["api", "user", ..] ? (0, "bob\n", "") : (0, "", "");
+        });
+
+        vm.SelectProjectCommand.Execute(vm.Projects.Single());
+        await Until(() => vm.SelectedProjectGit is not null);
+        await vm.OpenConnectGitHubCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsConnectingGitHub);
+        Assert.False(vm.CanOpenConnectGitHub);
+        Assert.Equal("api", vm.GitHubRepositoryName);
+        Assert.Equal("bob", vm.GitHubOwner);
+
+        vm.CreateOnGitHubCommand.Execute(null);
+        Assert.Contains("private repository bob/api", vm.AddProjectConfirmText);
+        Assert.DoesNotContain(calls, c => c.StartsWith("repo", StringComparison.Ordinal));
+        await vm.ConfirmAddProjectStepCommand.ExecuteAsync(null);
+
+        Assert.Contains(calls, c => c.StartsWith("repo create bob/api --private", StringComparison.Ordinal));
+        Assert.False(vm.IsConnectingGitHub);
+        Assert.Equal("bob/api", vm.SelectedProjectGit!.GitHubRepository);
+        Assert.False(vm.CanOpenConnectGitHub);
+        Assert.Contains("connected to GitHub: bob/api", vm.StatusText);
+    }
+
     [Fact]
     public async Task Add_project_makes_a_new_folder_named_after_the_project_but_not_over_an_existing_one()
     {
@@ -2211,6 +2300,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
         {
             ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
+            InspectFolder = _ => Task.FromException<FolderInspection>(new GitException("no repository in these tests")),
             ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
         };
         await vm.RefreshAsync();
@@ -2440,6 +2530,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
         {
             ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
+            InspectFolder = _ => Task.FromException<FolderInspection>(new GitException("no repository in these tests")),
             ReadChanges = _ => throw new GitException("fatal: bad revision 'origin/main...galley/r1'"),
         };
         await vm.RefreshAsync();
@@ -2479,6 +2570,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
         {
             ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
+            InspectFolder = _ => Task.FromException<FolderInspection>(new GitException("no repository in these tests")),
             ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
         };
         await vm.RefreshAsync();
@@ -2953,6 +3045,7 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
             path => Task.FromResult(_tickets.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path)) ?? []), () => _now, _launcher, _github, _opened.Add)
         {
             ReadBranchHead = _ => Task.FromResult<string?>("h3ad"), InspectCleanup = Task.FromResult,
+            InspectFolder = _ => Task.FromException<FolderInspection>(new GitException("no repository in these tests")),
             ReadChanges = _ => Task.FromResult<(string, IReadOnlyList<FileChange>)>(("main", [])),
         };
         await vm.RefreshAsync();

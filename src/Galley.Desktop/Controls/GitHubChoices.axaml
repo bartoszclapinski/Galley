@@ -1,0 +1,50 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Galley.Desktop.ViewModels"
+             x:Class="Galley.Desktop.Controls.GitHubChoices"
+             x:DataType="vm:MainWindowViewModel">
+    <!-- A repository's way to GitHub: create one, connect an existing one (or, while adding a project, not now).
+         Used by Add project and by Connect to GitHub in a project's header; the window's styles apply. -->
+    <StackPanel Spacing="10">
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Classes="link" Content="Check again" Command="{Binding RecheckGitHubCommand}" IsVisible="{Binding HasGitHubProblem}" Margin="12,0,0,0" />
+            <TextBlock DockPanel.Dock="Right" Classes="muted" Text="{Binding GitHubAccountText}" TextWrapping="Wrap" MaxWidth="520" VerticalAlignment="Center"
+                       Classes.conflict="{Binding HasGitHubProblem}" IsVisible="{Binding ShowGitHubChoices}" />
+            <TextBlock Text="{Binding NewGitHubText}" VerticalAlignment="Center" />
+        </DockPanel>
+        <StackPanel Spacing="8" IsVisible="{Binding ShowGitHubChoices}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Classes="ghost" Content="Create on GitHub" Command="{Binding CreateOnGitHubCommand}" IsEnabled="{Binding CanCreateOnGitHub}" />
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <RadioButton Content="Create new" IsChecked="{Binding GitHubCreateChosen}" MinWidth="130" />
+                    <TextBlock Classes="muted" Text="owner" VerticalAlignment="Center" />
+                    <ComboBox Classes="field" ItemsSource="{Binding GitHubOwners}" SelectedItem="{Binding GitHubOwner}" MinWidth="130" Padding="8,3" IsEnabled="{Binding GitHubCreateChosen}" />
+                    <TextBlock Classes="muted" Text="name" VerticalAlignment="Center" />
+                    <TextBox Classes="field" Width="200" Text="{Binding GitHubRepositoryName}" IsEnabled="{Binding GitHubCreateChosen}" />
+                    <RadioButton Content="private" IsChecked="{Binding GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" Margin="8,0,0,0" />
+                    <RadioButton Content="public" IsChecked="{Binding !GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" />
+                </StackPanel>
+            </DockPanel>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Classes="ghost" Content="Connect" Command="{Binding ConnectGitHubCommand}" IsEnabled="{Binding CanConnectGitHub}" />
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <RadioButton Content="Connect existing" IsChecked="{Binding GitHubConnectChosen}" MinWidth="130" />
+                    <TextBox Classes="field" Width="420" Text="{Binding GitHubUrl}" PlaceholderText="https://github.com/you/project" IsEnabled="{Binding GitHubConnectChosen}" />
+                </StackPanel>
+            </DockPanel>
+            <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsAddingProject}">
+                <RadioButton Content="Not now" IsChecked="{Binding GitHubNotNowChosen}" MinWidth="130" />
+                <TextBlock Classes="muted" Text="runs work without GitHub; pull requests need it (it can be connected later)" VerticalAlignment="Center" />
+            </StackPanel>
+        </StackPanel>
+    <Border Classes="confirm" IsVisible="{Binding IsAddProjectConfirming}">
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                <Button Classes="primary" Content="Yes, do it" Command="{Binding ConfirmAddProjectStepCommand}" />
+                <Button Classes="ghost" Content="Cancel" Command="{Binding CancelAddProjectStepCommand}" />
+            </StackPanel>
+            <TextBlock Text="{Binding AddProjectConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+        </DockPanel>
+    </Border>
+    </StackPanel>
+</UserControl>

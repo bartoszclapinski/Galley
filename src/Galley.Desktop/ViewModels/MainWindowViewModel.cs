@@ -656,6 +656,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         OnPropertyChanged(nameof(MapButtonText));
         OnPropertyChanged(nameof(MapButtonTip));
+        _ = CheckSelectedProjectGitAsync(value);
         _selectedRowKey = null;
         _ticketCollapsed = false;
         SelectedRow = value?.Rows.FirstOrDefault(r => r.IsTicket);

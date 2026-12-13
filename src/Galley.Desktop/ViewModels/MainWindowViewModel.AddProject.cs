@@ -15,8 +15,26 @@ public sealed partial class MainWindowViewModel
     /// <summary>For tests: how the GitHub CLI is reached (default: the real gh).</summary>
     public GitHubConnect GitHub { get; set; } = new();
 
+    /// <summary>For tests: how a folder is looked at (default: git).</summary>
+    public Func<string, Task<FolderInspection>> InspectFolder { get; set; } = ProjectFolder.InspectAsync;
+
     [ObservableProperty]
     public partial bool IsAddingProject { get; set; }
+
+    /// <summary>Connect to GitHub, opened from the header of a project that has no origin: the GitHub step alone.</summary>
+    [ObservableProperty]
+    public partial bool IsConnectingGitHub { get; set; }
+
+    /// <summary>The selected project's repository as last looked at (on selection); null while unknown.</summary>
+    [ObservableProperty]
+    public partial FolderInspection? SelectedProjectGit { get; set; }
+
+    public bool CanOpenConnectGitHub => SelectedProjectGit is { Git: FolderGit.Ready, Origin: null } && !IsConnectingGitHub;
+
+    /// <summary>Said once in the header: an origin elsewhere than GitHub leaves runs working but pull requests not.</summary>
+    public string? SelectedOriginNote => SelectedProjectGit is { Origin: { } origin, GitHubRepository: null }
+        ? $"origin {origin} is not on GitHub: runs work, pull requests do not"
+        : null;
 
     [ObservableProperty]
     public partial FolderInspection? NewFolder { get; set; }
@@ -129,10 +147,66 @@ public sealed partial class MainWindowViewModel
     };
 
     [RelayCommand]
+    private Task OpenConnectGitHub()
+    {
+        if (SelectedProject is not { } project || SelectedProjectGit is not { Git: FolderGit.Ready, Origin: null } git)
+        {
+            return Task.CompletedTask;
+        }
+
+        IsAddingProject = false;
+        ResetGitHubChoices();
+        NewFolder = git;
+        NewProjectName = project.Name;
+        IsConnectingGitHub = true;
+        return AddProjectStepAsync(() => Task.CompletedTask); // looks again and asks gh who the owner is
+    }
+
+    [RelayCommand]
+    private void CloseConnectGitHub()
+    {
+        IsConnectingGitHub = false;
+        AddProjectConfirmText = null;
+        _addProjectConfirmed = null;
+    }
+
+    /// <summary>Looks at the newly selected project's repository: whether Connect to GitHub is offered.</summary>
+    private async Task CheckSelectedProjectGitAsync(ProjectViewModel? project)
+    {
+        SelectedProjectGit = null;
+        IsConnectingGitHub = false;
+        if (project is not { IsRegistered: true })
+        {
+            return;
+        }
+
+        try
+        {
+            var git = await InspectFolder(project.Path);
+            if (SelectedProject == project)
+            {
+                SelectedProjectGit = git;
+            }
+        }
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            // not offered; the project's own problems are said elsewhere
+        }
+    }
+
+    [RelayCommand]
     private void OpenAddProject()
     {
+        IsConnectingGitHub = false;
+        ResetGitHubChoices();
         NewFolder = null;
         NewProjectName = "";
+        IsAddingProject = true;
+        NotifyAddProject();
+    }
+
+    private void ResetGitHubChoices()
+    {
         GitHubAccount = null;
         GitHubOwners.Clear();
         GitHubOwner = null;
@@ -144,8 +218,6 @@ public sealed partial class MainWindowViewModel
         AddProjectError = null;
         AddProjectConfirmText = null;
         _addProjectConfirmed = null;
-        IsAddingProject = true;
-        NotifyAddProject();
     }
 
     [RelayCommand]
@@ -307,6 +379,14 @@ public sealed partial class MainWindowViewModel
                 NewFolder = await ProjectFolder.InspectAsync(folder.Folder);
             }
 
+            if (IsConnectingGitHub && NewFolder is { Origin: not null } connected)
+            {
+                SelectedProjectGit = connected;
+                IsConnectingGitHub = false;
+                StatusText = $"{NewProjectName} is connected to GitHub: {connected.GitHubRepository ?? connected.Origin}.";
+                return;
+            }
+
             if (ShowGitHubChoices && GitHubAccount is null or { Account: null } && NewFolder is { } ready)
             {
                 await LoadGitHubAccountAsync(ready.Folder);
@@ -348,12 +428,30 @@ public sealed partial class MainWindowViewModel
         Core.Projects.ProjectPaths.Normalize(folder.RepositoryRoot ?? folder.Folder);
 
     partial void OnNewFolderChanged(FolderInspection? value) => NotifyAddProject();
+    partial void OnIsConnectingGitHubChanged(bool value) => OnPropertyChanged(nameof(CanOpenConnectGitHub));
+
+    partial void OnSelectedProjectGitChanged(FolderInspection? value)
+    {
+        OnPropertyChanged(nameof(CanOpenConnectGitHub));
+        OnPropertyChanged(nameof(SelectedOriginNote));
+    }
     partial void OnGitHubAccountChanged(GitHubAccount? value) => NotifyAddProject();
     partial void OnGitHubOwnerChanged(string? value) => NotifyAddProject();
     partial void OnGitHubUrlChanged(string value) => NotifyAddProject();
-    partial void OnGitHubNotNowChosenChanged(bool value) => NotifyAddProject();
-    partial void OnGitHubCreateChosenChanged(bool value) => NotifyAddProject();
-    partial void OnGitHubConnectChosenChanged(bool value) => NotifyAddProject();
+    // One of the three; the choices sit in different panels, so they are kept apart here, not by a radio group.
+    partial void OnGitHubNotNowChosenChanged(bool value) => Choose(value, () => { GitHubCreateChosen = false; GitHubConnectChosen = false; });
+    partial void OnGitHubCreateChosenChanged(bool value) => Choose(value, () => { GitHubConnectChosen = false; GitHubNotNowChosen = false; });
+    partial void OnGitHubConnectChosenChanged(bool value) => Choose(value, () => { GitHubCreateChosen = false; GitHubNotNowChosen = false; });
+
+    private void Choose(bool chosen, Action others)
+    {
+        if (chosen)
+        {
+            others();
+        }
+
+        NotifyAddProject();
+    }
     partial void OnIsAddProjectBusyChanged(bool value) => NotifyAddProject();
     partial void OnAddProjectErrorChanged(string? value) => OnPropertyChanged(nameof(HasAddProjectError));
     partial void OnAddProjectConfirmTextChanged(string? value) => NotifyAddProject();

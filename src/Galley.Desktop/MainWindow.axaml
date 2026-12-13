@@ -1147,49 +1147,8 @@
                                 </StackPanel>
 
                                 <TextBlock Grid.Row="3" Classes="caps" Text="GITHUB" VerticalAlignment="Top" Margin="0,6,0,0" />
-                                <StackPanel Grid.Row="3" Grid.Column="1" Spacing="10">
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Classes="link" Content="Check again" Command="{Binding RecheckGitHubCommand}" IsVisible="{Binding HasGitHubProblem}" Margin="12,0,0,0" />
-                                        <TextBlock DockPanel.Dock="Right" Classes="muted" Text="{Binding GitHubAccountText}" TextWrapping="Wrap" MaxWidth="520" VerticalAlignment="Center"
-                                                   Classes.conflict="{Binding HasGitHubProblem}" IsVisible="{Binding ShowGitHubChoices}" />
-                                        <TextBlock Text="{Binding NewGitHubText}" VerticalAlignment="Center" />
-                                    </DockPanel>
-                                    <StackPanel Spacing="8" IsVisible="{Binding ShowGitHubChoices}">
-                                        <DockPanel>
-                                            <Button DockPanel.Dock="Right" Classes="ghost" Content="Create on GitHub" Command="{Binding CreateOnGitHubCommand}" IsEnabled="{Binding CanCreateOnGitHub}" />
-                                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                                <RadioButton GroupName="github" Content="Create new" IsChecked="{Binding GitHubCreateChosen}" MinWidth="130" />
-                                                <TextBlock Classes="muted" Text="owner" VerticalAlignment="Center" />
-                                                <ComboBox Classes="field" ItemsSource="{Binding GitHubOwners}" SelectedItem="{Binding GitHubOwner}" MinWidth="130" Padding="8,3" IsEnabled="{Binding GitHubCreateChosen}" />
-                                                <TextBlock Classes="muted" Text="name" VerticalAlignment="Center" />
-                                                <TextBox Classes="field" Width="200" Text="{Binding GitHubRepositoryName}" IsEnabled="{Binding GitHubCreateChosen}" />
-                                                <RadioButton GroupName="visibility" Content="private" IsChecked="{Binding GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" Margin="8,0,0,0" />
-                                                <RadioButton GroupName="visibility" Content="public" IsChecked="{Binding !GitHubPrivate}" IsEnabled="{Binding GitHubCreateChosen}" />
-                                            </StackPanel>
-                                        </DockPanel>
-                                        <DockPanel>
-                                            <Button DockPanel.Dock="Right" Classes="ghost" Content="Connect" Command="{Binding ConnectGitHubCommand}" IsEnabled="{Binding CanConnectGitHub}" />
-                                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                                <RadioButton GroupName="github" Content="Connect existing" IsChecked="{Binding GitHubConnectChosen}" MinWidth="130" />
-                                                <TextBox Classes="field" Width="420" Text="{Binding GitHubUrl}" PlaceholderText="https://github.com/you/project" IsEnabled="{Binding GitHubConnectChosen}" />
-                                            </StackPanel>
-                                        </DockPanel>
-                                        <StackPanel Orientation="Horizontal" Spacing="10">
-                                            <RadioButton GroupName="github" Content="Not now" IsChecked="{Binding GitHubNotNowChosen}" MinWidth="130" />
-                                            <TextBlock Classes="muted" Text="runs work without GitHub; pull requests need it (it can be connected later)" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </StackPanel>
+                                <ctl:GitHubChoices Grid.Row="3" Grid.Column="1" />
 
-                                <Border Grid.Row="4" Grid.ColumnSpan="2" Classes="confirm" IsVisible="{Binding IsAddProjectConfirming}">
-                                    <DockPanel>
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
-                                            <Button Classes="primary" Content="Yes, do it" Command="{Binding ConfirmAddProjectStepCommand}" />
-                                            <Button Classes="ghost" Content="Cancel" Command="{Binding CancelAddProjectStepCommand}" />
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding AddProjectConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    </DockPanel>
-                                </Border>
                                 <Border Grid.Row="4" Grid.ColumnSpan="2" Classes="failed" IsVisible="{Binding HasAddProjectError}">
                                     <SelectableTextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding AddProjectError, Mode=OneWay}" /></SelectableTextBlock>
                                 </Border>
@@ -1366,6 +1325,8 @@
                                     IsVisible="{Binding HasPaused}" IsEnabled="{Binding CanResumePaused}" ToolTip.Tip="{Binding ResumePausedTip}" />
                             <Button Classes="ghost" Content="{Binding DiscardHeldText}" Command="{Binding DiscardHeldCommand}" IsVisible="{Binding HasHeld}"
                                     ToolTip.Tip="Take what waits for the budget out of the queue without starting it (paused runs stay)" />
+                            <Button Classes="ghost" Content="Connect to GitHub" Command="{Binding OpenConnectGitHubCommand}" IsVisible="{Binding CanOpenConnectGitHub}"
+                                    ToolTip.Tip="This repository has no origin: create a GitHub repository for it, or connect an existing one (asks first). Pull requests need it." />
                             <Button Classes="ghost" Content="{Binding MapButtonText}" Command="{Binding LearnProjectCommand}" ToolTip.Tip="{Binding MapButtonTip}" />
                             <Button Classes="ghost" Content="Open in editor" Command="{Binding OpenProjectInEditorCommand}"
                                     ToolTip.Tip="Open the project's folder in your editor (VS Code or Cursor, whichever is found; or &quot;editor&quot; in projects.json). A run's own files are in its worktree: open that from the ticket" />
@@ -1375,14 +1336,33 @@
                             <Button Classes="send" Content="+ New ticket" Command="{Binding NewTicketCommand}" Margin="6,0,0,0"
                                     ToolTip.Tip="Draft a ticket with the Assistant" />
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="12" ClipToBounds="True" Margin="0,0,12,0">
                             <TextBlock Text="{Binding SelectedProject.Name}" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
                             <TextBlock Classes="muted" Text="{Binding SelectedProject.Location}" VerticalAlignment="Center" />
                             <TextBlock Classes="mono small" Text="{Binding SelectedProject.HeaderStats}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                            <TextBlock Classes="muted" Text="{Binding SelectedOriginNote}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="460"
+                                       IsVisible="{Binding SelectedOriginNote, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="{Binding SelectedOriginNote}" />
                         </StackPanel>
                     </DockPanel>
                 </Border>
                 <StackPanel DockPanel.Dock="Top">
+                    <!-- Connect to GitHub: the GitHub step of Add project, for a project already here. -->
+                    <Border IsVisible="{Binding IsConnectingGitHub}" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True" Margin="18,12,18,12">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" Classes="cardHead">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Classes="link" Content="Close" Command="{Binding CloseConnectGitHubCommand}" Padding="0" />
+                                    <TextBlock Classes="caps" Text="CONNECT TO GITHUB" />
+                                </DockPanel>
+                            </Border>
+                            <StackPanel Margin="16,14" Spacing="10">
+                                <ctl:GitHubChoices />
+                                <Border Classes="failed" IsVisible="{Binding HasAddProjectError}">
+                                    <SelectableTextBlock TextWrapping="Wrap"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding AddProjectError, Mode=OneWay}" /></SelectableTextBlock>
+                                </Border>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
                     <Border Classes="confirm" IsVisible="{Binding IsConfirmingCleanup}" Margin="18,10">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
