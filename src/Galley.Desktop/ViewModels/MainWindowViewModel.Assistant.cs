@@ -159,13 +159,6 @@ public sealed partial class MainWindowViewModel
     }
 
     [RelayCommand]
-    private void NewConversation()
-    {
-        ConversationId = null;
-        RefreshAssistant();
-    }
-
-    [RelayCommand]
     private void SendToAssistant()
     {
         if (!CanSendToAssistant)
@@ -376,6 +369,7 @@ public sealed partial class MainWindowViewModel
         var key = (conversation is null ? ConversationId ?? "" : $"{conversation.Id}|{conversation.Messages.Count}|{string.Join(",", conversation.Requests.Select(r => r.IsPending))}")
             + "|" + string.Join(",", elsewhere.Select(r => r.Request.RequestId));
         OnPropertyChanged(nameof(HasManagerLog));
+        OnPropertyChanged(nameof(HasAssistantHistory));
         if (key == _assistantKey)
         {
             return;

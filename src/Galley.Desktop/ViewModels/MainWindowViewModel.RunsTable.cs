@@ -172,7 +172,8 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        IsAssistantOpen = true;
+        IsAssistantOpen = true; // first: opening the panel goes back to the latest conversation
+        NewConversation(); // a new project gets a conversation of its own, not the history of another
         AssistantInput = $"Start {project.Name}: read what is in its folder (brief, docs, designs), ask me what is unclear, "
             + "then propose a plan whose first ticket is the project's skeleton.";
     }

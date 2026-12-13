@@ -1698,6 +1698,36 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_owner_starts_a_fresh_conversation_and_goes_back_to_an_earlier_one_from_the_history()
+    {
+        _log.Add(new AssistantMessage { RunId = "chat-old", OccurredAt = _now.AddHours(-3), Role = "owner", Text = "Why did T-7 fail?\nIt looked fine." });
+        _log.Add(new AssistantMessage { RunId = "chat-old", OccurredAt = _now.AddHours(-3).AddMinutes(1), Role = "assistant", Text = "Its check failed.", Agent = "claude-code", Model = "sonnet" });
+        _log.Add(new AssistantMessage { RunId = "chat-new", OccurredAt = _now.AddHours(-1), Role = "owner", Text = "Merge PR #32 and PR #33" });
+        _log.Add(new AssistantMessage { RunId = "manager-20261120-api", OccurredAt = _now, Role = "galley", Text = "T-9 finished." });
+        var vm = await CreateAsync(Api);
+        vm.OpenConversationCommand.Execute(new ConversationItem("chat-new", "", "", false));
+        Assert.Equal("chat-new", vm.ConversationId);
+        Assert.NotEmpty(vm.AssistantMessages);
+
+        vm.LoadAssistantHistoryCommand.Execute(null);
+        Assert.Equal(["chat-new", "chat-old"], vm.AssistantHistory.Select(c => c.Id)); // newest first; the manager's wakes are in its own log
+        Assert.Equal("Why did T-7 fail? It looked fine.", vm.AssistantHistory[1].Title);
+        Assert.True(vm.AssistantHistory[0].IsCurrent);
+
+        vm.NewConversationCommand.Execute(null);
+        Assert.Null(vm.ConversationId);
+        Assert.Empty(vm.AssistantMessages); // the next message starts a new session, without the old history
+
+        vm.OpenConversationCommand.Execute(vm.AssistantHistory[1]);
+        Assert.Equal("chat-old", vm.ConversationId);
+        Assert.Equal(2, vm.AssistantMessages.Count);
+
+        vm.SelectProjectCommand.Execute(vm.Projects.Single());
+        vm.StartProjectCommand.Execute(null);
+        Assert.Null(vm.ConversationId); // Start project never continues another conversation
+    }
+
+    [Fact]
     public async Task Start_project_is_offered_for_a_project_without_tickets_and_prepares_the_Assistant()
     {
         Tickets(Web, "W-1");

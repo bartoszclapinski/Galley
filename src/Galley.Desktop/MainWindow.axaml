@@ -2451,6 +2451,25 @@
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Classes="link" Content="{Binding ManagerLogText}" Command="{Binding ToggleManagerLogCommand}" IsVisible="{Binding HasManagerLog}" VerticalAlignment="Center"
                                     ToolTip.Tip="What Galley woke the Assistant for, and what it did about it" />
+                            <Button x:Name="HistoryButton" DockPanel.Dock="Right" Classes="link" Content="History" Command="{Binding LoadAssistantHistoryCommand}" IsVisible="{Binding HasAssistantHistory}"
+                                    VerticalAlignment="Center" Margin="0,0,14,0" ToolTip.Tip="Your earlier conversations with the Assistant; pick one to go on with it">
+                                <Button.Flyout>
+                                    <Flyout Placement="BottomEdgeAlignedRight">
+                                        <ListBox x:Name="HistoryList" ItemsSource="{Binding AssistantHistory}" Width="380" MaxHeight="420" SelectionChanged="History_Picked">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:ConversationItem">
+                                                    <StackPanel Spacing="1">
+                                                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Classes="muted small" Text="{Binding When}" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button DockPanel.Dock="Right" Classes="link" Content="New" Command="{Binding NewConversationCommand}" VerticalAlignment="Center" Margin="0,0,14,0"
+                                    ToolTip.Tip="A fresh conversation: the Assistant starts without the earlier conversation's history (cheaper, and no mixed-up context)" />
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock Classes="muted small" Text="Context:" VerticalAlignment="Center" />
                                 <Border Background="#ECEEF1" CornerRadius="10" Padding="7,1">

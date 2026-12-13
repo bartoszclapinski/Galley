@@ -210,6 +210,16 @@ public partial class MainWindow : Window
         Closed += (_, _) => _timer.Stop();
     }
 
+    private void History_Picked(object? sender, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.Count > 0 && e.AddedItems[0] is ConversationItem item && DataContext is MainWindowViewModel viewModel)
+        {
+            viewModel.OpenConversationCommand.Execute(item);
+            HistoryButton.Flyout?.Hide();
+            HistoryList.SelectedItem = null;
+        }
+    }
+
     private async void ChooseNewFolder_Click(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel viewModel && await PickFolderAsync("The project's folder") is { } path)
