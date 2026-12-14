@@ -96,6 +96,26 @@ public sealed partial class MainWindowViewModel
         return StatusText = $"{summary} waits: {reason} Resume paused starts it.";
     }
 
+    /// <summary>A stopped run goes on where it stopped: the same worktree, the agent's same session, the same round.</summary>
+    private void GoOn(ProjectViewModel project, Galley.Core.Projects.ProjectConfig config, PlanItem item)
+    {
+        var run = item.LatestRun!;
+        _launcher.Start(
+            new LaunchRequest
+            {
+                TicketPath = item.SourcePath!,
+                ProjectPath = project.Path,
+                Agent = run.Agent,
+                Model = run.RequestedModel,
+                BudgetUsd = run.BudgetUsd ?? 0, // none of its own: what is left of the day, or no limit
+                Allow = config.Allow,
+                ContinueRunId = run.RunId,
+                Resume = true,
+            },
+            StartFailed(project.Path, item.TicketId));
+        MarkStarting(project.Path, item);
+    }
+
     /// <summary>Resumes everything that waits in the project. Always the owner's click: nothing resumes by itself.</summary>
     [RelayCommand]
     private async Task ResumePaused()
@@ -113,21 +133,7 @@ public sealed partial class MainWindowViewModel
         {
             foreach (var item in PausedTickets)
             {
-                var run = item.LatestRun!;
-                _launcher.Start(
-                    new LaunchRequest
-                    {
-                        TicketPath = item.SourcePath!,
-                        ProjectPath = project.Path,
-                        Agent = run.Agent,
-                        Model = run.RequestedModel,
-                        BudgetUsd = run.BudgetUsd ?? 0, // none of its own: what is left of the day, or no limit
-                        Allow = config.Allow,
-                        ContinueRunId = run.RunId,
-                        Resume = true,
-                    },
-                    StartFailed(project.Path, item.TicketId));
-                MarkStarting(project.Path, item);
+                GoOn(project, config, item);
                 resumed.Add(item.TicketId);
             }
 

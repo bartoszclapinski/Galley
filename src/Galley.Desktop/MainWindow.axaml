@@ -1520,6 +1520,10 @@
                                                         <Button IsVisible="{Binding CanStopHere}" Classes="rowAct" Content="■" VerticalAlignment="Center"
                                                                 Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).StopRowCommand}" CommandParameter="{Binding}"
                                                                 ToolTip.Tip="Stop this run. It commits what it has and ends as stopped" />
+                                                        <!-- Start, go on or start again without opening the row -->
+                                                        <Button IsVisible="{Binding CanStartHere}" Classes="rowAct" Content="{Binding StartHereText}" VerticalAlignment="Center"
+                                                                Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).StartRowCommand}" CommandParameter="{Binding}"
+                                                                ToolTip.Tip="{Binding StartHereTip}" />
                                                     </StackPanel>
                                                     <ctl:LaneGraph Grid.Column="4" Margin="0,0,12,0" Height="44" IsVisible="{Binding HasLane}"
                                                                    Start="{Binding LaneStart}" End="{Binding LaneEnd}" Live="{Binding LaneLive}"

@@ -303,6 +303,49 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Start on a failed or stopped row: a stopped run goes on where it stopped (the same worktree and session, as Resume paused does
+    /// for runs a limit stopped); any other ticket is started as its panel would start it, so the row is selected.
+    /// </summary>
+    [RelayCommand]
+    private async Task StartRow(PlanRowViewModel? row)
+    {
+        if (row is not { CanStartHere: true, Item: { } item } || SelectedProject is not { IsRegistered: true, Config: { } config } project)
+        {
+            return;
+        }
+
+        if (IsStarting(project.Path, item))
+        {
+            StatusText = $"{item.TicketId} is being started already.";
+            return;
+        }
+
+        if (row.GoesOnHere)
+        {
+            var run = item.LatestRun!;
+            // The day's budget as for Resume paused: its own amount must fit, or something of the day must be left.
+            if ((BudgetRefusal(run.BudgetUsd ?? 0) ?? (run.BudgetUsd is null && AgentNames.ReportsCost(run.Agent) ? NothingLeftToday() : null)) is { } refusal)
+            {
+                StatusText = $"{item.TicketId} does not go on: {refusal}";
+                return;
+            }
+
+            GoOn(project, config, item);
+            StatusText = $"{item.TicketId} goes on where it stopped…";
+            return;
+        }
+
+        SelectedRow = row;
+        if (StartBlockedReason is { } blocked)
+        {
+            StatusText = $"{item.TicketId} was not started: {blocked}";
+            return;
+        }
+
+        await StartRun();
+    }
+
     /// <summary>Stop on a running row, without opening it.</summary>
     [RelayCommand]
     private Task StopRow(PlanRowViewModel? row) => row is { CanStopHere: true } ? StopRowsAsync([row]) : Task.CompletedTask;

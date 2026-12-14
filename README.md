@@ -76,6 +76,7 @@ galley run .galley/tickets/T-001.md --cwd path/to/repo --model sonnet --budget 0
 - The Cursor CLI cannot be confined to a folder on Windows, so Galley watches every file operation and stops a Cursor run at the first one outside its worktree.
 - Agents cannot change their own permissions: changes to tool-settings files are put back after every run.
 - Nothing is deleted on its own. **Clean up** lists the worktrees of merged and dropped tickets and removes them after you confirm.
+- Buttons on the rows, without opening them: **■** stops a running ticket (its work is committed), **Stop all** on the RUNNING header stops every one, **▶** on a stopped ticket goes on where it stopped (the same worktree, the agent's same session, the same round), **↻** on a failed one starts it again from the base with the last run's settings.
 
 ### Review
 - After every run: the project's `check` command (e.g. `dotnet test`), then a reviewer agent on a different model with read-only tools.

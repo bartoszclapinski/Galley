@@ -79,6 +79,7 @@ public sealed class PlanRowViewModel : ObservableObject
             IsHeld = held;
             OnPropertyChanged(nameof(IsHeld));
             OnPropertyChanged(nameof(StateText));
+            OnPropertyChanged(nameof(CanStartHere));
         }
     }
 
@@ -99,6 +100,20 @@ public sealed class PlanRowViewModel : ObservableObject
 
     /// <summary>A running row whose run was not asked to stop yet: the row offers Stop without being opened.</summary>
     public bool CanStopHere => IsRunning && Item?.LatestRun is { StopRequested: false };
+
+    /// <summary>
+    /// The row offers a start without being opened: a ticket whose last run failed or was stopped, unless the day's
+    /// budget holds it. (A planned row has its own Start… button, which opens it: a first run is given its settings.)
+    /// </summary>
+    public bool CanStartHere => Item is { SourcePath: not null, State: TicketState.Failed or TicketState.Stopped or TicketState.Abandoned } && !IsHeld;
+
+    /// <summary>Its last run was stopped and its worktree is known: the row's button goes on where it stopped, it does not start over.</summary>
+    public bool GoesOnHere => Item is { State: TicketState.Stopped, LatestRun.WorktreePath: not null };
+
+    public string StartHereText => GoesOnHere ? "▶" : "↻";
+
+    public string StartHereTip => GoesOnHere ? "Go on where it stopped: the same worktree and the agent's same session, the same round"
+        : "Start again: a new run from the base, with the last run's agent, model and budget";
 
     /// <summary>The header of the RUNNING group: it offers Stop all.</summary>
     public bool IsRunningGroup => Header?.StartsWith("RUNNING", StringComparison.Ordinal) == true;

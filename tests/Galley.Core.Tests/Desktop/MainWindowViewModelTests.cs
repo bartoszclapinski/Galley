@@ -2285,6 +2285,42 @@ Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
     }
 
     [Fact]
+    public async Task A_row_starts_goes_on_or_starts_again_without_being_opened()
+    {
+        Directory.CreateDirectory(Api);
+        Tickets(Api, "T-1", "T-2", "T-3", "T-4");
+        Run("r1", Api, "T-1", outcome: null);
+        Run("r2", Api, "T-2", RunOutcome.Stopped);
+        Run("r3", Api, "T-3", RunOutcome.Failed);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        PlanRowViewModel Row(string id) => vm.SelectedProject!.Rows.Single(r => r.TicketId == id);
+
+        // What each row offers: a running one has nothing to start, a stopped one goes on, a failed one starts again.
+        Assert.False(Row("T-1").CanStartHere);
+        Assert.Equal((true, true, "▶"), (Row("T-2").CanStartHere, Row("T-2").GoesOnHere, Row("T-2").StartHereText));
+        Assert.Equal((true, false, "↻"), (Row("T-3").CanStartHere, Row("T-3").GoesOnHere, Row("T-3").StartHereText));
+        Assert.False(Row("T-4").CanStartHere); // a planned row has its own Start…, which opens it
+
+        // Stopped: the same run goes on, in its worktree and session; the row is not opened for it.
+        await vm.StartRowCommand.ExecuteAsync(Row("T-2"));
+        var goesOn = Assert.Single(_launcher.Started);
+        Assert.Equal(("r2", true), (goesOn.ContinueRunId, goesOn.Resume));
+        Assert.NotEqual("T-2", vm.SelectedRow?.TicketId);
+
+        // Asked twice: not started twice.
+        await vm.StartRowCommand.ExecuteAsync(Row("T-2"));
+        Assert.Single(_launcher.Started);
+
+        // Failed: a new run from the base.
+        await vm.StartRowCommand.ExecuteAsync(Row("T-3"));
+        await vm.StartRowCommand.ExecuteAsync(Row("T-4"));
+        Assert.Equal(2, _launcher.Started.Count);
+        Assert.Equal((null, false), (_launcher.Started[1].ContinueRunId, _launcher.Started[1].Resume));
+        Assert.Contains("T-3", _launcher.Started[1].TicketPath);
+    }
+
+    [Fact]
     public async Task Stop_asks_the_running_run_to_stop_through_the_log()
     {
         Tickets(Api, "T-1");
