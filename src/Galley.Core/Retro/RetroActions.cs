@@ -17,6 +17,7 @@ public sealed partial class RetroActions(IEventLog eventLog, string configPath)
     public async Task<string> AcceptAsync(RetroSummary retro, RetroProposal proposal, string decidedBy = "desktop")
     {
         var ticketId = proposal.Layer == ProposalLayer.Instructions ? await CreateTicketAsync(retro, proposal) : null;
+        var undo = proposal is { Layer: ProposalLayer.Settings, Setting: { Key: "model" or "agent", Op: "set" } setting } ? await UndoOfAsync(retro.ProjectPath, setting) : null;
         var outcome = proposal.Layer switch
         {
             ProposalLayer.Instructions => $"Created ticket {ticketId}",
@@ -25,8 +26,39 @@ public sealed partial class RetroActions(IEventLog eventLog, string configPath)
         };
         await eventLog.AppendAsync(new RetroDecided
         {
-            RunId = retro.RetroId, ProposalId = proposal.Id, Accepted = true, DecidedBy = decidedBy, Outcome = outcome, TicketId = ticketId,
+            RunId = retro.RetroId, ProposalId = proposal.Id, Accepted = true, DecidedBy = decidedBy, Outcome = outcome, TicketId = ticketId, Undo = undo,
         });
+        return outcome;
+    }
+
+    /// <summary>The change that takes <paramref name="change"/> back: the setting's value as it stands now, before the change.</summary>
+    private async Task<SettingChange?> UndoOfAsync(string projectPath, SettingChange change)
+    {
+        var project = (await GalleyConfig.LoadAsync(configPath)).Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, projectPath));
+        return project is null ? null : new SettingChange { Key = change.Key, Op = "set", Value = (change.Key == "model" ? project.Model : project.Agent) ?? "" };
+    }
+
+    /// <summary>
+    /// Takes an accepted change of the agent or model back, in one move. Refused when the setting was changed again
+    /// since: the value to go back to would overwrite a later decision.
+    /// </summary>
+    public async Task<string> UndoAsync(RetroSummary retro, RetroProposal proposal, string undoneBy = "desktop")
+    {
+        if (!retro.Decisions.TryGetValue(proposal.Id, out var decision) || decision.Undo is not { } undo || proposal.Setting is not { } applied || retro.Undone.Contains(proposal.Id))
+        {
+            throw new InvalidOperationException("There is nothing to take back here.");
+        }
+
+        var project = (await GalleyConfig.LoadAsync(configPath)).Projects.FirstOrDefault(p => ProjectPaths.Same(p.Path, retro.ProjectPath))
+            ?? throw new InvalidOperationException("The project is not in projects.json any more.");
+        var now = (undo.Key == "model" ? project.Model : project.Agent) ?? "";
+        if (now != applied.Value.Trim())
+        {
+            throw new InvalidOperationException($"{undo.Key} was changed again since (it is {(now.Length == 0 ? "the default" : now)} now), so it is left as it is.");
+        }
+
+        var outcome = await ApplySettingAsync(retro.ProjectPath, undo);
+        await eventLog.AppendAsync(new RetroUndone { RunId = retro.RetroId, ProposalId = proposal.Id, UndoneBy = undoneBy, Outcome = outcome });
         return outcome;
     }
 

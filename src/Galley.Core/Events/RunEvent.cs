@@ -29,6 +29,7 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(RetroStarted), "retro_started")]
 [JsonDerivedType(typeof(RetroFinished), "retro_finished")]
 [JsonDerivedType(typeof(RetroDecided), "retro_decided")]
+[JsonDerivedType(typeof(RetroUndone), "retro_undone")]
 [JsonDerivedType(typeof(EvaluationStarted), "evaluation_started")]
 [JsonDerivedType(typeof(EvaluationFinished), "evaluation_finished")]
 [JsonDerivedType(typeof(AssistantMessage), "assistant_message")]

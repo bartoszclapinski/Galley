@@ -198,6 +198,48 @@ public sealed class RetroTests
     }
 
     [Fact]
+    public async Task A_model_change_is_taken_back_in_one_move_unless_it_was_changed_again()
+    {
+        var dir = Directory.CreateTempSubdirectory("galley-retro").FullName;
+        var configPath = Path.Combine(dir, "projects.json");
+        await new GalleyConfig().WithProject(new ProjectConfig { Path = dir, Model = "claude-sonnet-5-5" }).SaveAsync(configPath);
+        var log = new ListLog();
+        var actions = new RetroActions(log, configPath);
+        var proposal = new RetroProposal
+        {
+            Id = "P2", Title = "A stronger model", Layer = ProposalLayer.Settings, Change = "", Evidence = ["r1", "r2"],
+            Setting = new SettingChange { Key = "model", Op = "set", Value = "claude-opus-5-5" },
+        };
+        async Task<string?> Model() => (await GalleyConfig.LoadAsync(configPath)).Projects.Single().Model;
+        RetroSummary Decided(params string[] undone) => Summary(dir) with
+        {
+            Decisions = log.Events.OfType<RetroDecided>().ToDictionary(d => d.ProposalId), Undone = undone.ToHashSet(),
+        };
+
+        // Accepting writes down what takes it back.
+        Assert.Equal("model = claude-opus-5-5 (was claude-sonnet-5-5)", await actions.AcceptAsync(Summary(dir), proposal, decidedBy: "galley"));
+        var undo = log.Events.OfType<RetroDecided>().Single().Undo!;
+        Assert.Equal(("model", "set", "claude-sonnet-5-5"), (undo.Key, undo.Op, undo.Value));
+
+        // One move back; a second one has nothing to take back.
+        await actions.UndoAsync(Decided(), proposal);
+        Assert.Equal("claude-sonnet-5-5", await Model());
+        Assert.Equal("P2", log.Events.OfType<RetroUndone>().Single().ProposalId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => actions.UndoAsync(Decided("P2"), proposal));
+
+        // Changed again since the retro set it: left alone.
+        var config = await GalleyConfig.LoadAsync(configPath);
+        await (config with { Projects = [config.Projects.Single() with { Model = "claude-haiku-5-5" }] }).SaveAsync(configPath);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => actions.UndoAsync(Decided(), proposal));
+        Assert.Contains("model was changed again since (it is claude-haiku-5-5 now)", refused.Message);
+        Assert.Equal("claude-haiku-5-5", await Model());
+
+        // A change that is not the agent or the model has no undo.
+        await actions.AcceptAsync(Summary(dir), proposal with { Id = "P3", Setting = new SettingChange { Key = "allow", Op = "add", Value = "Bash(git log:*)" } });
+        Assert.Null(log.Events.OfType<RetroDecided>().Single(d => d.ProposalId == "P3").Undo);
+    }
+
+    [Fact]
     public async Task A_retro_runs_read_only_with_the_schema_and_records_start_and_result()
     {
         var log = new ListLog();

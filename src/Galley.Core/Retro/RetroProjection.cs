@@ -13,6 +13,9 @@ public sealed record RetroSummary
     public RetroFinished? Finished { get; init; }
     public IReadOnlyDictionary<string, RetroDecided> Decisions { get; init; } = new Dictionary<string, RetroDecided>();
 
+    /// <summary>Proposals whose accepted change was taken back.</summary>
+    public IReadOnlySet<string> Undone { get; init; } = new HashSet<string>();
+
     public bool IsRunning => Finished is null;
 }
 
@@ -35,6 +38,9 @@ public sealed class RetroProjection
                 break;
             case RetroDecided d when _retros.TryGetValue(d.RunId, out var retro):
                 _retros[d.RunId] = retro with { Decisions = new Dictionary<string, RetroDecided>(retro.Decisions) { [d.ProposalId] = d } };
+                break;
+            case RetroUndone u when _retros.TryGetValue(u.RunId, out var retro):
+                _retros[u.RunId] = retro with { Undone = new HashSet<string>(retro.Undone) { u.ProposalId } };
                 break;
         }
     }

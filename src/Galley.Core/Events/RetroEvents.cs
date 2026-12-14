@@ -128,6 +128,20 @@ public sealed record RetroDecided : RunEvent
 
     /// <summary>The ticket created for an accepted instructions change.</summary>
     public string? TicketId { get; init; }
+
+    /// <summary>
+    /// For an accepted change of the project's agent or model: the change that takes it back (the value it had; an
+    /// empty value means it was not set). Null for everything else: nothing to undo in one move.
+    /// </summary>
+    public SettingChange? Undo { get; init; }
+}
+
+/// <summary>An accepted settings change of a retro (RunId) was taken back: the setting has the value it had before.</summary>
+public sealed record RetroUndone : RunEvent
+{
+    public required string ProposalId { get; init; }
+    public required string UndoneBy { get; init; }
+    public string? Outcome { get; init; }
 }
 
 /// <summary>

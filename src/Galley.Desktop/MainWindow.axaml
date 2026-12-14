@@ -959,6 +959,9 @@
                                     Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).RejectProposalCommand}" />
                         </Grid>
                         <TextBlock IsVisible="{Binding IsDecided}" FontWeight="SemiBold" Text="{Binding StatusText}" TextWrapping="Wrap" />
+                        <Button IsVisible="{Binding CanUndo}" Classes="decide" HorizontalContentAlignment="Center" Content="{Binding UndoLabel}" CommandParameter="{Binding}"
+                                Command="{Binding #Root.((vm:MainWindowViewModel)DataContext).UndoProposalCommand}"
+                                ToolTip.Tip="Sets the project's setting back to what it was before this change. Refused when it was changed again since" />
                     </StackPanel>
                     <StackPanel Spacing="8">
                         <TextBlock Classes="caps" Text="EVIDENCE" />

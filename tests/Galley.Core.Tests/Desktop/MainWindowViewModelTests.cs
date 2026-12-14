@@ -1329,6 +1329,18 @@ public sealed class MainWindowViewModelTests : IDisposable
         await vm.RefreshAsync();
         Assert.Single(_launcher.Retros);
         Assert.Equal(2, _log.Events.Select(e => e.Event).OfType<RetroDecided>().Count());
+
+        // The owner does not like the model the lab chose: one click on the Retro screen takes it back.
+        vm.OpenRetroCommand.Execute(null);
+        var applied = vm.RetroProposals.Single(p => p.Id == "P2");
+        Assert.Equal((true, "Undo: model back to claude-sonnet-5-5"), (applied.CanUndo, applied.UndoLabel));
+        Assert.False(vm.RetroProposals.Single(p => p.Id == "P1").CanUndo); // an instruction ticket is undone by not merging it
+        await vm.UndoProposalCommand.ExecuteAsync(applied);
+        await vm.RefreshAsync();
+        Assert.Equal("claude-sonnet-5-5", (await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single().Model);
+        var back = vm.RetroProposals.Single(p => p.Id == "P2");
+        Assert.Equal((false, true), (back.CanUndo, back.IsUndone));
+        Assert.EndsWith("· taken back", back.StatusText);
     }
 
     [Fact]

@@ -35,11 +35,18 @@ public sealed record ProposalViewModel(RetroSummary Retro, RetroProposal Proposa
     public string StatusText => Decision switch
     {
         null => "",
-        { Accepted: true, DecidedBy: "galley" } d => $"Applied by the lab review · {d.Outcome}",
-        { Accepted: true } d => $"Accepted · {d.Outcome}",
+        { Accepted: true, DecidedBy: "galley" } d => $"Applied by the lab review · {d.Outcome}{(IsUndone ? " · taken back" : "")}",
+        { Accepted: true } d => $"Accepted · {d.Outcome}{(IsUndone ? " · taken back" : "")}",
         { Note: { Length: > 0 } note } => $"Rejected · {note}",
         _ => "Rejected",
     };
+
+    public bool IsUndone => Retro.Undone.Contains(Proposal.Id);
+
+    /// <summary>An accepted change of the agent or model that was not taken back yet: Undo sets what it was before.</summary>
+    public bool CanUndo => Decision is { Accepted: true, Undo: not null } && !IsUndone;
+
+    public string UndoLabel => Decision?.Undo is { } undo ? $"Undo: {undo.Key} back to {(undo.Value.Length == 0 ? "the default" : undo.Value)}" : "";
 
     /// <summary>The expanded row's heading (prototype: CHANGE TO recipes/…).</summary>
     public string ChangeTarget => Proposal.Layer switch
@@ -278,6 +285,22 @@ public sealed partial class MainWindowViewModel
         },
         needsTicket: false);
 
+    /// <summary>Takes back a change of the agent or model a retro made (whoever accepted it): one click, no question, it only restores.</summary>
+    [RelayCommand]
+    private Task UndoProposal(ProposalViewModel? proposal) => proposal is not { CanUndo: true } || IsBusy ? Task.CompletedTask : RunActionAsync(async () =>
+    {
+        try
+        {
+            var outcome = await RetroActions.UndoAsync(proposal.Retro, proposal.Proposal);
+            _lastBacklogLoad = DateTimeOffset.MinValue; // the settings changed: read them again
+            StatusText = $"{proposal.Id} taken back: {outcome}";
+        }
+        catch (InvalidOperationException e)
+        {
+            StatusText = $"{proposal.Id} was not taken back: {e.Message}";
+        }
+    });
+
     [RelayCommand]
     private Task RejectProposal(ProposalViewModel? proposal) => proposal is null || IsBusy ? Task.CompletedTask : RunActionAsync(async () =>
     {
@@ -305,7 +328,7 @@ public sealed partial class MainWindowViewModel
             : RetroBudgetToLaunch is null ? "Budget must be an amount in USD, or 0 for no limit."
             : null; // today's budget does not block: a retro it does not cover waits
 
-        var key = latest is null ? null : $"{project.Path}|{latest.RetroId}|{latest.Finished?.OccurredAt}|{_retros.Retros.Sum(r => r.Decisions.Count)}|{running}";
+        var key = latest is null ? null : $"{project.Path}|{latest.RetroId}|{latest.Finished?.OccurredAt}|{_retros.Retros.Sum(r => r.Decisions.Count + r.Undone.Count)}|{running}";
         if (key == _retroKey)
         {
             return;
