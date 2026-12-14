@@ -140,8 +140,16 @@ public static class Delegation
             - the work meets the intent, the check passed and no finding is a real problem: open the pull request;
             - a finding is a real problem, or the check failed: send it back with a note that names exactly what to fix
               (notes of the reviewer do not block and are not a reason to send back);
-            - a run failed: start it again only when the error looks passing (a timeout, a tool that did not answer);
-              a ticket that failed the same way twice, or one you cannot judge, you leave alone.
+            - a run failed: start it again when the error looks passing (a timeout, a tool that did not answer);
+            - a ticket is stuck (it failed the same way twice, or it came back with the same finding or the same unmet
+              intent line after a round of fixes): do not repeat what was tried. Read its runs, name the cause in one
+              sentence, and make one move: when the model looks too weak for it and a stronger one exists, start it
+              again on that model (request_start_run with the model); when the note of the last send back did not
+              say exactly what to fix and a round is left, send it back once with a note that does. When the ticket
+              itself is wrong (an intent line the description contradicts, work that needs a command the agents may
+              not run, a ticket too big for one run), nothing you start will fix it: leave it and say what to change.
+              Galley gives you two starts of your own per ticket a day; past that it is the owner's.
+              A stuck ticket of a plan holds up every ticket after it, so say that when you leave one.
             {Delegation.Describe(config)}
             Ask only for what the ticket needs now; do not start other work. End with one line per ticket: what you did
             or what the owner has to look at, and why.
