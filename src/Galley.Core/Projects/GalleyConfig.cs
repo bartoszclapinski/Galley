@@ -113,6 +113,13 @@ public sealed record DelegateSettings
     /// open finding, checks passed, no conflict, no protected file changed. Anything else stays the owner's click.
     /// </summary>
     public bool Merge { get; init; }
+
+    /// <summary>
+    /// With <see cref="Merge"/>: also work that no command and no check on GitHub looked at, when its review is clean
+    /// (every intent line met, no open finding). For projects or tickets where there is nothing to run, such as
+    /// documentation or a new project before its skeleton. Off: such a merge stays the owner's click.
+    /// </summary>
+    public bool MergeUnchecked { get; init; }
 }
 
 /// <summary>

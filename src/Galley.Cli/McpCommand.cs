@@ -429,7 +429,7 @@ public sealed class GalleyTools
 
         try
         {
-            if (await Galley.Core.Review.MergeGate.RefusalAsync(item, p.Config.Protected, new Galley.Core.Git.GitHubPullRequests()) is { } refusal)
+            if (await Galley.Core.Review.MergeGate.RefusalAsync(item, p.Config.Protected, new Galley.Core.Git.GitHubPullRequests(), allowUnchecked: state.Config.Delegate.MergeUnchecked) is { } refusal)
             {
                 return $"Not requested: {item.TicketId} cannot be merged at your request now: {refusal.Reason}"
                     + (refusal.Later ? " Nothing to do about it now; it can be asked again later." : " Merging it anyway is the owner's decision: tell him what stands in the way.");

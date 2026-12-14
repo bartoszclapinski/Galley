@@ -3,6 +3,7 @@ using Galley.Core.Agents;
 using Galley.Core.Assistant;
 using Galley.Core.Events;
 using Galley.Core.Projects;
+using Galley.Core.Runs;
 using Galley.Core.Tickets;
 
 namespace Galley.Core.Tests.Assistant;
@@ -94,6 +95,29 @@ public sealed class AssistantTests
         Assert.False(Delegation.ActsAlone(some, AssistantAction.Merge));
         Assert.True(Delegation.ActsAlone(some with { Delegate = some.Delegate with { Merge = true } }, AssistantAction.Merge));
         Assert.Contains("A merge you ask for is refused, delegated or not, unless", Delegation.Describe(some));
+    }
+
+    [Fact]
+    public void Work_that_nothing_checked_is_merged_on_a_clean_review_only_when_the_owner_switched_that_on()
+    {
+        static PlanItem Reviewed(CheckFinished? check = null, IntentStatus intent = IntentStatus.Met) => new()
+        {
+            TicketId = "T-1", Title = "Docs", State = TicketState.InReview, PullRequestNumber = 5,
+            LatestRun = new RunSummary
+            {
+                RunId = "r", TicketId = "T-1", TicketTitle = "Docs", Agent = "claude-code", WorkingDirectory = "/p", StartedAt = DateTimeOffset.UtcNow, Status = RunStatus.Completed, Check = check,
+                Review = new ReviewFinished { RunId = "r", Agent = "claude-code", Model = "claude-fable-5-2", Intent = [new IntentVerdict { Line = "done", Status = intent }] },
+            },
+        };
+        var open = Galley.Core.Git.PullRequestStatus.FromJson("""{"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}""");
+
+        Assert.Contains("nothing checked this work", Galley.Core.Review.MergeGate.Refusal(Reviewed(), open, [])!.Reason);
+        Assert.Null(Galley.Core.Review.MergeGate.Refusal(Reviewed(), open, [], allowUnchecked: true));
+
+        // The switch lets nothing else through: an unmet intent line and a check that ran and failed are refused as before.
+        Assert.NotNull(Galley.Core.Review.MergeGate.Refusal(Reviewed(intent: IntentStatus.Partly), open, [], allowUnchecked: true));
+        var failed = new CheckFinished { RunId = "r", Command = "dotnet test", Passed = false, ExitCode = 1 };
+        Assert.Contains("failed", Galley.Core.Review.MergeGate.Refusal(Reviewed(failed), open, [], allowUnchecked: true)!.Reason);
     }
 
     [Fact]

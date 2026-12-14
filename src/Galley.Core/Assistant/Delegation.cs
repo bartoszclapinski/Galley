@@ -88,6 +88,9 @@ public static class Delegation
                 : $"Delegated to you (these happen at once when you ask, without the owner): {string.Join("; ", alone)}.")
             + $"\nStill waiting for his approval: {string.Join("; ", waits)}."
             + MergeRule
+            + (config.Delegate.MergeUnchecked
+                ? "\nWork that nothing could check (no check command, no checks on GitHub) is merged on a clean review alone: the owner switched that on."
+                : "\nWork that nothing checked (no check command, no checks on GitHub) is refused too: the owner merges that himself.")
             + "\nNever yours: dropping, permissions, limits.";
     }
 

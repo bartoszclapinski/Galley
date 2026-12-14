@@ -325,7 +325,7 @@ public sealed partial class MainWindowViewModel
                 var p = Required(project);
                 var item = Item();
                 // The same gate whether the owner approved the request or delegated merging: the Assistant has no "merge anyway".
-                if (await MergeGate.RefusalAsync(item, p.Config?.Protected, _pullRequests, ReadChanges) is { } refusal)
+                if (await MergeGate.RefusalAsync(item, p.Config?.Protected, _pullRequests, ReadChanges, _config.Delegate.MergeUnchecked) is { } refusal)
                 {
                     throw new InvalidOperationException($"{item.TicketId} was not merged at the Assistant's request: {refusal.Reason} You can still merge it yourself on the ticket.");
                 }

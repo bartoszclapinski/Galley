@@ -17,7 +17,11 @@ public static class MergeGate
 {
     /// <summary>Null when the merge may go ahead.</summary>
     /// <param name="protectedChanges">Changed files that are protected (<see cref="ProtectedPaths.Changed"/>).</param>
-    public static MergeRefusal? Refusal(PlanItem item, PullRequestStatus status, IReadOnlyList<string> protectedChanges)
+    /// <param name="allowUnchecked">
+    /// The owner's switch (<see cref="Projects.DelegateSettings.MergeUnchecked"/>): work that neither a command nor
+    /// GitHub checked may go in on its clean review alone. A check that ran and failed is refused all the same.
+    /// </param>
+    public static MergeRefusal? Refusal(PlanItem item, PullRequestStatus status, IReadOnlyList<string> protectedChanges, bool allowUnchecked = false)
     {
         if (item is not { State: TicketState.InReview, PullRequestNumber: { } number, LatestRun: { Status: not RunStatus.Running } run })
         {
@@ -74,7 +78,7 @@ public static class MergeGate
             return new($"a check of the pull request did not pass ({string.Join(", ", status.Checks)}).");
         }
 
-        if (run.Check is null && status.Checks.Count == 0)
+        if (run.Check is null && status.Checks.Count == 0 && !allowUnchecked)
         {
             return new("nothing checked this work: the project has no check and the pull request has none on GitHub.");
         }
@@ -98,7 +102,7 @@ public static class MergeGate
     /// <param name="readChanges">How a run's changed files are read; default: git.</param>
     public static async Task<MergeRefusal?> RefusalAsync(
         PlanItem item, IReadOnlyList<string>? projectProtected, IPullRequests pullRequests,
-        Func<RunSummary, Task<(string BaseRef, IReadOnlyList<FileChange> Files)>>? readChanges = null)
+        Func<RunSummary, Task<(string BaseRef, IReadOnlyList<FileChange> Files)>>? readChanges = null, bool allowUnchecked = false)
     {
         if (item is not { State: TicketState.InReview, PullRequestNumber: { } number, LatestRun: { RepositoryRoot: { } root, Branch: not null, BaseCommit: not null } run })
         {
@@ -112,6 +116,6 @@ public static class MergeGate
         };
         var status = await pullRequests.StatusAsync(root, number);
         var (_, files) = await readChanges(run);
-        return Refusal(item, status, ProtectedPaths.Changed(files.Select(f => f.Path), projectProtected));
+        return Refusal(item, status, ProtectedPaths.Changed(files.Select(f => f.Path), projectProtected), allowUnchecked);
     }
 }
