@@ -35,6 +35,7 @@ public sealed record ProposalViewModel(RetroSummary Retro, RetroProposal Proposa
     public string StatusText => Decision switch
     {
         null => "",
+        { Accepted: true, DecidedBy: "galley" } d => $"Applied by the lab review · {d.Outcome}",
         { Accepted: true } d => $"Accepted · {d.Outcome}",
         { Note: { Length: > 0 } note } => $"Rejected · {note}",
         _ => "Rejected",

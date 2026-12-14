@@ -88,8 +88,9 @@ public sealed partial class RetroActions(IEventLog eventLog, string configPath)
             ("allow", "set") => (project with { Allow = [value] }, $"allow = [{value}]"),
             ("setup", _) => (project with { Setup = change.Op == "remove" ? null : Text() }, $"setup = {(change.Op == "remove" ? "(none)" : value)}"),
             ("check", _) => (project with { Check = change.Op == "remove" ? null : Text() }, $"check = {(change.Op == "remove" ? "(none)" : value)}"),
-            ("model", "set") => (project with { Model = Text() }, $"model = {value}"),
-            ("agent", "set") => (project with { Agent = Text() }, $"agent = {value}"),
+            // What it was is written down with the change: that is what to set to take it back.
+            ("model", "set") => (project with { Model = Text() }, $"model = {value} (was {project.Model ?? "the default"})"),
+            ("agent", "set") => (project with { Agent = Text() }, $"agent = {value} (was {project.Agent ?? "the default"})"),
             ("review_model", "set") => (project with { ReviewModel = Text() }, $"review_model = {value}"),
             ("review_agent", "set") => (project with { ReviewAgent = Text() }, $"review_agent = {value}"),
             ("time_limit_minutes", "set") when int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) && minutes > 0

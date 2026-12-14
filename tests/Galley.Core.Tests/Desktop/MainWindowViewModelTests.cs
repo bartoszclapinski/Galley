@@ -1223,6 +1223,74 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_lab_reviews_itself_after_a_plan_and_applies_what_cannot_weaken_a_guard()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-30);
+        _log.Add(PlanFor(Api));
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5", BudgetUsd = 1m });
+        vm.SelectedProject = vm.Projects[0];
+        Tickets(Api, "T-001", "T-002", "T-003");
+        await vm.ApprovePlanCommand.ExecuteAsync(Assert.Single(vm.PendingPlans));
+        _now += TimeSpan.FromMinutes(1);
+        Merge("r1", Api, "T-001");
+        Merge("r2", Api, "T-002");
+        Merge("r3", Api, "T-003");
+        await vm.RefreshAsync();
+
+        // Off by default: a finished plan starts no retro by itself.
+        Assert.Empty(_launcher.Retros);
+
+        // Switched on: one retro for the finished plan, and not another over the same runs.
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Delegate = new DelegateSettings { Retro = true } }).SaveAsync(ConfigPath);
+        _now += TimeSpan.FromMinutes(1); // the settings file is read again with the backlog
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal(Api, Assert.Single(_launcher.Retros).ProjectPath);
+
+        // It proposes three changes. The instruction change and the model are applied; what agents may run waits.
+        _now += TimeSpan.FromMinutes(1);
+        _log.Add(new RetroStarted { RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", RunIds = ["r1", "r2", "r3"] });
+        _log.Add(new RetroFinished
+        {
+            RunId = "retro-1", OccurredAt = _now, ProjectPath = Api, Agent = "claude-code", Model = "opus",
+            Proposals =
+            [
+                new RetroProposal { Id = "P1", Title = "Say how to run the tests", Layer = ProposalLayer.Instructions, Change = "Run the tests with dotnet test.", Evidence = ["r1", "r2"] },
+                new RetroProposal { Id = "P2", Title = "A stronger model", Layer = ProposalLayer.Settings, Change = "Two tickets needed a second round.", Setting = new SettingChange { Key = "model", Op = "set", Value = "claude-opus-5-5" }, Evidence = ["r1", "r3"] },
+                new RetroProposal { Id = "P3", Title = "Let agents run git log", Layer = ProposalLayer.Settings, Change = "Refused twice.", Setting = new SettingChange { Key = "allow", Op = "add", Value = "Bash(git log:*)" }, Evidence = ["r2", "r3"] },
+            ],
+        });
+        await vm.RefreshAsync();
+        var decided = _log.Events.Select(e => e.Event).OfType<RetroDecided>().ToList();
+        Assert.Equal(["P1", "P2"], decided.Select(d => d.ProposalId));
+        Assert.All(decided, d => Assert.Equal((true, "galley"), (d.Accepted, d.DecidedBy)));
+        Assert.Equal("model = claude-opus-5-5 (was claude-sonnet-5-5)", decided[1].Outcome); // what to set to take it back
+        var project = (await GalleyConfig.LoadAsync(ConfigPath)).Projects.Single();
+        Assert.Equal("claude-opus-5-5", project.Model);
+        Assert.Empty(project.Allow);
+        Assert.True(File.Exists(Path.Combine(Api, ".galley", "tickets", "R-001.md")));
+
+        // The instruction ticket is started as soon as the backlog shows it.
+        var before = _launcher.Started.Count;
+        Tickets(Api, "T-001", "T-002", "T-003", "R-001");
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal(before + 1, _launcher.Started.Count);
+        Assert.Contains("R-001", _launcher.Started[^1].TicketPath);
+
+        // Its run is not the plan's: it calls for no further retro, and nothing is decided twice.
+        _now += TimeSpan.FromMinutes(1);
+        Run("r4", Api, "R-001", RunOutcome.Completed);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Single(_launcher.Retros);
+        Assert.Equal(2, _log.Events.Select(e => e.Event).OfType<RetroDecided>().Count());
+    }
+
+    [Fact]
     public async Task A_plan_starts_nothing_into_a_used_up_usage_limit_and_goes_on_by_itself_when_it_renews()
     {
         Directory.CreateDirectory(Api);

@@ -440,6 +440,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             RefreshGoalView();
+            if (await AdvanceLabReviewAsync())
+            {
+                await foreach (var stored in _eventLog.ReadAfterAsync(_projection.LastSequence))
+                {
+                    appended |= Apply(stored);
+                }
+            }
+
             if (await SetDuePlanCommandsAsync())
             {
                 await foreach (var stored in _eventLog.ReadAfterAsync(_projection.LastSequence))

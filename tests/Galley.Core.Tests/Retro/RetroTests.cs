@@ -53,6 +53,47 @@ public sealed class RetroTests
     }
 
     [Fact]
+    public void The_lab_review_applies_alone_only_what_cannot_weaken_a_guard()
+    {
+        RetroProposal P(ProposalLayer layer, string? key = null, string op = "set", int evidence = 2) => new()
+        {
+            Id = "P1", Title = "t", Layer = layer, Change = "c", Evidence = Enumerable.Range(1, evidence).Select(i => "r" + i).ToList(),
+            Setting = key is null ? null : new SettingChange { Key = key, Op = op, Value = "x" },
+        };
+
+        Assert.True(LabReview.AppliesAlone(P(ProposalLayer.Instructions)));
+        Assert.True(LabReview.AppliesAlone(P(ProposalLayer.Settings, "model")));
+        Assert.True(LabReview.AppliesAlone(P(ProposalLayer.Settings, "agent")));
+
+        Assert.False(LabReview.AppliesAlone(P(ProposalLayer.Instructions, evidence: 1))); // one run is not a pattern
+        Assert.False(LabReview.AppliesAlone(P(ProposalLayer.Process)));
+        foreach (var key in new[] { "allow", "budget_usd", "time_limit_minutes", "review_model", "review_agent", "setup", "check" })
+        {
+            Assert.False(LabReview.AppliesAlone(P(ProposalLayer.Settings, key)), key);
+        }
+
+        Assert.False(LabReview.AppliesAlone(P(ProposalLayer.Settings, "allow", "add")));
+    }
+
+    [Fact]
+    public void A_lab_review_is_due_when_runs_ended_since_the_last_retro_began()
+    {
+        var runs = new[] { Run("r1", "T-1", 0), Run("r2", "T-1", 30) };
+        RetroSummary Retro(int minutes, bool finished) => new()
+        {
+            RetroId = "retro-1", ProjectPath = "/p", StartedAt = T0.AddMinutes(minutes),
+            Started = new RetroStarted { RunId = "retro-1", ProjectPath = "/p", Agent = "claude-code" },
+            Finished = finished ? new RetroFinished { RunId = "retro-1", ProjectPath = "/p", Agent = "claude-code" } : null,
+        };
+
+        Assert.True(LabReview.Due(runs, null));
+        Assert.True(LabReview.Due(runs, Retro(10, finished: true)));   // r2 ended after it began
+        Assert.False(LabReview.Due(runs, Retro(10, finished: false))); // one is running
+        Assert.False(LabReview.Due(runs, Retro(40, finished: true)));  // it saw them all
+        Assert.False(LabReview.Due([Run("r3", "T-2", 50) with { Status = RunStatus.Running, FinishedAt = null }], null));
+    }
+
+    [Fact]
     public void Only_finished_runs_after_the_last_retro_are_new_material()
     {
         var runs = new[] { Run("r1", "T-1", 0), Run("r2", "T-1", 30), Run("r3", "T-2", 40) with { Status = RunStatus.Running } };

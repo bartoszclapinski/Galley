@@ -120,6 +120,12 @@ public sealed record DelegateSettings
     /// documentation or a new project before its skeleton. Off: such a merge stays the owner's click.
     /// </summary>
     public bool MergeUnchecked { get; init; }
+
+    /// <summary>
+    /// The lab reviews itself (<see cref="Galley.Core.Retro.LabReview"/>): a retro starts when a plan is finished, and
+    /// its proposals that cannot weaken a guard are applied without the owner. Each retro is a paid run.
+    /// </summary>
+    public bool Retro { get; init; }
 }
 
 /// <summary>
