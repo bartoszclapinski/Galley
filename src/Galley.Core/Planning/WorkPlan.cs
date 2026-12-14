@@ -160,9 +160,13 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
             var waitsFor = dependencies.Where(d => d.Status != PlanTicketStatus.Done).Select(d => plan.TicketIdOf(d.Key) ?? d.Key).ToList();
             // Stopped before the plan was started (a start by hand, out of order): as if it had not run. The plan starts
             // it again in its turn, on the base as it is then. A run stopped after the start stays the owner's to decide.
-            var state = item is { State: TicketState.Stopped } && (plan.Started is not { } go || item.LatestRun?.FinishedAt is not { } stopped || stopped < go.OccurredAt)
-                ? TicketState.Planned
-                : item?.State;
+            var again = item is { State: TicketState.Stopped } && (plan.Started is not { } go || item.LatestRun?.FinishedAt is not { } stopped || stopped < go.OccurredAt);
+
+            // Failed because the agent's usage limit ran out, before any pull request: the work did not fail, the
+            // limit did. The plan starts it again when the window renews (the start itself waits for that), but only
+            // a plan with a budget: without one nothing would bound the repeats (the owner's decision of 2026-12-14).
+            again |= item is { State: TicketState.Failed, PullRequestNumber: null, LatestRun.HitUsageLimit: true } && plan.Proposed.BudgetUsd > 0;
+            var state = again ? TicketState.Planned : item?.State;
             var now = state switch
             {
                 null => PlanTicketStatus.Dropped, // its file is gone and it never ran

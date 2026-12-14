@@ -122,6 +122,8 @@ All on the **Usage** screen, all optional (0 = no limit):
 - Describe a piece of work and the Assistant proposes a plan: tickets with intent, dependencies, and agent, model, review and budget for each.
 - Change it by talking or in the form, approve it once: that starts it, and Galley starts the runs, a few at a time and in the plan's order, within the plan's and the day's budget.
 - A ticket that depends on others starts when you have merged them. Merging stays your click.
+- A plan waits by itself and goes on by itself: when an agent's usage limit (the 5-hour or weekly window) is used up, nothing is started into it and the plan continues when the window renews; a ticket that failed on such a limit is started again (only in a plan with a budget); a ticket the day's budget did not cover is started on a later day.
+- On the Workflow screen, *…also work that nothing could check* lets the Assistant merge a ticket that has no check command and no checks on GitHub on a clean review alone (off by default).
 - A plan can name commands the project's agents must be allowed to run (`allow` rules such as `Bash(dotnet:*)`) and the project's setup and check. The card shows them in a yellow box; approving the plan writes them to `projects.json`.
 - A ticket that waits in a plan has no Start of its own (the plan starts it in its turn; starting by hand stays possible in the opened row, with a warning). A ticket you stopped before the plan was started is started again by the plan.
 - A plan budget of 0 (set by you, not the Assistant) means no limit for the plan.

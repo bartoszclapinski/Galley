@@ -94,6 +94,9 @@ public sealed record RunSummary
     /// <summary>A stop was requested and the run has not finished yet.</summary>
     public bool StopRequested { get; init; }
 
+    /// <summary>During the run its agent reported a usage limit as used up (<see cref="UsageLimits.IsUsedUp"/>): a failure then is the limit's, not the work's.</summary>
+    public bool HitUsageLimit { get; init; }
+
     public int Round { get; init; } = 1;
 
     /// <summary>The model Galley asked for (Model becomes what the agent reports, which may be a display name).</summary>
@@ -280,6 +283,7 @@ public sealed class RunsProjection
                     : [.. run.ToolErrors, ToolInput.FirstLine(r.Output)],
             },
             StopRequested => run with { StopRequested = run.Status == RunStatus.Running },
+            LimitsReported l => run with { HitUsageLimit = run.HitUsageLimit || l.Windows.Any(UsageLimits.IsUsedUp) },
             // The agent reports its total so far; what is new since its last report is what was spent now.
             UsageReported u => run with
             {

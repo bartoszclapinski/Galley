@@ -10,8 +10,8 @@ namespace Galley.Desktop.ViewModels;
 /// runs a limit paused while they worked (the run's budget, the day's budget, the time limit; their work is
 /// committed), and work that today's budget did not cover (a run, a round, a review, a retro, an evaluation;
 /// it is held instead of refused), whoever asked for it: he in the app, the Assistant with his approval, an
-/// approved plan, or a galley command in a terminal. Nothing goes on by itself, not even on a new day: he
-/// resumes it here.
+/// approved plan, or a galley command in a terminal. He resumes it here. One thing goes on by itself: a ticket
+/// an approved plan could not start within a day's budget is started by the plan again on a later day.
 /// </summary>
 public sealed partial class MainWindowViewModel
 {

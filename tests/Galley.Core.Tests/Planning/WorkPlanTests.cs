@@ -244,6 +244,35 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void A_ticket_that_failed_on_the_agents_usage_limit_is_started_again_but_only_in_a_plan_with_a_budget()
+    {
+        PlanItem Failed(bool limit, int? pullRequest = null) => Item("T-001", TicketState.Failed) with
+        {
+            PullRequestNumber = pullRequest, LatestRun = Run("T-001", RunStatus.Failed) with { HitUsageLimit = limit },
+        };
+        var chain = Proposal(tickets: [Ticket("a"), Ticket("b", dependsOn: ["a"])]);
+
+        Assert.Equal(["T-001"], Progress(Approved(chain), [Failed(limit: true), Item("T-002", TicketState.Planned)]).Startable(1m).Select(t => t.TicketId));
+        Assert.Equal(PlanTicketStatus.Stuck, Progress(Approved(chain), [Failed(limit: false), Item("T-002", TicketState.Planned)]).Tickets[0].Status); // the work failed
+        Assert.Equal(PlanTicketStatus.Stuck, Progress(Approved(chain), [Failed(limit: true, pullRequest: 7), Item("T-002", TicketState.Planned)]).Tickets[0].Status); // a round of work in a pull request: his
+        Assert.Equal(PlanTicketStatus.Stuck, Progress(Approved(chain with { BudgetUsd = 0 }), [Failed(limit: true), Item("T-002", TicketState.Planned)]).Tickets[0].Status); // nothing would bound the repeats
+
+        // Which window is used up, and until when.
+        var now = T0.AddHours(1);
+        LimitsReported Report(string status, double used, DateTimeOffset? resets, DateTimeOffset at) => new()
+        {
+            RunId = "r", OccurredAt = at, Agent = "claude-code", Windows = [new LimitWindow { Name = "five_hour", Utilization = used, ResetsAt = resets, Status = status }],
+        };
+        Assert.Null(UsageLimits.Now(Report("allowed", 0.6, now.AddHours(2), now), now));
+        Assert.Equal(now.AddHours(2), UsageLimits.Now(Report("rejected", 0.99, now.AddHours(2), now), now)!.RenewsAt);
+        Assert.NotNull(UsageLimits.Now(Report("allowed", 1.0, now.AddHours(2), now), now));
+        Assert.Null(UsageLimits.Now(Report("rejected", 1.0, now.AddMinutes(-1), now.AddHours(-3)), now)); // renewed since
+        Assert.NotNull(UsageLimits.Now(Report("rejected", 1.0, null, now.AddMinutes(-10)), now));
+        Assert.Null(UsageLimits.Now(Report("rejected", 1.0, null, now.AddHours(-2)), now)); // no renewal time: tried again after an hour
+        Assert.Null(UsageLimits.Now(null, now));
+    }
+
+    [Fact]
     public void A_ticket_stopped_before_the_plan_was_started_is_started_again_in_its_turn()
     {
         PlanItem Stopped(string id, int minute) => Item(id, TicketState.Stopped) with

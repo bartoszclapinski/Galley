@@ -410,6 +410,12 @@ public sealed partial class MainWindowViewModel
                 {
                     _planQueue.Add(new WorkReleased { RunId = hold.RunId, Started = false, ReleasedBy = "desktop", Outcome = "The plan does not start it any more." });
                 }
+                else if (hold.OccurredAt.ToLocalTime().Date < now.ToLocalTime().Date)
+                {
+                    // Held by a day's budget that is over: out of the queue, and the plan starts it like any ready
+                    // ticket on the next refresh, against the new day's budget (the owner's decision of 2026-12-14).
+                    _planQueue.Add(new WorkReleased { RunId = hold.RunId, Started = false, ReleasedBy = "desktop", Outcome = "A new day: the plan starts it again." });
+                }
             }
 
             if (active is not { } progress)
@@ -541,6 +547,15 @@ public sealed partial class MainWindowViewModel
 
         var config = project.Config!;
         var (agent, model, reviewAgent, review) = PlanSettings(config, ticket.Ticket);
+
+        // The agent's own usage limit is used up: nothing is started into it. Nothing is queued either; the plan
+        // looks again on every refresh and goes on by itself once the window renews.
+        if (Galley.Core.Runs.UsageLimits.Now(_projection.Limits.GetValueOrDefault(agent), now) is { } usedUp)
+        {
+            _planHeldByDay = usedUp.Text(TimeZoneInfo.Local) + " The plan goes on by itself then.";
+            return false;
+        }
+
         var budget = ticket.Ticket.BudgetUsd ?? DefaultTicketBudget(project);
         var (spent, reserved) = DailyBudget.Today(_projection.Runs, CostSummary.Other(_retros, _assistant), now, TimeZoneInfo.Local, _isHostAlive);
 

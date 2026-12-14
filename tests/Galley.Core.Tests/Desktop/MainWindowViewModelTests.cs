@@ -1156,6 +1156,29 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_plan_starts_nothing_into_a_used_up_usage_limit_and_goes_on_by_itself_when_it_renews()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow;
+        var renews = _now.AddHours(2);
+        _log.Add(new LimitsReported { RunId = "old", OccurredAt = _now, Agent = "claude-code", Windows = [new LimitWindow { Name = "five_hour", Utilization = 1, ResetsAt = renews, Status = "rejected" }] });
+        _log.Add(PlanFor(Api));
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5", BudgetUsd = 1m });
+        vm.SelectedProject = vm.Projects[0];
+        Tickets(Api, "T-001", "T-002", "T-003");
+        await vm.ApprovePlanCommand.ExecuteAsync(Assert.Single(vm.PendingPlans));
+        await vm.RefreshAsync();
+
+        Assert.Empty(_launcher.Started); // T-001 is claude-code's and comes first: nothing jumps ahead of it
+        Assert.Contains("five_hour limit is used up", vm.PlanNextText);
+        Assert.Contains("goes on by itself", vm.PlanNextText);
+
+        _now = renews.AddMinutes(1);
+        await vm.RefreshAsync();
+        Assert.Equal(2, _launcher.Started.Count);
+    }
+
+    [Fact]
     public async Task A_plan_waits_for_approval_and_for_its_start_then_its_tickets_are_started_in_order()
     {
         Directory.CreateDirectory(Api);
