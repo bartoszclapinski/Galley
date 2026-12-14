@@ -132,6 +132,27 @@ public partial class MainWindow : Window
             }
         }, RoutingStrategies.Bubble);
 
+        // The lab stopped and waits for the owner: said outside the window, where he is. The taskbar button flashes
+        // until he comes back, the title carries the line, and Windows plays its notification sound once.
+        viewModel.LabStopped += line => Dispatcher.UIThread.Post(() =>
+        {
+            Title = "● Galley · " + viewModel.LabStoppedText;
+            if (!IsActive)
+            {
+                Services.Attention.Flash(this);
+            }
+
+            Services.Attention.Sound();
+        });
+        Activated += (_, _) =>
+        {
+            if (viewModel.LabStoppedText.Length > 0)
+            {
+                viewModel.SeenLabStops();
+                Title = "Galley";
+            }
+        };
+
         // Zoom as in an editor: Ctrl and + or -, Ctrl and 0 back to 100%. The whole window scales, text and layout alike.
         void ApplyZoom() => ZoomHost.LayoutTransform = viewModel.Zoom == 1 ? null : new ScaleTransform(viewModel.Zoom, viewModel.Zoom);
         ApplyZoom();

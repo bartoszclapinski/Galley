@@ -1332,6 +1332,85 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task The_owner_is_told_once_when_a_plan_stopped_and_waits_for_him()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-40);
+        _log.Add(PlanFor(Api));
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5", BudgetUsd = 1m });
+        vm.SelectedProject = vm.Projects[0];
+        var said = new List<string>();
+        vm.LabStopped += said.Add;
+        Tickets(Api, "T-001", "T-002", "T-003");
+        await vm.ApprovePlanCommand.ExecuteAsync(Assert.Single(vm.PendingPlans));
+        await vm.RefreshAsync();
+
+        // Both first tickets ended: one waits for a decision, one failed. Nothing runs, nothing can start.
+        _now += TimeSpan.FromMinutes(1);
+        Run("r1", Api, "T-001", RunOutcome.Failed);
+        Run("r2", Api, "T-002", RunOutcome.Completed);
+        await vm.RefreshAsync();
+        _now += TimeSpan.FromMinutes(2);
+        await vm.RefreshAsync();
+        Assert.Empty(said); // the manager, or the owner at the screen, settles most stops within minutes
+
+        _now += TimeSpan.FromMinutes(4);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal("api stopped: T-002 waits for your decision; T-001 failed or stopped and is yours to decide.", Assert.Single(said));
+        Assert.Equal(said[0], vm.LabStoppedText);
+
+        // He comes back: seen. The same stop is not said again.
+        vm.SeenLabStops();
+        _now += TimeSpan.FromMinutes(10);
+        await vm.RefreshAsync();
+        Assert.Single(said);
+        Assert.Equal("", vm.LabStoppedText);
+    }
+
+    [Fact]
+    public async Task The_owner_is_told_when_a_goal_ends_on_its_budget()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-40);
+        Tickets(Api, "T-001");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        var said = new List<string>();
+        vm.LabStopped += said.Add;
+        _log.Add(new GoalSet { RunId = "goal-1", OccurredAt = _now, ProjectPath = Api, Text = "Stage 1 works.", BudgetUsd = 5m, SetBy = "desktop" });
+        await vm.RefreshAsync();
+
+        _now += TimeSpan.FromMinutes(1);
+        Run("r1", Api, "T-001", RunOutcome.Completed, cost: 6m);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+
+        Assert.Equal("api: the goal ended. Its budget is used up ($6.00 of $5.00).", Assert.Single(said));
+    }
+
+    [Fact]
+    public async Task A_stop_that_stood_when_the_app_was_opened_is_not_announced()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-40);
+        var plan = PlanFor(Api);
+        _log.Add(plan);
+        _log.Add(new WorkPlanDecided { RunId = plan.RunId, OccurredAt = _now, Approved = true, DecidedBy = "desktop", TicketIds = new Dictionary<string, string> { ["api"] = "T-001", ["ui"] = "T-002", ["docs"] = "T-003" } });
+        _log.Add(new WorkPlanStarted { RunId = plan.RunId, OccurredAt = _now, StartedBy = "desktop" });
+        Tickets(Api, "T-001", "T-002", "T-003");
+        Run("r1", Api, "T-001", RunOutcome.Failed);
+        Run("r2", Api, "T-002", RunOutcome.Failed);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5", BudgetUsd = 1m });
+        var said = new List<string>();
+        vm.LabStopped += said.Add;
+
+        _now += TimeSpan.FromMinutes(10);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Empty(said); // it is on the screen he opened
+    }
+
+    [Fact]
     public async Task A_plan_starts_nothing_into_a_used_up_usage_limit_and_goes_on_by_itself_when_it_renews()
     {
         Directory.CreateDirectory(Api);

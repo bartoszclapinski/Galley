@@ -146,6 +146,36 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void The_lab_stopped_when_nothing_runs_and_only_the_owner_can_move_it()
+    {
+        var plan = Approved(Proposal(tickets: [Ticket("a"), Ticket("b", dependsOn: ["a"])]));
+        WorkPlanProgress Of(TicketState first, WorkPlanState? p = null) => Progress(p ?? plan, [Item("T-001", first), Item("T-002", TicketState.Planned)]);
+        string? Reason(WorkPlanProgress? progress, bool goal = false, bool waits = false, bool running = false, bool manager = true, string? checking = null, string? day = null) =>
+            LabStop.Reason(progress, goal, waits, running, manager, 1m, checking is null ? new HashSet<string>() : new HashSet<string> { checking }, day);
+
+        // It works, or can go on by itself: nothing to tell.
+        Assert.Null(Reason(Of(TicketState.Running), running: true));
+        Assert.Null(Reason(Of(TicketState.Planned)));                       // ready: the plan starts it
+        Assert.Null(Reason(Of(TicketState.InReview), checking: "T-001"));   // GitHub still checks its pull request
+        Assert.Null(Reason(Of(TicketState.NeedsYou, Approved(Proposal(), started: false)))); // never left to itself
+        Assert.Null(Reason(null));
+
+        // Only the owner can move it.
+        Assert.Equal("T-001 waits for your decision", Reason(Of(TicketState.NeedsYou)));
+        Assert.Equal("T-001 failed or stopped and is yours to decide", Reason(Of(TicketState.Failed)));
+        Assert.Equal("today's budget holds the plan: Today's budget is used up", Reason(Of(TicketState.Planned), day: "Today's budget is used up."));
+        var poor = Approved(Proposal(budget: 1m, tickets: [Ticket("a"), Ticket("b", dependsOn: ["a"])]));
+        Assert.Contains("the plan's budget ($1.00) does not cover T-001", Reason(Of(TicketState.Planned, poor)));
+
+        // A goal with no plan in progress: the manager plans the next step, unless nobody can.
+        var finished = Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Done)]);
+        Assert.Null(Reason(finished, goal: true));
+        Assert.Null(Reason(finished));
+        Assert.Contains("waits for your approval", Reason(finished, goal: true, waits: true));
+        Assert.Contains("\"Assistant as manager\" is off", Reason(null, goal: true, manager: false));
+    }
+
+    [Fact]
     public void The_plans_budget_covers_what_was_spent_what_running_work_may_spend_and_the_next_run()
     {
         var plan = Approved(Proposal(budget: 5m, tickets: [Ticket("a"), Ticket("b"), Ticket("c")]));
