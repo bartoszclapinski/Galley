@@ -220,6 +220,30 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void A_plans_setup_and_check_are_due_once_the_ticket_they_wait_for_is_merged_and_only_once()
+    {
+        var proposal = Proposal(tickets: [Ticket("skeleton"), Ticket("vault", dependsOn: ["skeleton"])]) with { Setup = "dotnet restore", Check = "dotnet test", CommandsFrom = "skeleton" };
+        var plan = Approved(proposal);
+
+        Assert.False(Progress(plan, [Item("T-001", TicketState.Running), Item("T-002", TicketState.Planned)]).CommandsDue);
+        Assert.True(Progress(plan, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Planned)]).CommandsDue);
+        Assert.True(Progress(Approved(proposal with { CommandsFrom = null }), [Item("T-001", TicketState.Planned), Item("T-002", TicketState.Planned)]).CommandsDue); // they work already
+
+        // Written: never again, whatever the owner makes of them later.
+        var projection = new WorkPlanProjection();
+        projection.Apply(new StoredEvent(1, proposal));
+        projection.Apply(new StoredEvent(2, new WorkPlanDecided { RunId = proposal.RunId, OccurredAt = T0.AddMinutes(1), Approved = true, DecidedBy = "desktop", TicketIds = new Dictionary<string, string> { ["skeleton"] = "T-001", ["vault"] = "T-002" } }));
+        projection.Apply(new StoredEvent(3, new WorkPlanCommandsSet { RunId = proposal.RunId, OccurredAt = T0.AddMinutes(9), Setup = "dotnet restore", Check = "dotnet test" }));
+        Assert.False(Progress(projection.Find(proposal.RunId)!, [Item("T-001", TicketState.Done), Item("T-002", TicketState.Planned)]).CommandsDue);
+
+        // What a plan may ask for: a shell tool and a command, never everything; commands_from is one of its tickets.
+        Assert.Empty(WorkPlanRules.Problems(proposal with { Allow = ["Bash(dotnet:*)", "Bash(git rm:*)", "PowerShell(dotnet build)"] }));
+        Assert.Equal(3, WorkPlanRules.Problems(proposal with { Allow = ["Bash", "Bash(*)", "Write(**)"] }).Count);
+        Assert.Contains(WorkPlanRules.Problems(proposal with { CommandsFrom = "nope" }), p => p.Contains("not a ticket of the plan"));
+        Assert.Contains(WorkPlanRules.Problems(proposal with { Setup = null, Check = null }), p => p.Contains("neither setup nor check"));
+    }
+
+    [Fact]
     public void A_ticket_stopped_before_the_plan_was_started_is_started_again_in_its_turn()
     {
         PlanItem Stopped(string id, int minute) => Item(id, TicketState.Stopped) with

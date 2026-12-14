@@ -303,6 +303,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    /// <summary>Stop on a running row, without opening it.</summary>
+    [RelayCommand]
+    private Task StopRow(PlanRowViewModel? row) => row is { CanStopHere: true } ? StopRowsAsync([row]) : Task.CompletedTask;
+
+    /// <summary>Stop all in the RUNNING group's header: every running ticket of the project on screen.</summary>
+    [RelayCommand]
+    private Task StopAllRunning() => SelectedProject?.Rows.Where(r => r.CanStopHere).ToList() is { Count: > 0 } rows ? StopRowsAsync(rows) : Task.CompletedTask;
+
+    private async Task StopRowsAsync(IReadOnlyList<PlanRowViewModel> rows)
+    {
+        foreach (var row in rows)
+        {
+            await _eventLog.AppendAsync(new StopRequested { RunId = row.Item!.LatestRun!.RunId, RequestedBy = "desktop" });
+        }
+
+        StatusText = $"Asked {string.Join(", ", rows.Select(r => r.TicketId))} to stop…";
+        await RefreshAsync();
+    }
+
     /// <summary>Asks the selected run to stop. The process running it commits the changes and ends it as stopped.</summary>
     [RelayCommand]
     private async Task StopRun()
@@ -409,6 +428,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             RebuildPlans();
+            if (await SetDuePlanCommandsAsync())
+            {
+                await foreach (var stored in _eventLog.ReadAfterAsync(_projection.LastSequence))
+                {
+                    appended |= Apply(stored);
+                }
+
+                await ReloadBacklogAsync(); // the next ticket must start with the new setup and check
+                RebuildPlans();
+            }
+
             AdvancePlans();
             if (_planQueue.Count > 0)
             {

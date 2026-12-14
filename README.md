@@ -106,7 +106,7 @@ All on the **Usage** screen, all optional (0 = no limit):
 - Galley never touches a GitHub token: it works through your `gh` login (`gh auth login` in a terminal). Connecting refuses a repository whose history is not this folder's; nothing is force-pushed.
 - A project without a GitHub repository gets **Connect to GitHub** in its header later.
 - **Start project** (a project with no tickets and no map) asks the Assistant to read the folder (a brief, docs, designs), ask what is unclear, and plan the first stage: the skeleton first (layout, one passing test, build and test commands), then tickets that depend on it.
-- Once the skeleton is merged, the Assistant asks for the project's **setup** and **check** commands (you approve the exact commands) and **Learn project** writes the map.
+- The plan names the commands its agents need (a new project allows none, so they could not build or test), and the **setup** and **check** the skeleton will define. You approve them with the plan, on its card: the allowed commands hold at once, setup and check from the moment the skeleton is merged. Then **Learn project** writes the map.
 
 ### The Assistant
 - Talk in your own words in the **Assistant** panel (or `galley ask "…"`): what needs me, what failed and why, split this work, start T-004.
@@ -120,8 +120,10 @@ All on the **Usage** screen, all optional (0 = no limit):
 
 ### Plans
 - Describe a piece of work and the Assistant proposes a plan: tickets with intent, dependencies, and agent, model, review and budget for each.
-- Change it by talking or in the form, approve it once, then **Start plan**: Galley starts the runs, a few at a time, within the plan's and the day's budget.
+- Change it by talking or in the form, approve it once: that starts it, and Galley starts the runs, a few at a time and in the plan's order, within the plan's and the day's budget.
 - A ticket that depends on others starts when you have merged them. Merging stays your click.
+- A plan can name commands the project's agents must be allowed to run (`allow` rules such as `Bash(dotnet:*)`) and the project's setup and check. The card shows them in a yellow box; approving the plan writes them to `projects.json`.
+- A ticket that waits in a plan has no Start of its own (the plan starts it in its turn; starting by hand stays possible in the opened row, with a warning). A ticket you stopped before the plan was started is started again by the plan.
 - A plan budget of 0 (set by you, not the Assistant) means no limit for the plan.
 
 ### Agent profiles and skills

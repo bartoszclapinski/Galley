@@ -37,6 +37,7 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(WorkPlanProposed), "plan_proposed")]
 [JsonDerivedType(typeof(WorkPlanDecided), "plan_decided")]
 [JsonDerivedType(typeof(WorkPlanStarted), "plan_started")]
+[JsonDerivedType(typeof(WorkPlanCommandsSet), "plan_commands_set")]
 [JsonDerivedType(typeof(WorkPlanCancelled), "plan_cancelled")]
 [JsonDerivedType(typeof(WorkHeld), "work_held")]
 [JsonDerivedType(typeof(WorkReleased), "work_released")]

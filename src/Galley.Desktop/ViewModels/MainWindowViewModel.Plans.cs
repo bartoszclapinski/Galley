@@ -145,10 +145,28 @@ public sealed partial class PlanProposalViewModel : ObservableObject
         : decimal.TryParse(text.Trim().TrimStart('$').Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) && amount >= 0 ? amount
         : null;
 
-    public string Approving => "Approving creates these tickets and starts nothing. Runs begin when you press Start plan: Galley then starts them by itself, "
-        + "within the plan's budget and today's budget. A ticket that depends on others starts when you have merged them. Merging stays your click.";
+    public string Approving => "Approving creates these tickets and starts the plan: Galley starts the runs by itself, in the plan's order, "
+        + "within the plan's budget and today's budget. A ticket that depends on others starts when those are merged.";
 
     /// <summary>The plan with the settings as they stand now.</summary>
+    /// <summary>What approving the plan changes in the project besides its tickets: commands agents may run, setup and check. "" when nothing.</summary>
+    public string CommandsText
+    {
+        get
+        {
+            var plan = State.Proposed;
+            var when = plan.CommandsFrom is { } key ? $"once \"{plan.Tickets.FirstOrDefault(t => t.Key == key)?.Title ?? key}\" is merged" : "from now on";
+            return string.Join("\n", new[]
+            {
+                plan.Allow.Count > 0 ? "Approving also lets this project's agents run: " + string.Join(", ", plan.Allow) : null,
+                plan.Setup is { } setup ? $"Setup in every new worktree, {when}: {setup}" : null,
+                plan.Check is { } check ? $"Check after every run, {when}: {check}" : null,
+            }.Where(line => line is not null));
+        }
+    }
+
+    public bool HasCommandsText => CommandsText.Length > 0;
+
     public WorkPlanProposed Edited() => State.Proposed with
     {
         Tickets = Tickets.Select(t => t.Edited()).ToList(),
@@ -231,7 +249,11 @@ public sealed partial class MainWindowViewModel
         return card;
     }
 
-    /// <summary>Approving a plan is the one confirmation of its content: its tickets are created now. Nothing runs until <see cref="StartPlan"/>.</summary>
+    /// <summary>
+    /// Approving a plan is the one confirmation of its content and the owner's go: its tickets are created and the
+    /// plan is started, so Galley starts its runs as they become possible. (<see cref="StartPlan"/> is for a plan
+    /// approved before this was one step.)
+    /// </summary>
     [RelayCommand]
     private Task ApprovePlan(PlanProposalViewModel? proposal) =>
         proposal is null || IsBusy || _plans.Find(proposal.PlanId) is not { IsPending: true } plan // decided or replaced meanwhile, or a second click
@@ -258,9 +280,15 @@ public sealed partial class MainWindowViewModel
         }
 
         await _eventLog.AppendAsync(new WorkPlanDecided { RunId = plan.Id, Approved = true, DecidedBy = "desktop", TicketIds = ids, Tickets = approved.Tickets, BudgetUsd = approved.BudgetUsd });
+        if (approved.Allow.Count > 0)
+        {
+            await AllowCommandsAsync(project, approved.Allow); // before the first run: the first ticket may need them
+        }
+
+        await _eventLog.AppendAsync(new WorkPlanStarted { RunId = plan.Id, StartedBy = "desktop" });
         _planCards.Remove(plan.Id);
         _lastBacklogLoad = DateTimeOffset.MinValue; // the new tickets
-        StatusText = $"Plan approved: {ids.Count} ticket{(ids.Count == 1 ? "" : "s")} created ({string.Join(", ", ids.Values)}). Nothing runs until you press Start plan.";
+        StatusText = $"Plan approved: {ids.Count} ticket{(ids.Count == 1 ? "" : "s")} created ({string.Join(", ", ids.Values)}). The plan is started: Galley starts its runs in order.";
     });
 
     /// <summary>The owner's go: from now on Galley starts the plan's runs as they become possible.</summary>
@@ -308,6 +336,49 @@ public sealed partial class MainWindowViewModel
     private Task CancelPlan() => !IsBusy && SelectedProject is { } project && ProgressOf(project) is { IsActive: true } progress
         ? AskAboutPlanAsync(project, progress)
         : Task.CompletedTask;
+
+    /// <summary>The project's allow list gains the commands a plan's agents need; the owner approved them with the plan.</summary>
+    private async Task AllowCommandsAsync(ProjectViewModel project, IReadOnlyList<string> rules)
+    {
+        var config = await Galley.Core.Projects.GalleyConfig.LoadAsync(_configPath);
+        var own = config.Projects.FirstOrDefault(p => Galley.Core.Projects.ProjectPaths.Same(p.Path, project.Path))
+            ?? throw new InvalidOperationException($"{project.Name} is not in projects.json any more.");
+        var updated = own with { Allow = [.. own.Allow, .. rules.Where(r => !own.Allow.Contains(r))] };
+        await (config with { Projects = config.Projects.Select(p => p == own ? updated : p).ToList() }).SaveAsync(_configPath);
+        _lastBacklogLoad = DateTimeOffset.MinValue;
+    }
+
+    /// <summary>
+    /// Writes the setup and check an approved plan named to its project once they are due: at the approval, or when
+    /// the ticket they wait for (a new project's skeleton) is merged. Called on every refresh before the plans
+    /// advance, so the next ticket already runs with them.
+    /// </summary>
+    /// <returns>True when a project's commands changed: its settings must be read again before anything starts.</returns>
+    private async Task<bool> SetDuePlanCommandsAsync()
+    {
+        var changed = false;
+        foreach (var project in Projects.Where(p => p.IsRegistered).ToList())
+        {
+            if (ProgressOf(project) is not { CommandsDue: true } progress)
+            {
+                continue;
+            }
+
+            var plan = progress.Plan.Proposed;
+            try
+            {
+                StatusText = await SetProjectCommandsAsync(project, plan.Setup, plan.Check);
+                await _eventLog.AppendAsync(new WorkPlanCommandsSet { RunId = plan.RunId, Setup = plan.Setup, Check = plan.Check });
+                changed = true;
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                StatusText = $"The plan's setup and check could not be written for {project.Name}: {e.Message}";
+            }
+        }
+
+        return changed;
+    }
 
     /// <summary>
     /// Starts what the approved plans allow now, and refreshes what the app shows about plans. Called on every

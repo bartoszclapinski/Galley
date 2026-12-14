@@ -1115,6 +1115,47 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Approving_a_plan_allows_the_commands_it_names_and_its_setup_and_check_hold_once_their_ticket_is_merged()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        _log.Add(PlanFor(Api) with { Allow = ["Bash(dotnet:*)", "Bash(git rm:*)"], Setup = "dotnet restore", Check = "dotnet test", CommandsFrom = "api" });
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5", BudgetUsd = 1m, Allow = ["Bash(git rm:*)"] });
+        vm.SelectedProject = vm.Projects[0];
+
+        // The card says what approving changes besides the tickets; nothing is written before the click.
+        var card = Assert.Single(vm.PendingPlans);
+        Assert.Contains("Bash(dotnet:*)", card.CommandsText);
+        Assert.Contains("Check after every run, once \"Export endpoint\" is merged: dotnet test", card.CommandsText);
+        Assert.Equal(["Bash(git rm:*)"], (await GalleyConfig.LoadAsync(ConfigPath)).Projects[0].Allow);
+
+        // Approved: the commands are allowed at once (the first tickets start with them); setup and check wait for their ticket.
+        Tickets(Api, "T-001", "T-002", "T-003");
+        await vm.ApprovePlanCommand.ExecuteAsync(card);
+        await vm.RefreshAsync();
+        var saved = (await GalleyConfig.LoadAsync(ConfigPath)).Projects[0];
+        Assert.Equal(["Bash(git rm:*)", "Bash(dotnet:*)"], saved.Allow);
+        Assert.Equal((null, null), (saved.Setup, saved.Check));
+        Assert.Equal(2, _launcher.Started.Count);
+
+        // Its ticket is merged: written once, before the next ticket starts.
+        _now = DateTimeOffset.UtcNow;
+        Merge("r1", Api, "T-001");
+        await vm.RefreshAsync();
+        saved = (await GalleyConfig.LoadAsync(ConfigPath)).Projects[0];
+        Assert.Equal(("dotnet restore", "dotnet test"), (saved.Setup, saved.Check));
+        Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkPlanCommandsSet>());
+
+        // The owner changes the check afterwards: the plan does not put its own back.
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Projects = [config.Projects[0] with { Check = "dotnet test --no-restore" }] }).SaveAsync(ConfigPath);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal("dotnet test --no-restore", (await GalleyConfig.LoadAsync(ConfigPath)).Projects[0].Check);
+        Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkPlanCommandsSet>());
+    }
+
+    [Fact]
     public async Task A_plan_waits_for_approval_and_for_its_start_then_its_tickets_are_started_in_order()
     {
         Directory.CreateDirectory(Api);
@@ -1151,7 +1192,7 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Empty(_launcher.Started);
         Assert.False(vm.HasPlan);
 
-        // Approved: the tickets are written and nothing runs. Started: the two that wait for nothing start with the plan's settings.
+        // Approved: the tickets are written and the plan is started; the two that wait for nothing start with the plan's settings.
         Tickets(Api, "T-001", "T-002", "T-003"); // what the backlog will read back
         await vm.ApprovePlanCommand.ExecuteAsync(card);
 
@@ -1161,17 +1202,13 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Equal(("T-001", "T-002", "T-003"), (decided.TicketIds["api"], decided.TicketIds["ui"], decided.TicketIds["docs"]));
         Assert.Empty(vm.PendingPlans);
         await vm.RefreshAsync();
-        Assert.Empty(_launcher.Started);
-        Assert.True(vm.PlanWaitsForStart);
-        Assert.Contains("not started · Start plan starts: T-001, T-002", vm.PlanNextText);
-        Assert.Equal("plan · starts when you start the plan", vm.SelectedProject.Rows.Single(r => r.TicketId == "T-001").PlanNote);
 
         // Opened, a plan's ticket offers what the plan gave it, not the project's settings: a start by hand runs as the plan would.
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-003");
         Assert.Equal(("claude-code", "claude-opus-5-5@high", "off", "1.50", true), (vm.StartAgent, vm.StartModel, vm.StartReviewModel, vm.StartBudget, vm.HasStartBudget));
         vm.SelectedRow = null;
 
-        await vm.StartPlanCommand.ExecuteAsync(null);
+        await vm.StartPlanCommand.ExecuteAsync(null); // nothing left for it to do
         Assert.False(vm.PlanWaitsForStart);
         Assert.Single(_log.Events.Select(e => e.Event).OfType<WorkPlanStarted>());
         Assert.Equal(
@@ -1945,6 +1982,28 @@ public sealed class MainWindowViewModelTests : IDisposable
         vm.SelectedRow = vm.SelectedProject.Rows.Single(r => r.TicketId == "T-1");
         vm.StartBudget = "lots";
 Assert.Contains("Budget must be an amount in USD", vm.StartBlockedReason);
+    }
+
+    [Fact]
+    public async Task A_running_row_stops_without_being_opened_and_the_group_header_stops_all_of_them()
+    {
+        Tickets(Api, "T-1", "T-2", "T-3", "T-4");
+        Run("r1", Api, "T-1", outcome: null);
+        Run("r2", Api, "T-2", outcome: null);
+        Run("r3", Api, "T-3", outcome: null);
+        var vm = await CreateAsync(Api);
+        vm.SelectedProject = vm.Projects[0];
+        PlanRowViewModel Row(string id) => vm.SelectedProject!.Rows.Single(r => r.TicketId == id);
+        Assert.True(vm.SelectedProject.Rows.Single(r => r.IsRunningGroup).IsHeader);
+        Assert.Equal((true, false), (Row("T-1").CanStopHere, Row("T-4").CanStopHere)); // a planned ticket has nothing to stop
+
+        await vm.StopRowCommand.ExecuteAsync(Row("T-2"));
+        Assert.Equal(["r2"], _log.Events.Select(e => e.Event).OfType<StopRequested>().Select(s => s.RunId));
+        Assert.False(Row("T-2").CanStopHere); // asked already
+
+        await vm.StopAllRunningCommand.ExecuteAsync(null);
+        Assert.Equal(["r2", "r1", "r3"], _log.Events.Select(e => e.Event).OfType<StopRequested>().Select(s => s.RunId)); // not asked twice
+        Assert.DoesNotContain(vm.SelectedProject.Rows, r => r.CanStopHere);
     }
 
     [Fact]

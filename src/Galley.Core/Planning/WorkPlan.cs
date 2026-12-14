@@ -7,6 +7,12 @@ namespace Galley.Core.Planning;
 /// <summary>A plan as derived from its events.</summary>
 public sealed record WorkPlanState(WorkPlanProposed Proposed, WorkPlanDecided? Decision, WorkPlanCancelled? Cancelled, bool Superseded, WorkPlanStarted? Started = null)
 {
+    /// <summary>The plan's setup and check were written to the project (<see cref="WorkPlanCommandsSet"/>).</summary>
+    public bool CommandsSet { get; init; }
+
+    /// <summary>Approved, with a setup or check that is not in the project yet.</summary>
+    public bool CommandsWait => IsApproved && Proposed.HasCommands && !CommandsSet;
+
     public string Id => Proposed.RunId;
 
     /// <summary>Waits for the owner's decision (and was not replaced by a newer proposal).</summary>
@@ -60,6 +66,9 @@ public sealed class WorkPlanProjection
             case WorkPlanStarted started when _plans.TryGetValue(started.RunId, out var plan) && plan is { IsApproved: true, Started: null }:
                 _plans[started.RunId] = plan with { Started = started };
                 break;
+            case WorkPlanCommandsSet set when _plans.TryGetValue(set.RunId, out var plan):
+                _plans[set.RunId] = plan with { CommandsSet = true };
+                break;
             case WorkPlanCancelled cancelled when _plans.TryGetValue(cancelled.RunId, out var plan) && plan.Cancelled is null:
                 _plans[cancelled.RunId] = plan with { Cancelled = cancelled };
                 break;
@@ -112,6 +121,13 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
 
     /// <summary>Every ticket is merged or dropped (or cannot start because of a dropped one): the plan has nothing left to start.</summary>
     public bool IsFinished => Tickets.All(t => t.Status is PlanTicketStatus.Done or PlanTicketStatus.Dropped or PlanTicketStatus.Blocked);
+
+    /// <summary>
+    /// The plan's setup and check are due now: it named some, they are not written yet, and the ticket they wait
+    /// for is merged (or they wait for none).
+    /// </summary>
+    public bool CommandsDue => Plan.CommandsWait
+        && (Plan.Proposed.CommandsFrom is not { } key || Tickets.Any(t => t.Ticket.Key == key && t.Status == PlanTicketStatus.Done));
 
     /// <summary>The plan is in progress: approved, not called off, with tickets left to do (whether or not it was started yet).</summary>
     public bool IsActive => Plan.IsApproved && !IsFinished;
@@ -260,6 +276,9 @@ public static class WorkPlanRules
 {
     public const int MaxTickets = 12;
 
+    /// <summary>A shell tool and what it may run, e.g. Bash(dotnet:*): never everything, never another tool.</summary>
+    private static readonly System.Text.RegularExpressions.Regex AllowRuleShape = new(@"^(Bash|PowerShell)\((?!\*)[^()]+\)$");
+
     /// <summary>What is wrong with the proposal (one line each); empty when it can be carried out.</summary>
     /// <param name="byOwner">
     /// The plan as the owner approves it: he may leave its budget at 0, no limit (his decision of 2026-11-24). The
@@ -286,6 +305,21 @@ public static class WorkPlanRules
         if (plan.MaxParallel is < 1 or > 8)
         {
             problems.Add("runs at once must be between 1 and 8");
+        }
+
+        foreach (var rule in plan.Allow.Where(r => !AllowRuleShape.IsMatch(r)))
+        {
+            problems.Add($"allow rule '{rule}' is not a command rule: write the tool and the command it may run, e.g. Bash(dotnet:*), never a bare * and never a tool name alone");
+        }
+
+        if (plan.CommandsFrom is { } from && plan.Tickets.All(t => t.Key != from))
+        {
+            problems.Add($"commands_from names '{from}', which is not a ticket of the plan");
+        }
+
+        if (plan.CommandsFrom is not null && !plan.HasCommands)
+        {
+            problems.Add("commands_from is given but neither setup nor check");
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);

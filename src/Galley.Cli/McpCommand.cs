@@ -448,14 +448,18 @@ public sealed class GalleyTools
     }
 
     [McpServerTool(Name = "propose_plan")]
-    [Description("Propose a plan for a piece of work in one project: the tickets, which must be merged before which, and for each ticket the agent, model, review and budget. The owner approves the whole plan once (that creates the tickets) and starts it himself; Galley then starts the runs by itself (a dependent ticket only after the tickets before it are merged). A new proposal replaces one that still waits. Read the code before you plan.")]
+    [Description("Propose a plan for a piece of work in one project: the tickets, which must be merged before which, and for each ticket the agent, model, review and budget. The owner approves the whole plan once (that creates the tickets, allows the commands it names and starts it); Galley then starts the runs by itself (a dependent ticket only after the tickets before it are merged). A new proposal replaces one that still waits. Read the code before you plan.")]
     public static async Task<string> ProposePlan(
         [Description("What the owner asked for, in his words")] string goal,
         [Description("The tickets, dependencies first: a ticket may only depend on tickets listed before it")] PlanTicketInput[] tickets,
         [Description("What all runs of the plan together may spend in USD: the tickets' budgets plus about 30% for rounds of fixes")] decimal budgetUsd,
         [Description("Project name; may be omitted when there is one project")] string? project = null,
         [Description("Why this split and these agents and models, in two or three sentences")] string? rationale = null,
-        [Description("How many of the plan's runs may go on at once (default 3)")] int maxParallel = 3)
+        [Description("How many of the plan's runs may go on at once (default 3)")] int maxParallel = 3,
+        [Description("Commands the plan's agents need and the project does not allow yet (galley_overview shows its allow list), as rules like Bash(dotnet:*), Bash(git rm:*). Agents can run no command that changes anything unless a rule allows it. Only what the tickets really need; approving the plan allows them at once")] string[]? allow = null,
+        [Description("The project's setup command as this plan's work defines it (run in every new worktree before the agent, e.g. dotnet restore); omit when the project has the right one")] string? setup = null,
+        [Description("The project's check command as this plan's work defines it (run after the agent, e.g. dotnet test); omit when the project has the right one")] string? check = null,
+        [Description("Key of the ticket whose merge makes setup and check possible (a new project's skeleton): they hold for the tickets after it. Omit when they work already")] string? commandsFrom = null)
     {
         var (log, state) = await LoadAsync();
         if (state.FindProject(project) is not { } p)
@@ -478,6 +482,8 @@ public sealed class GalleyTools
             RunId = $"plan-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..4]}",
             ProjectPath = p.Config.Path, Goal = goal.Trim(), Rationale = rationale?.Trim(), BudgetUsd = budgetUsd, MaxParallel = maxParallel,
             ConversationId = ConversationId,
+            Allow = [.. (allow ?? []).Select(a => a.Trim()).Where(a => a.Length > 0 && !p.Config.Allow.Contains(a)).Distinct()],
+            Setup = Blank(setup), Check = Blank(check), CommandsFrom = Blank(commandsFrom),
             Tickets = [.. (tickets ?? []).Select(t => WithProfile(new PlanTicket
             {
                 Key = (t.Key ?? "").Trim(), Title = (t.Title ?? "").Trim(), Intent = [.. (t.Intent ?? []).Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim())],

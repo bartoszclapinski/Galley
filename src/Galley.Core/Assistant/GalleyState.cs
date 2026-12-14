@@ -163,7 +163,7 @@ public sealed class GalleyState
         foreach (var project in Projects)
         {
             var counts = project.Items.GroupBy(i => i.State).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StateName(g.Key)}");
-            text.AppendLine($"- {project.Name} ({project.Config.Path}): {string.Join(", ", counts)}{(ProjectMap.Exists(project.Config.Path) ? "" : "; no map for agents yet")}; setup: {project.Config.Setup ?? "none"}; check: {project.Config.Check ?? "none"}");
+            text.AppendLine($"- {project.Name} ({project.Config.Path}): {string.Join(", ", counts)}{(ProjectMap.Exists(project.Config.Path) ? "" : "; no map for agents yet")}; setup: {project.Config.Setup ?? "none"}; check: {project.Config.Check ?? "none"}; agents may run: {(project.Config.Allow.Count == 0 ? "no command" : string.Join(", ", project.Config.Allow))}");
             if (Plans.Pending(project.Config.Path) is { } waiting)
             {
                 text.AppendLine($"  - a plan waits for the owner's approval: \"{waiting.Proposed.Goal}\" ({waiting.Proposed.Tickets.Count} tickets)");

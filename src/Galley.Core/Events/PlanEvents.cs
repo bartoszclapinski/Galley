@@ -62,8 +62,29 @@ public sealed record WorkPlanProposed : RunEvent
 
     public IReadOnlyList<PlanTicket> Tickets { get; init; } = [];
 
+    /// <summary>
+    /// Commands the plan's agents must be allowed to run that the project does not allow yet, as permission rules
+    /// (e.g. "Bash(dotnet:*)"). Approving the plan adds them to the project's <c>allow</c> at once: the first ticket
+    /// may need them already.
+    /// </summary>
+    public IReadOnlyList<string> Allow { get; init; } = [];
+
+    /// <summary>The project's setup command as this plan's work defines it (e.g. "dotnet restore"); null = the plan says nothing about it.</summary>
+    public string? Setup { get; init; }
+
+    /// <summary>The project's check command as this plan's work defines it (e.g. "dotnet test"); null = the plan says nothing about it.</summary>
+    public string? Check { get; init; }
+
+    /// <summary>
+    /// The key of the ticket that makes <see cref="Setup"/> and <see cref="Check"/> possible (a new project's
+    /// skeleton): they are written to the project when it is merged. Null = when the plan is approved.
+    /// </summary>
+    public string? CommandsFrom { get; init; }
+
     /// <summary>The conversation with the Assistant it came from.</summary>
     public string? ConversationId { get; init; }
+
+    public bool HasCommands => Setup is not null || Check is not null;
 }
 
 /// <summary>The owner approved or rejected a plan. Approving creates its tickets; no run starts until he starts the plan (<see cref="WorkPlanStarted"/>).</summary>
@@ -89,6 +110,16 @@ public sealed record WorkPlanDecided : RunEvent
 public sealed record WorkPlanStarted : RunEvent
 {
     public required string StartedBy { get; init; }
+}
+
+/// <summary>
+/// The setup and check an approved plan named were written to the project (at the approval, or when the ticket
+/// they wait for was merged). Recorded once per plan, so what the owner changes afterwards stays as he set it.
+/// </summary>
+public sealed record WorkPlanCommandsSet : RunEvent
+{
+    public string? Setup { get; init; }
+    public string? Check { get; init; }
 }
 
 /// <summary>The owner called an approved plan off: no more of its runs start; running ones finish, its tickets stay in the backlog.</summary>

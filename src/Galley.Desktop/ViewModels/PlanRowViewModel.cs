@@ -96,6 +96,12 @@ public sealed class PlanRowViewModel : ObservableObject
     public bool IsDone => Item?.State == TicketState.Done;
     public bool IsDropped => Item?.State == TicketState.Dropped;
     public bool IsRunning => Item?.State == TicketState.Running;
+
+    /// <summary>A running row whose run was not asked to stop yet: the row offers Stop without being opened.</summary>
+    public bool CanStopHere => IsRunning && Item?.LatestRun is { StopRequested: false };
+
+    /// <summary>The header of the RUNNING group: it offers Stop all.</summary>
+    public bool IsRunningGroup => Header?.StartsWith("RUNNING", StringComparison.Ordinal) == true;
     public bool IsPlanned => Item?.State == TicketState.Planned;
     public bool IsFailed => Item?.State is TicketState.Failed;
     public bool IsStopped => Item?.State is TicketState.Stopped;
