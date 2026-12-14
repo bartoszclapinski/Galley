@@ -396,6 +396,47 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Workflow_follows_the_goal_and_the_lab_review_and_sets_the_round_limit_in_place()
+    {
+        Directory.CreateDirectory(Api);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        vm.SelectedProject = vm.Projects[0];
+        vm.ShowWorkflowCommand.Execute(null);
+        StageViewModel Stage(string id) => vm.Stages.Single(s => s.Id == id);
+        RoleCellViewModel Cell(string lane, int stage) => vm.Lanes.Single(l => l.Name == lane).Cells[stage];
+
+        // As set up: a plan waits for the owner, a retro runs when he asks, and every change is his.
+        Assert.Equal(("approves the plan", true), (Cell("You", 0).Label, Cell("You", 0).IsDecides));
+        Assert.True(Cell("Assistant", 0).IsProposes);
+        Assert.Equal("starts plan tickets", Cell("Galley", 1).Label);
+        Assert.Equal("When you ask", Stage("retro").When);
+        Assert.Equal("none", vm.AgentRoles.Single(r => r.Name == "Profile").Model);
+
+        // A goal: the manager's plans inside it need no approval, and the table says who decides now.
+        _log.Add(new GoalSet { RunId = "goal-1", OccurredAt = _now, ProjectPath = Api, Text = "Stage 1 works.", BudgetUsd = 20m, SetBy = "desktop" });
+        await vm.RefreshAsync();
+        vm.SelectStageCommand.Execute("plan");
+        Assert.Contains("This project has a goal", vm.SelectedStage!.Gate);
+        Assert.Equal(("plans inside the goal", true), (Cell("Assistant", 0).Label, Cell("Assistant", 0).IsDecides));
+
+        // The lab review switched on here: the retro stage follows it.
+        await vm.Rules.Single(r => r.Label.StartsWith("The lab reviews itself")).ToggleCommand.ExecuteAsync(null);
+        Assert.True((await GalleyConfig.LoadAsync(ConfigPath)).Delegate.Retro);
+        Assert.Equal("After each plan", Stage("retro").When);
+        Assert.Equal("starts it, applies the safe", Cell("Galley", 7).Label);
+        Assert.Equal("approves the rest", Cell("You", 7).Label);
+
+        // The round limit is set on this screen too, and the rule that quotes it follows.
+        Assert.Contains("Up to round 3", vm.Rules.Single(r => r.Label == "Assistant sends work back itself").Description);
+        var rounds = vm.RoundLimitSetting!;
+        rounds.IsOn = true;
+        rounds.Text = "5";
+        await rounds.SetCommand.ExecuteAsync(null);
+        Assert.Equal(5, (await GalleyConfig.LoadAsync(ConfigPath)).RoundLimit);
+        Assert.Contains("Up to round 5", vm.Rules.Single(r => r.Label == "Assistant sends work back itself").Description);
+    }
+
+    [Fact]
     public async Task Retro_proposals_and_assistant_requests_wait_in_needs_me_until_decided()
     {
         Directory.CreateDirectory(Api);

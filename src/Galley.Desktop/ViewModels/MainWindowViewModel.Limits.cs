@@ -32,7 +32,7 @@ public sealed partial class MainWindowViewModel
             c => c.RunBudgetUsd, (c, v) => c with { RunBudgetUsd = v }));
         LimitSettings.Add(Money("Assistant, per answer", "What one answer of the Assistant may spend. Off: no limit per answer (its cost still counts in the day's budget).",
             c => c.AssistantBudgetUsd, (c, v) => c with { AssistantBudgetUsd = v }));
-        LimitSettings.Add(Count("Rounds per ticket", "rounds", "Past this many rounds you are asked before a ticket is sent back again.",
+        LimitSettings.Add(Count(RoundLimitTitle, "rounds", "Past this many rounds you are asked before a ticket is sent back again.",
             c => c.RoundLimit, (c, v) => c with { RoundLimit = v }));
         LimitSettings.Add(Count("Time per run", "min", "How long an agent may work on one run; then it is paused with its work committed. Off: 20 minutes for agents that report no cost (Cursor), no limit for the others.",
             c => c.TimeLimitMinutes, (c, v) => c with { TimeLimitMinutes = v }));
@@ -66,6 +66,7 @@ public sealed partial class MainWindowViewModel
             OnPropertyChanged(nameof(DailyBudgetPlaceholder));
             OnPropertyChanged(nameof(RoundLimitPlaceholder));
             await RefreshAsync();
+            RefreshWorkflow(); // the rules there quote the round limit
         }
         catch (IOException e)
         {

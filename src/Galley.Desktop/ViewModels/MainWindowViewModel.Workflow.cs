@@ -86,6 +86,11 @@ public sealed partial class MainWindowViewModel
 
     public StageViewModel? SelectedStage => Stages.FirstOrDefault(s => s.Id == SelectedStageId);
 
+    /// <summary>The round limit, set here too: it is where the Assistant's own send backs end (the same setting as on the Usage screen).</summary>
+    public LimitViewModel? RoundLimitSetting => LimitSettings.FirstOrDefault(l => l.Title == RoundLimitTitle);
+
+    private const string RoundLimitTitle = "Rounds per ticket";
+
     /// <summary>Live counts for the flow's badges: running, waiting for you, retro proposals to decide.</summary>
     public int FlowRunning => SelectedProject?.Running ?? 0;
     public int FlowNeedsYou => SelectedProject?.TicketsNeedingYou ?? 0;
@@ -140,18 +145,24 @@ public sealed partial class MainWindowViewModel
 
         var c = _config.Confirm;
         var d = _config.Delegate;
+        var goal = _plans.Goal(project.Path) is not null;
         var stages = new List<StageViewModel>
         {
             Stage("plan", "Plan", "Before any work",
-                "You write or approve tickets, each with an intent: 3–6 checkable lines. The Assistant drafts tickets from your words, typed or spoken.",
+                "You write or approve tickets, each with an intent: 3–6 checkable lines. The Assistant drafts tickets from your words, or proposes a whole plan: the tickets, their order, who does each and for how much.",
                 "The intent is what every later check compares against.",
-                "Runs start only from tickets in the project's backlog.",
-                ("you", "approves the intent", RoleKind.Decides), ("assistant", "drafts tickets", RoleKind.Proposes)),
+                goal
+                    ? "This project has a goal: the manager's plans inside it are approved and started without you. A plan that asks for new commands for agents, or does not fit what is left of the goal's budget, waits for you."
+                    : "A plan starts when you approve it, and approving it allows the commands it names. With a goal for the project, approved once with a budget, the next plans need no approval.",
+                goal ? ("you", "approved the goal", RoleKind.Decides) : ("you", "approves the plan", RoleKind.Decides),
+                goal ? ("assistant", "plans inside the goal", RoleKind.Decides) : ("assistant", "drafts tickets, plans", RoleKind.Proposes)),
             Stage("assign", "Assign", "Ticket is ready",
-                "You pick the agent and model for the author and the reviewer; the project's defaults are filled in. The Assistant can suggest and ask to start.",
+                "You pick the agent and model for the author and the reviewer; the project's defaults are filled in. In a plan each ticket has them already, and Galley starts the tickets itself, in the plan's order.",
                 "You keep control over who touches what without doing the matching yourself.",
-                d.StartRun ? "A run starts on your click, or when the Assistant asks for it: you delegated starting runs." : "Every run starts on your click or your approval of the Assistant's request.",
-                ("you", "starts the run", RoleKind.Decides), d.StartRun ? ("assistant", "starts runs too", RoleKind.Decides) : ("assistant", "suggests, asks", RoleKind.Proposes)),
+                (d.StartRun ? "A run starts on your click, or when the Assistant asks for it: you delegated starting runs." : "Every run starts on your click or your approval of the Assistant's request.")
+                    + " A plan's tickets start without a click, within the plan's budget, the day's budget and the agents' usage limits.",
+                ("you", "starts the run", RoleKind.Decides), d.StartRun ? ("assistant", "starts runs too", RoleKind.Decides) : ("assistant", "suggests, asks", RoleKind.Proposes),
+                ("galley", "starts plan tickets", RoleKind.Does)),
             Stage("run", "Run", "In its own worktree",
                 "The agent plans, edits and runs allowed commands in its own git worktree and branch. Several run in parallel; Galley watches overlaps, budget and time.",
                 "Isolation means parallel runs cannot break each other or the base branch.",
@@ -179,16 +190,21 @@ public sealed partial class MainWindowViewModel
                 "Galley merges the pull request on GitHub when you click Merge. It warns which tickets will conflict, suggests the order, and updates a ticket with the base on your click.",
                 "Parallel work lands cleanly in a sensible order.",
                 d.Merge
-                    ? "You delegated merging: the Assistant merges a pull request that was reviewed with no open finding, whose checks passed and that does not conflict or touch protected files. Anything else needs your click."
+                    ? "You delegated merging: the Assistant merges a pull request that was reviewed with no open finding, whose checks passed and that does not conflict or touch protected files. "
+                        + (d.MergeUnchecked ? "Work that nothing could check is merged on a clean review alone. " : "Work that nothing checked needs your click. ") + "Anything else needs your click."
                     : "Merging needs your click, or your approval of the Assistant's request.",
                 ("you", "clicks Merge", RoleKind.Decides),
                 d.Merge ? ("assistant", "merges what is clean", RoleKind.Decides) : ("assistant", "suggests the order", RoleKind.Proposes),
                 ("galley", "merges, tests overlaps", RoleKind.Does)),
-            Stage("retro", "Retro", "When you ask",
+            Stage("retro", "Retro", d.Retro ? "After each plan" : "When you ask",
                 "A retro reads the recent runs, names a cause for each failure and proposes at most three changes to instructions, settings or process, each with evidence.",
-                "The crew improves over time, but only with your consent.",
-                "Every change needs your approval; instruction changes can be tried on earlier tickets first.",
-                ("you", "approves each", RoleKind.Decides), ("agents", "propose with evidence", RoleKind.Proposes), ("galley", "evaluates on request", RoleKind.OnlyIf)),
+                d.Retro ? "The lab improves from its own runs; what could weaken a guard still needs your consent." : "The lab improves over time, but only with your consent.",
+                d.Retro
+                    ? "The lab reviews itself: with evidence from two runs or more, an instruction change becomes a ticket that is started at once (you merge it), and the agent or model is changed. Permissions, budgets, limits, the reviewer and commands wait for you."
+                    : "Every change needs your approval; instruction changes can be tried on earlier tickets first.",
+                d.Retro ? ("you", "approves the rest", RoleKind.Decides) : ("you", "approves each", RoleKind.Decides),
+                ("agents", "propose with evidence", RoleKind.Proposes),
+                d.Retro ? ("galley", "starts it, applies the safe", RoleKind.Does) : ("galley", "evaluates on request", RoleKind.OnlyIf)),
         };
 
         Stages.Clear();
@@ -212,10 +228,11 @@ public sealed partial class MainWindowViewModel
         AgentRoles.Clear();
         AgentRoles.Add(new("Author", $"{author.Item1} · {author.Item2}", "does the tickets", config?.Allow.Count > 0 ? "may run: " + string.Join(", ", config.Allow) : "may only edit files in its worktree", "#418AD1"));
         AgentRoles.Add(new("Reviewer", $"{reviewAgent} · {reviewModel}", "reviews vs intent, read-only", "a different model than the author", "#C8942D"));
-        AgentRoles.Add(new("Setup", config?.Setup ?? "none", "prepares a new worktree", config?.Setup is null ? "set \"setup\" in projects.json (e.g. npm ci)" : "a failed setup stops the run before the agent", "#9AA0A8"));
-        AgentRoles.Add(new("Check", config?.Check ?? "none", "runs after every run", config?.Check is null ? "set \"check\" in projects.json" : "a failing check needs Merge anyway", "#9AA0A8"));
+        AgentRoles.Add(new("Profile", _config.FindProfile(config?.Profile)?.Name ?? "none", "how a ticket's first round is done", "its agent, model, budget and instruction; a run can still be given another", "#418AD1"));
+        AgentRoles.Add(new("Setup", config?.Setup ?? "none", "prepares a new worktree", config?.Setup is null ? "none set (e.g. npm ci); a plan can name it" : "a failed setup stops the run before the agent", "#9AA0A8"));
+        AgentRoles.Add(new("Check", config?.Check ?? "none", "runs after every run", config?.Check is null ? "none set: nothing checks the work but the reviewer" : "a failing check needs Merge anyway", "#9AA0A8"));
         AgentRoles.Add(new("Assistant", $"{AssistantAgent} · {(string.IsNullOrWhiteSpace(AssistantModel) ? AssistantModelPick.DefaultText : AssistantModel.Trim())}", "talks, asks for actions", "only Galley's tools; " + AssistantModeText, "#D15D4D"));
-        AgentRoles.Add(new("Retro", $"{AgentNames.ClaudeCode} · {DefaultRetroModel(AgentNames.ClaudeCode)}", "proposes changes", "read-only; you approve each change", "#418AD1"));
+        AgentRoles.Add(new("Retro", $"{AgentNames.ClaudeCode} · {DefaultRetroModel(AgentNames.ClaudeCode)}", "proposes changes", d.Retro ? "read-only; runs after each plan, and what cannot weaken a guard is applied" : "read-only; you approve each change", "#418AD1"));
 
         Rules.Clear();
         Rules.Add(new RuleViewModel("Ask before opening a pull request", "Pushing the branch and opening a PR on GitHub", c.OpenPr, false, on => SaveConfirm(x => x with { OpenPr = on })));
@@ -234,7 +251,7 @@ public sealed partial class MainWindowViewModel
         Rules.Add(new RuleViewModel("Assistant stops runs itself", "The work so far is committed", d.StopRun, false, on => SaveDelegate(x => x with { StopRun = on })));
         Rules.Add(new RuleViewModel("Always yours", "Dropping, deleting, new permissions, limits, merging despite a problem — never delegated", true, true, null));
 
-        foreach (var name in (string[])[nameof(SelectedStage), nameof(FlowRunning), nameof(FlowNeedsYou), nameof(FlowProposals)])
+        foreach (var name in (string[])[nameof(SelectedStage), nameof(FlowRunning), nameof(FlowNeedsYou), nameof(FlowProposals), nameof(RoundLimitSetting)])
         {
             OnPropertyChanged(name);
         }

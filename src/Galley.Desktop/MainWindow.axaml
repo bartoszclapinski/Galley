@@ -2416,7 +2416,13 @@
 
                         <Border Grid.Column="2" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True" VerticalAlignment="Top">
                             <StackPanel>
-                                <Border Classes="cardHead"><TextBlock Classes="caps" Text="{Binding SelectedProject.Name, StringFormat='AGENTS ON {0}'}" /></Border>
+                                <Border Classes="cardHead">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Classes="ghost" Content="Change…" Command="{Binding ShowAgentsCommand}" Padding="8,2" FontSize="11"
+                                                ToolTip.Tip="Setup, check and the profile are set on the Agents screen; the author's and the reviewer's model where a ticket is started." />
+                                        <TextBlock Classes="caps" Text="{Binding SelectedProject.Name, StringFormat='AGENTS ON {0}'}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </Border>
                                 <ItemsControl ItemsSource="{Binding AgentRoles}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:AgentRoleViewModel">
@@ -2442,6 +2448,19 @@
                         <Border Grid.Column="4" BorderBrush="#E4E6E9" BorderThickness="1" CornerRadius="8" ClipToBounds="True" VerticalAlignment="Top">
                             <StackPanel>
                                 <Border Classes="cardHead"><TextBlock Classes="caps" Text="YOUR RULES · change who decides" /></Border>
+                                <!-- the round limit: the same setting as on the Usage screen, here because the rules below quote it -->
+                                <Border BorderBrush="#EEF0F2" BorderThickness="0,0,0,1" Padding="14,9" IsVisible="{Binding RoundLimitSetting, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                    <StackPanel Spacing="4">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <CheckBox IsChecked="{Binding RoundLimitSetting.IsOn}" VerticalAlignment="Center" MinWidth="0" Padding="6,0,0,0">
+                                                <TextBlock Text="Round limit per ticket" FontWeight="SemiBold" />
+                                            </CheckBox>
+                                            <TextBox Classes="field" Width="76" Text="{Binding RoundLimitSetting.Text}" IsEnabled="{Binding RoundLimitSetting.IsOn}" PlaceholderText="{Binding RoundLimitSetting.StateText}" VerticalAlignment="Center" />
+                                            <Button Classes="ghost" Content="Set" Command="{Binding RoundLimitSetting.SetCommand}" IsEnabled="{Binding RoundLimitSetting.IsChanged}" VerticalAlignment="Center" Padding="10,4" />
+                                        </StackPanel>
+                                        <TextBlock FontSize="11" Foreground="#6B7078" TextWrapping="Wrap" Text="Past it you are asked before a ticket is sent back again, and the Assistant sends nothing back itself. None: the Assistant stops at round 3." />
+                                    </StackPanel>
+                                </Border>
                                 <ItemsControl ItemsSource="{Binding Rules}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:RuleViewModel">
