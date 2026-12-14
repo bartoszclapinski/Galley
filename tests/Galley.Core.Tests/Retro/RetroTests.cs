@@ -94,6 +94,25 @@ public sealed class RetroTests
     }
 
     [Fact]
+    public void Runs_of_different_agent_profiles_are_compared_before_the_tickets()
+    {
+        var careful = Run("r1", "T-1", 0) with { Profile = "careful", CostUsd = 2m };
+        var quick = Run("r2", "T-2", 10) with { Profile = "quick", Status = RunStatus.Failed, ToolRefusals = 2, CostUsd = 0.5m };
+        var again = Run("r3", "T-2", 20) with { Profile = "quick", Round = 2, CostUsd = 0.5m };
+        var none = new Dictionary<string, IReadOnlyList<string>>();
+
+        var text = RetroEvidence.Build([careful, quick, again], none);
+        Assert.StartsWith("## By agent profile", text);
+        Assert.Contains("- careful: 1 runs on 1 tickets; 0 failed, 0 with a failed check, 0 were a later round, 0 sent back, 0 tool calls refused; $2.00 in all, $2.00 a run", text);
+        Assert.Contains("- quick: 2 runs on 1 tickets; 1 failed, 0 with a failed check, 1 were a later round, 0 sent back, 2 tool calls refused; $1.00 in all, $0.50 a run", text);
+        Assert.Contains("profile: quick; instructions version", text);
+
+        // One way of working for all of them: nothing to compare.
+        Assert.DoesNotContain("By agent profile", RetroEvidence.Build([quick, again], none));
+        Assert.Contains("By agent profile", RetroRunner.BuildPrompt("x", null));
+    }
+
+    [Fact]
     public void Only_finished_runs_after_the_last_retro_are_new_material()
     {
         var runs = new[] { Run("r1", "T-1", 0), Run("r2", "T-1", 30), Run("r3", "T-2", 40) with { Status = RunStatus.Running } };

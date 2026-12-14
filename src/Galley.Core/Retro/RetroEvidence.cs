@@ -24,6 +24,7 @@ public static class RetroEvidence
     public static string Build(IReadOnlyList<RunSummary> runs, IReadOnlyDictionary<string, IReadOnlyList<string>> intentByTicket)
     {
         var text = new StringBuilder();
+        AppendProfiles(text, runs);
         foreach (var ticket in runs.GroupBy(r => r.TicketId))
         {
             var first = ticket.First();
@@ -48,11 +49,38 @@ public static class RetroEvidence
         return text.ToString().TrimEnd();
     }
 
+    /// <summary>
+    /// The runs side by side per agent profile, when they did not all have the same one: which way of working fails
+    /// where another does not is the first thing a retro should see, before the tickets one by one.
+    /// </summary>
+    private static void AppendProfiles(StringBuilder text, IReadOnlyList<RunSummary> runs)
+    {
+        var groups = runs.GroupBy(r => r.Profile ?? "(no profile)").OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        if (groups.Count < 2)
+        {
+            return;
+        }
+
+        text.AppendLine("## By agent profile");
+        foreach (var group in groups)
+        {
+            var list = group.ToList();
+            var costs = list.Where(r => r.CostUsd is not null).Select(r => r.CostUsd!.Value).ToList();
+            text.AppendLine(
+                $"- {group.Key}: {list.Count} runs on {list.Select(r => r.TicketId).Distinct().Count()} tickets; {list.Count(r => r.Status == RunStatus.Failed)} failed, "
+                + $"{list.Count(r => r.Check is { Passed: false })} with a failed check, {list.Count(r => r.Round > 1)} were a later round, "
+                + $"{list.Count(r => r.Decision is { Decision: TicketDecision.SentBack })} sent back, {list.Sum(r => r.ToolRefusals)} tool calls refused"
+                + (costs.Count > 0 ? FormattableString.Invariant($"; ${costs.Sum():0.00} in all, ${costs.Average():0.00} a run") : ""));
+        }
+
+        text.AppendLine();
+    }
+
     private static string Describe(RunSummary run)
     {
         var text = new StringBuilder()
             .AppendLine($"### Run {run.RunId} (round {run.Round})")
-            .AppendLine($"- Agent: {run.Agent}{(run.Model is null ? "" : $" ({run.Model})")}; instructions version: {run.InstructionsVersion ?? "none"}")
+            .AppendLine($"- Agent: {run.Agent}{(run.Model is null ? "" : $" ({run.Model})")}; profile: {run.Profile ?? "none"}; instructions version: {run.InstructionsVersion ?? "none"}")
             .AppendLine($"- Outcome: {run.Status.ToString().ToLowerInvariant()}{(run.Error is null ? "" : $" — {run.Error}")}")
             .AppendLine($"- Effort: {Duration(run)}, {run.Turns} turns, {run.ToolCalls} tool calls, {Cost(run)}")
             .AppendLine($"- Changes: {(run.Commit is null ? "none committed" : $"{run.FilesChanged} files, +{run.Insertions} -{run.Deletions}")}");

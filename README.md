@@ -148,6 +148,7 @@ All on the **Usage** screen, all optional (0 = no limit):
 - It proposes at most three changes, each backed by runs. Nothing changes until you accept.
 - An instructions change becomes a ticket that edits `.galley/instructions.md` through the usual run and review.
 - **Evaluate** repeats the runs the retro cited with the new instructions and compares them with the originals: *better*, *no clear change* or *worse*.
+- When runs had different agent profiles, the retro sees them side by side first (runs, failures, later rounds, send backs, refused tools, cost per profile) and says which profile to change; profiles stay yours to edit.
 
 ### Models
 - Model fields are lists: Claude Code's models, Cursor's from your account, the ones you used first; any id can be typed.
