@@ -10,6 +10,19 @@ public sealed class IntentReviewTests
     private static readonly IReadOnlyList<string> Intent = ["mul(a, b) returns a * b", "div by zero raises ValueError"];
 
     [Fact]
+    public void A_security_sensitive_ticket_gets_the_security_checklist_and_no_other_does()
+    {
+        var ticket = new Galley.Core.Tickets.Ticket { Id = "T-1", Title = "t", Body = "b", Intent = Intent };
+
+        var marked = IntentReview.BuildPrompt(ticket with { Security = true }, "+everything", null);
+        Assert.Contains("marked security-sensitive", marked);
+        Assert.Contains("a finding that starts with \"security:\"", marked);
+        Assert.Contains("a check that fails open", marked);
+
+        Assert.DoesNotContain("security-sensitive", IntentReview.BuildPrompt(ticket, "+everything", null));
+    }
+
+    [Fact]
     public void A_later_round_is_reviewed_against_what_was_said_before()
     {
         var ticket = new Galley.Core.Tickets.Ticket { Id = "T-1", Title = "t", Body = "b", Intent = Intent };

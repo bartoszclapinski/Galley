@@ -171,6 +171,23 @@ public static class IntentReview
             .AppendLine("  or that no code path reaches today, ideas for later. Notes never send the work back; the owner reads them and decides.")
             .AppendLine("Every finding costs another round of work, so when in doubt it is a note. Leave a list empty when there is nothing for it. Do not invent problems.");
 
+        if (ticket.Security)
+        {
+            prompt.AppendLine()
+                .AppendLine("This ticket is marked security-sensitive. After the Intent, read the change the way an attacker would and go through this list.")
+                .AppendLine("Each problem you can tie to a code path is a finding that starts with \"security:\" and says where it is and how it is used:")
+                .AppendLine("- input from outside the program (requests, uploaded or parsed files, arguments, environment, other services) that reaches SQL,")
+                .AppendLine("  a shell command, a file path, HTML, a template or a deserializer without being checked or escaped;")
+                .AppendLine("- who may do what: a missing or wrong check of identity or permission, one user's data reachable by another, a check done")
+                .AppendLine("  only in the user interface;")
+                .AppendLine("- secrets: keys, tokens or passwords in the code, the repository, logs or error messages;")
+                .AppendLine("- cryptography or randomness made by hand or weak for its purpose, secrets compared in a way that leaks timing;")
+                .AppendLine("- a check that fails open: it throws or times out and the request goes through;")
+                .AppendLine("- new dependencies, downloads, or code fetched and run from the network.")
+                .AppendLine("Say in one note which points of the list you checked and found fine, so the owner sees it was done. A risk you cannot")
+                .AppendLine("tie to a code path stays a note.");
+        }
+
         return prompt.ToString().TrimEnd();
     }
 

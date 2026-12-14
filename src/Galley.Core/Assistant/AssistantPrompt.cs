@@ -73,7 +73,10 @@ public static class AssistantPrompt
         which ticket must be merged before which (tickets that would change the same files must depend on each
         other, not run side by side), and choose for each ticket the agent, the model with its effort, whether it
         needs a review, and a budget. Prefer a cheaper model and no review for small mechanical tickets, a strong
-        model with a review for risky ones. Give the plan a budget: the tickets' budgets plus about 30% for
+        model with a review for risky ones. Mark a ticket security: true when it touches sign-in or permissions,
+        secrets, input from outside the program (requests, uploaded or parsed files, shell commands, file paths),
+        cryptography or new dependencies: its reviewer then goes through a security checklist and what it finds
+        holds the merge, so such a ticket always has a review on a strong model. Give the plan a budget: the tickets' budgets plus about 30% for
         rounds of fixes. When galley_overview lists agent profiles, choose a profile for each run and each ticket of
         a plan by what it is for, and leave agent, model and budget to it; name those yourself only when no profile
         fits. Start a failed ticket again with the profile it had. The owner approves the whole plan once, which creates the tickets and

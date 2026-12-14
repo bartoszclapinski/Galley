@@ -8,7 +8,7 @@ namespace Galley.Core.Tickets;
 public static partial class TicketWriter
 {
     /// <summary>Writes the ticket and returns its id; without an id the next free T-nnn is used.</summary>
-    public static async Task<string> WriteAsync(string projectPath, string title, IReadOnlyList<string> intent, string? body, string? id = null)
+    public static async Task<string> WriteAsync(string projectPath, string title, IReadOnlyList<string> intent, string? body, string? id = null, bool security = false)
     {
         var directory = TicketStore.Directory(projectPath);
         Directory.CreateDirectory(directory);
@@ -18,7 +18,7 @@ public static partial class TicketWriter
             throw new InvalidOperationException($"'{id}' is not a usable ticket id (letters, digits and dashes, e.g. T-012).");
         }
 
-        return await CreateAsync(directory, given ? id!.Trim() : null, "T", chosen => Text(chosen, title, intent, body));
+        return await CreateAsync(directory, given ? id!.Trim() : null, "T", chosen => Text(chosen, title, intent, body, security));
     }
 
     /// <summary>
@@ -55,14 +55,18 @@ public static partial class TicketWriter
     public static string OneLine(string title) =>
         string.Join(' ', title.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Trim().Replace("\"", "'");
 
-    private static string Text(string id, string title, IReadOnlyList<string> intent, string? body)
+    private static string Text(string id, string title, IReadOnlyList<string> intent, string? body, bool security)
     {
         var text = new StringBuilder()
             .AppendLine("---")
             .AppendLine($"id: {id}")
-            .AppendLine($"title: \"{OneLine(title)}\"")
-            .AppendLine("---")
-            .AppendLine();
+            .AppendLine($"title: \"{OneLine(title)}\"");
+        if (security)
+        {
+            text.AppendLine("security: true");
+        }
+
+        text.AppendLine("---").AppendLine();
         if (!string.IsNullOrWhiteSpace(body))
         {
             text.AppendLine(body.Trim()).AppendLine();

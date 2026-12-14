@@ -37,6 +37,9 @@ public sealed record PlanTicket
 
     /// <summary>The name the owner gave the ticket's branch; null = named by the project's pattern.</summary>
     public string? Branch { get; init; }
+
+    /// <summary>The ticket is security-sensitive: written into its file, where the reviewer's checklist comes from.</summary>
+    public bool Security { get; init; }
 }
 
 /// <summary>

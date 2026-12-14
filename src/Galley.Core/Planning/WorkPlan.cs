@@ -366,6 +366,11 @@ public static class WorkPlanRules
                 problems.Add($"ticket '{ticket.Key}' has a budget that is not positive");
             }
 
+            if (ticket.Security && string.Equals(ticket.Review, Review.IntentReview.Off, StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add($"ticket '{ticket.Key}' is security-sensitive and has its review off: the security checklist is the reviewer's, so give it a reviewer");
+            }
+
             if (ticket.Agent is { } agent && !Agents.AgentNames.All.Contains(agent))
             {
                 problems.Add($"ticket '{ticket.Key}' names an unknown agent '{agent}' (known: {string.Join(", ", Agents.AgentNames.All)})");

@@ -17,6 +17,18 @@ public sealed class TicketWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_security_sensitive_ticket_says_so_in_its_file_and_reads_back_that_way()
+    {
+        var marked = await TicketWriter.WriteAsync(_project, "Add sign-in", ["a wrong password is refused"], "In auth.py.", security: true);
+        var plain = await TicketWriter.WriteAsync(_project, "Fix a typo", ["the typo is gone"], null);
+
+        Assert.True((await TicketParser.LoadAsync(Path.Combine(TicketStore.Directory(_project), marked + ".md"))).Security);
+        var other = await TicketParser.LoadAsync(Path.Combine(TicketStore.Directory(_project), plain + ".md"));
+        Assert.False(other.Security);
+        Assert.DoesNotContain("security", await File.ReadAllTextAsync(Path.Combine(TicketStore.Directory(_project), plain + ".md")));
+    }
+
+    [Fact]
     public async Task Tickets_written_at_the_same_moment_get_different_numbers_and_none_is_overwritten()
     {
         var ids = await Task.WhenAll(Enumerable.Range(1, 8).Select(i => Task.Run(() => TicketWriter.WriteAsync(_project, $"Ticket {i}", ["works"], $"body {i}"))));

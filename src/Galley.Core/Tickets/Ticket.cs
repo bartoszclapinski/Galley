@@ -9,6 +9,12 @@ public sealed record Ticket
 
     /// <summary>The Markdown body after the front matter, including the Intent section.</summary>
     public string Body { get; init; } = "";
+
+    /// <summary>
+    /// Front matter <c>security: true</c>: the work touches something an attacker cares about, so its reviewer goes
+    /// through a security checklist besides the intent (see <see cref="Review.IntentReview.BuildPrompt"/>).
+    /// </summary>
+    public bool Security { get; init; }
 }
 
 /// <summary>
@@ -52,6 +58,7 @@ public static class TicketParser
             Title = Required(fields, "title"),
             Intent = IntentLines(body),
             Body = string.Join("\n", body).Trim(),
+            Security = fields.GetValueOrDefault("security")?.ToLowerInvariant() is "true" or "yes",
         };
     }
 

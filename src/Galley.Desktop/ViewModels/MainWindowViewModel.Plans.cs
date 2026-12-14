@@ -38,7 +38,7 @@ public sealed partial class PlanTicketLineViewModel : ObservableObject
     public string Key => Ticket.Key;
     public string Title => Ticket.Title;
     public string Agent => _agent;
-    public string After => Ticket.DependsOn.Count == 0 ? "starts at once" : "after " + string.Join(", ", Ticket.DependsOn);
+    public string After => (Ticket.DependsOn.Count == 0 ? "starts at once" : "after " + string.Join(", ", Ticket.DependsOn)) + (Ticket.Security ? " · security review" : "");
     public string Intent => string.Join("\n", Ticket.Intent.Select(l => "• " + l));
     public string Description => Ticket.Description ?? "";
     public bool HasDescription => Description.Length > 0;
@@ -301,7 +301,7 @@ public sealed partial class MainWindowViewModel
         var ids = new Dictionary<string, string>();
         foreach (var ticket in approved.Tickets)
         {
-            ids[ticket.Key] = await TicketWriter.WriteAsync(project.Path, ticket.Title, ticket.Intent, ticket.Description);
+            ids[ticket.Key] = await TicketWriter.WriteAsync(project.Path, ticket.Title, ticket.Intent, ticket.Description, security: ticket.Security);
         }
 
         await _eventLog.AppendAsync(new WorkPlanDecided { RunId = plan.Id, Approved = true, DecidedBy = decidedBy, TicketIds = ids, Tickets = approved.Tickets, BudgetUsd = approved.BudgetUsd });

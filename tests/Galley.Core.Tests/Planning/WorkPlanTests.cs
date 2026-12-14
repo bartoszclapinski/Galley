@@ -146,6 +146,15 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void A_security_sensitive_ticket_cannot_have_its_review_off()
+    {
+        var plan = Proposal(tickets: [Ticket("login") with { Security = true, Review = "off" }, Ticket("docs") with { Review = "off" }]);
+
+        Assert.Contains("ticket 'login' is security-sensitive and has its review off", Assert.Single(WorkPlanRules.Problems(plan)));
+        Assert.Empty(WorkPlanRules.Problems(plan with { Tickets = [plan.Tickets[0] with { Review = null }, plan.Tickets[1]] }));
+    }
+
+    [Fact]
     public void The_lab_stopped_when_nothing_runs_and_only_the_owner_can_move_it()
     {
         var plan = Approved(Proposal(tickets: [Ticket("a"), Ticket("b", dependsOn: ["a"])]));

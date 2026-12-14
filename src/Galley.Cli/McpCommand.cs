@@ -62,6 +62,9 @@ public sealed class PlanTicketInput
 
     [Description("What this ticket's run may spend in USD (optional; default the project's budget per run)")]
     public decimal? BudgetUsd { get; set; }
+
+    [Description("true when the ticket touches sign-in or permissions, secrets, input from outside, cryptography or new dependencies: its reviewer then goes through a security checklist (never with review \"off\")")]
+    public bool? Security { get; set; }
 }
 
 [McpServerToolType]
@@ -545,7 +548,7 @@ public sealed class GalleyTools
                 Key = (t.Key ?? "").Trim(), Title = (t.Title ?? "").Trim(), Intent = [.. (t.Intent ?? []).Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim())],
                 Description = string.IsNullOrWhiteSpace(t.Description) ? null : t.Description.Trim(),
                 DependsOn = [.. (t.DependsOn ?? []).Select(d => d.Trim())],
-                Agent = Blank(t.Agent), Model = Blank(t.Model), Review = Blank(t.Review), BudgetUsd = t.BudgetUsd,
+                Agent = Blank(t.Agent), Model = Blank(t.Model), Review = Blank(t.Review), BudgetUsd = t.BudgetUsd, Security = t.Security == true,
             }, state.Config.FindProfile(t.Profile)))],
         };
         if (Galley.Core.Planning.WorkPlanRules.Problems(plan) is { Count: > 0 } problems)

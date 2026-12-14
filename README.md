@@ -85,6 +85,7 @@ galley run .galley/tickets/T-001.md --cwd path/to/repo --model sonnet --budget 0
 - From round 2 on, the reviewer knows what earlier rounds said and checks whether its findings were fixed.
 - Mark a finding **Not a problem** and it is not passed on or raised again.
 - When the work is not clean (no review, intent not met, open findings, a failing check), the button reads **Merge anyway** and asks first, saying why.
+- **Security review.** A ticket whose front matter says `security: true` gets a second pass from its reviewer: a checklist of unchecked outside input, identity and permission checks, secrets, weak cryptography, checks that fail open and new dependencies. What it finds is a finding like any other, so it holds the merge. The Assistant marks such tickets in its plans, and a marked ticket cannot have its review switched off.
 
 ### Decisions and pull requests
 - **Open PR**, **Merge** (merge commit by default, `merge_method` per project), **Send back** with a note (a new round on the same branch), **Drop** (closes the PR, keeps the branch).
