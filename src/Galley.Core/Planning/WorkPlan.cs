@@ -87,7 +87,7 @@ public enum PlanTicketStatus
     /// <summary>Finished or in a pull request: the owner decides.</summary>
     NeedsYou,
 
-    /// <summary>Its run failed, was stopped or lost its process: the owner decides what next.</summary>
+    /// <summary>Its run failed, was stopped after the plan was started, or lost its process: the owner decides what next.</summary>
     Stuck,
     Done,
     Dropped,
@@ -142,7 +142,12 @@ public sealed record WorkPlanProgress(WorkPlanState Plan, IReadOnlyList<PlanTick
             var item = projectItems.FirstOrDefault(i => string.Equals(i.TicketId, id, StringComparison.OrdinalIgnoreCase));
             var dependencies = ticket.DependsOn.Select(key => (Key: key, Status: status.GetValueOrDefault(key, PlanTicketStatus.Dropped))).ToList();
             var waitsFor = dependencies.Where(d => d.Status != PlanTicketStatus.Done).Select(d => plan.TicketIdOf(d.Key) ?? d.Key).ToList();
-            var now = item?.State switch
+            // Stopped before the plan was started (a start by hand, out of order): as if it had not run. The plan starts
+            // it again in its turn, on the base as it is then. A run stopped after the start stays the owner's to decide.
+            var state = item is { State: TicketState.Stopped } && (plan.Started is not { } go || item.LatestRun?.FinishedAt is not { } stopped || stopped < go.OccurredAt)
+                ? TicketState.Planned
+                : item?.State;
+            var now = state switch
             {
                 null => PlanTicketStatus.Dropped, // its file is gone and it never ran
                 TicketState.Done => PlanTicketStatus.Done,

@@ -220,6 +220,31 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void A_ticket_stopped_before_the_plan_was_started_is_started_again_in_its_turn()
+    {
+        PlanItem Stopped(string id, int minute) => Item(id, TicketState.Stopped) with
+        {
+            LatestRun = Run(id, RunStatus.Stopped) with { StartedAt = T0.AddMinutes(minute), FinishedAt = T0.AddMinutes(minute).AddSeconds(30) },
+        };
+        var chain = Proposal(tickets: [Ticket("a"), Ticket("b", dependsOn: ["a"])]);
+
+        // Both were started by hand right after the approval and stopped: the plan is not started yet.
+        var waiting = Progress(Approved(chain, started: false), [Stopped("T-001", 1), Stopped("T-002", 1)]);
+        Assert.Equal((PlanTicketStatus.Ready, PlanTicketStatus.Waiting), (waiting.Tickets[0].Status, waiting.Tickets[1].Status));
+
+        // Start plan (minute 2): the first one starts again, the second after it is merged.
+        var started = Progress(Approved(chain), [Stopped("T-001", 1), Stopped("T-002", 1)]);
+        Assert.Equal(["T-001"], started.Startable(1m).Select(t => t.TicketId));
+        var next = Progress(Approved(chain), [Item("T-001", TicketState.Done), Stopped("T-002", 1)]);
+        Assert.Equal(["T-002"], next.Startable(1m).Select(t => t.TicketId));
+
+        // Stopped while the plan runs: the owner stopped it for a reason, nothing is retried.
+        var later = Progress(Approved(chain), [Stopped("T-001", 5), Item("T-002", TicketState.Planned)]);
+        Assert.Equal(PlanTicketStatus.Stuck, later.Tickets[0].Status);
+        Assert.Empty(later.Startable(1m));
+    }
+
+    [Fact]
     public void A_dropped_ticket_blocks_what_depends_on_it_and_the_plan_ends_when_nothing_is_left_to_start()
     {
         var plan = Approved(Proposal());

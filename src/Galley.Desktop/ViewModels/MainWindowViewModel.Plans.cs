@@ -577,6 +577,10 @@ public sealed partial class MainWindowViewModel
                     PlanTicketStatus.Ready => progress!.WaitsForStart ? "plan · starts when you start the plan" : "plan · starts next",
                     _ => "plan",
                 });
+                row.SetPlanWarning(ticket is { Status: PlanTicketStatus.Waiting }
+                    ? $"Part of the plan: it waits for {string.Join(", ", ticket.WaitsFor)} to be merged. A run started now would not have that work to build on. "
+                        + (progress!.WaitsForStart ? "Start plan starts it in its turn." : "The plan starts it in its turn.")
+                    : "");
             }
         }
 

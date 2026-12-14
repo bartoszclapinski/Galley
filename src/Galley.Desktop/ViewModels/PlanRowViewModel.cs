@@ -230,6 +230,24 @@ public sealed class PlanRowViewModel : ObservableObject
     /// <summary>For a planned row: the plan's word when it is part of one, otherwise what it would start on.</summary>
     public string PlannedNote => HasPlanNote ? PlanNote : "Starts on: " + Suggestion;
 
+    /// <summary>
+    /// Why starting this ticket by hand now is a mistake (it waits in a plan for work it builds on), or "".
+    /// Such a row offers no Start… of its own; the start panel says this above the button.
+    /// </summary>
+    public string PlanWarning { get; private set; } = "";
+
+    public bool HasPlanWarning => PlanWarning.Length > 0;
+
+    public void SetPlanWarning(string warning)
+    {
+        if (warning != PlanWarning)
+        {
+            PlanWarning = warning;
+            OnPropertyChanged(nameof(PlanWarning));
+            OnPropertyChanged(nameof(HasPlanWarning));
+        }
+    }
+
     public void SetPlanNote(string note)
     {
         if (note != PlanNote)
