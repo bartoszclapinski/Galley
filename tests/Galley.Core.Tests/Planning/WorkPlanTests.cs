@@ -306,6 +306,54 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void A_goal_said_to_be_reached_is_a_claim_until_the_acceptance_check_agrees()
+    {
+        var projection = new WorkPlanProjection();
+        var seq = 0;
+        void Apply(RunEvent e) => projection.Apply(new StoredEvent(++seq, e));
+        Apply(new GoalSet { RunId = "goal-1", OccurredAt = T0, ProjectPath = Project, Text = "Stage 1 works", BudgetUsd = 20m, SetBy = "desktop" });
+        GoalState Goal() => projection.Goal(Project)!;
+        Assert.Equal("goal:goal-1:start", Goals.WakeKey(Goal(), null));
+
+        // Claimed: still active, and the check has a conversation and a key of its own for this claim.
+        Apply(new GoalClaimed { RunId = "goal-1", Summary = "Everything is built.", ClaimedBy = "assistant" });
+        Assert.True(Goal() is { IsActive: true, Claim.Summary: "Everything is built.", Claims: 1 });
+        Assert.Equal(("acceptance-goal-1-1", "accept:goal-1:1"), (Goals.AcceptanceConversationId(Goal()), Goals.AcceptanceKey(Goal())));
+        Assert.True(Goals.IsAcceptance(Goals.AcceptanceConversationId(Goal())));
+        Assert.False(Galley.Core.Assistant.Delegation.IsManager(Goals.AcceptanceConversationId(Goal()))); // its plans would never be approved by the goal
+        var asked = Goals.AcceptanceMessage("api", Goal());
+        Assert.Contains("You built none of it", asked);
+        Assert.Contains("Its account: Everything is built.", asked);
+        Assert.Contains("call accept_goal once", asked);
+
+        // Refused: the claim is gone, the manager is due again (a new key) and is told what was missing.
+        Apply(new GoalClaimRefused { RunId = "goal-1", Missing = ["No export endpoint in api.py", "The README does not say how"] });
+        Assert.True(Goal() is { IsActive: true, Claim: null, Refusals.Count: 1, IsDisputed: false });
+        Assert.Equal("goal:goal-1:start:refused1", Goals.WakeKey(Goal(), null));
+        var woken = Goals.WakeMessage("api", Goal(), 3m, null, new Galley.Core.Projects.GalleyConfig());
+        Assert.Contains("refused that", woken);
+        Assert.Contains("- No export endpoint in api.py", woken);
+        Assert.Contains("(1 of 3 times", woken);
+
+        // A refusal with no claim standing changes nothing. Three refusals: the owner's.
+        Apply(new GoalClaimRefused { RunId = "goal-1", Missing = ["x"] });
+        Assert.Single(Goal().Refusals);
+        for (var i = 0; i < 2; i++)
+        {
+            Apply(new GoalClaimed { RunId = "goal-1", Summary = "Now it is.", ClaimedBy = "assistant" });
+            Apply(new GoalClaimRefused { RunId = "goal-1", Missing = ["still no export"] });
+        }
+
+        Assert.True(Goal() is { IsDisputed: true, Claims: 3 });
+
+        // Accepted: the goal ends.
+        Apply(new GoalClaimed { RunId = "goal-1", Summary = "Now it is.", ClaimedBy = "assistant" });
+        Apply(new GoalEnded { RunId = "goal-1", Reached = true, EndedBy = "acceptance", Summary = "Accepted." });
+        Assert.Null(projection.Goal(Project));
+        Assert.True(projection.AllGoals.Single() is { Ended.Reached: true, Claim: null });
+    }
+
+    [Fact]
     public void A_ticket_that_failed_on_the_agents_usage_limit_is_started_again_but_only_in_a_plan_with_a_budget()
     {
         PlanItem Failed(bool limit, int? pullRequest = null) => Item("T-001", TicketState.Failed) with

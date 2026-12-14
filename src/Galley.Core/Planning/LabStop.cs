@@ -21,8 +21,9 @@ public static class LabStop
     /// <param name="managerOn">"Assistant as manager" is on: without it nobody plans towards a goal.</param>
     /// <param name="stillChecked">Tickets whose pull request GitHub is still checking: not the owner's yet.</param>
     /// <param name="heldByDay">The plan's ticket today's budget holds, as the queue describes it; null when none.</param>
+    /// <param name="goalNote">Why the goal itself waits for the owner (its acceptance is disputed or gave no verdict); null when it does not.</param>
     public static string? Reason(WorkPlanProgress? plan, bool goalActive, bool planWaitsForOwner, bool anythingRunning, bool managerOn,
-        decimal defaultTicketBudget, IReadOnlySet<string> stillChecked, string? heldByDay)
+        decimal defaultTicketBudget, IReadOnlySet<string> stillChecked, string? heldByDay, string? goalNote = null)
     {
         if (anythingRunning)
         {
@@ -52,7 +53,8 @@ public static class LabStop
             return null;
         }
 
-        return planWaitsForOwner ? "the goal's next plan was not approved for you and waits for your approval"
+        return goalNote is not null ? goalNote
+            : planWaitsForOwner ? "the goal's next plan was not approved for you and waits for your approval"
             : !managerOn ? "it has a goal, but \"Assistant as manager\" is off: nobody plans the next step"
             : null;
     }

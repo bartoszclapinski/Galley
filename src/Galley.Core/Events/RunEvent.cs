@@ -40,6 +40,8 @@ namespace Galley.Core.Events;
 [JsonDerivedType(typeof(WorkPlanCommandsSet), "plan_commands_set")]
 [JsonDerivedType(typeof(GoalSet), "goal_set")]
 [JsonDerivedType(typeof(GoalEnded), "goal_ended")]
+[JsonDerivedType(typeof(GoalClaimed), "goal_claimed")]
+[JsonDerivedType(typeof(GoalClaimRefused), "goal_claim_refused")]
 [JsonDerivedType(typeof(WorkPlanCancelled), "plan_cancelled")]
 [JsonDerivedType(typeof(WorkHeld), "work_held")]
 [JsonDerivedType(typeof(WorkReleased), "work_released")]

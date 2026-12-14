@@ -502,8 +502,59 @@ public sealed class GalleyTools
             return "Not recorded: say what was built and what you checked.";
         }
 
-        await log.AppendAsync(new GoalEnded { RunId = goal.Id, Reached = true, Summary = summary.Trim(), EndedBy = "assistant" });
-        return $"Recorded: the goal of {p.Name} is reached. Galley starts nothing more for it; the owner sees your summary.";
+        if (Galley.Core.Planning.Goals.IsAcceptance(ConversationId))
+        {
+            return "Not recorded: you are the acceptance check. Give your verdict with accept_goal.";
+        }
+
+        if (goal.IsDisputed)
+        {
+            return $"Not recorded: the acceptance check refused this goal {goal.Refusals.Count} times. Tell the owner what you and the check disagree about; he decides.";
+        }
+
+        // A claim, not the end: Galley has it checked in a conversation that built none of it (see Goals.AcceptanceMessage).
+        await log.AppendAsync(new GoalClaimed { RunId = goal.Id, Summary = summary.Trim(), ClaimedBy = "assistant" });
+        return $"Recorded as your claim. Galley now has it checked by an acceptance check that reads the goal, the brief and the code without your account of them. "
+            + "If it agrees the goal ends and the owner sees both summaries; if not you are woken with what it found missing. Propose nothing more until then.";
+    }
+
+    [McpServerTool(Name = "accept_goal")]
+    [Description("The acceptance check's verdict on a goal the manager says is reached. Only the acceptance check Galley started may call it.")]
+    public static async Task<string> AcceptGoal(
+        [Description("true only when every point of the goal holds in the code")] bool reached,
+        [Description("What you checked and where you saw it")] string summary,
+        [Description("When not reached: one line per point that does not hold, what is missing or wrong and where you looked")] string[]? missing = null,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (state.Plans.Goal(p.Config.Path) is not { Claim: not null } goal || ConversationId != Galley.Core.Planning.Goals.AcceptanceConversationId(goal))
+        {
+            return "Not recorded: only the acceptance check Galley started for a claimed goal gives this verdict.";
+        }
+
+        var lines = (missing ?? []).Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToList();
+        if (string.IsNullOrWhiteSpace(summary) || reached == lines.Count > 0)
+        {
+            return "Not recorded: say what you checked, and either reached true with nothing missing, or reached false with what is missing.";
+        }
+
+        if (reached)
+        {
+            await log.AppendAsync(new GoalEnded
+            {
+                RunId = goal.Id, Reached = true, EndedBy = "acceptance",
+                Summary = $"Accepted: {summary.Trim()} The manager's account: {goal.Claim!.Summary}",
+            });
+            return $"Recorded: the goal of {p.Name} is reached and ends.";
+        }
+
+        await log.AppendAsync(new GoalClaimRefused { RunId = goal.Id, Missing = lines, Summary = summary.Trim() });
+        return "Recorded: the goal stays open and the manager is woken with what you found missing.";
     }
 
     [McpServerTool(Name = "propose_plan")]

@@ -539,6 +539,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RefreshAssistant();
             await CarryOutDelegatedAsync();
             await WakeManagerAsync();
+            await CheckGoalClaimsAsync();
             AnnounceLabStops();
             OnPropertyChanged(nameof(AssistantButtonText));
             NotifyOverview();

@@ -4,6 +4,7 @@ using Galley.Core.Assistant;
 using Galley.Core.Events;
 using Galley.Core.Planning;
 using Galley.Core.Runs;
+using Galley.Desktop.Services;
 
 namespace Galley.Desktop.ViewModels;
 
@@ -107,6 +108,64 @@ public sealed partial class MainWindowViewModel
         return changed;
     }
 
+    /// <summary>
+    /// A goal the manager says is reached is checked before it ends: Galley starts the acceptance check, an answer of
+    /// the Assistant in a conversation of its own (<see cref="Goals.AcceptanceMessage"/>), once per claim. Its verdict
+    /// comes back through accept_goal; a paid answer, held to the day's budget like a wake.
+    /// </summary>
+    private async Task CheckGoalClaimsAsync()
+    {
+        var now = _now();
+        foreach (var project in Projects.Where(p => p.IsRegistered).ToList())
+        {
+            if (_plans.Goal(project.Path) is not { Claim: not null } goal || Goals.AcceptanceKey(goal) is var key && (_assistant.WokenFor.Contains(key) || _wokenNow.Contains(key)))
+            {
+                continue;
+            }
+
+            if (BudgetRefusal(_config.AssistantBudgetUsd > 0 ? _config.AssistantBudgetUsd : WakePlannedUsd) is not null)
+            {
+                continue; // tried again on the next refresh; the stop is said by LabStop when it stands
+            }
+
+            var conversation = Goals.AcceptanceConversationId(goal);
+            var message = Goals.AcceptanceMessage(project.Name, goal);
+            _wokenNow.Add(key);
+            await _eventLog.AppendAsync(new AssistantMessage { RunId = conversation, OccurredAt = now, Role = Galley.Core.Assistant.Delegation.GalleyRole, Text = message, WokenFor = [key] });
+            try
+            {
+                _launcher.StartAsk(
+                    new AskLaunchRequest
+                    {
+                        ConversationId = conversation, Message = message, Recorded = true,
+                        Model = string.IsNullOrWhiteSpace(AssistantModel) ? null : AssistantModel.Trim(),
+                        Agent = AssistantAgent == Galley.Core.Agents.AgentNames.ClaudeCode ? null : AssistantAgent,
+                        BudgetUsd = _config.AssistantBudgetUsd > 0 ? _config.AssistantBudgetUsd : null,
+                    },
+                    reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason));
+                StatusText = $"The goal of {project.Name} is said to be reached: the acceptance check is starting…";
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or NotSupportedException)
+            {
+                await _eventLog.AppendAsync(new AssistantMessage
+                {
+                    RunId = conversation, OccurredAt = now, Role = Galley.Core.Assistant.Delegation.GalleyRole,
+                    Text = $"(The acceptance check could not be started: {e.Message})", WakeFailedFor = [key],
+                });
+                _wokenNow.Remove(key);
+                StatusText = $"The acceptance check of {project.Name}'s goal could not be started: {e.Message}";
+            }
+        }
+    }
+
+    /// <summary>Why a goal itself waits for the owner, or null: its acceptance is disputed, or the check ended without a verdict.</summary>
+    private string? GoalNote(GoalState goal) =>
+        goal.IsDisputed ? $"the acceptance check refused the goal {goal.Refusals.Count} times: the manager and the check disagree, and it is yours to decide"
+        : goal.Claim is not null && _assistant.WokenFor.Contains(Goals.AcceptanceKey(goal))
+            && _assistant.Conversations.FirstOrDefault(c => c.Id == Goals.AcceptanceConversationId(goal)) is { IsWaiting: false }
+            ? "the acceptance check of the goal ended without a verdict: end the goal yourself, or ask the Assistant to check it again"
+        : null;
+
     /// <summary>The strip of the project on screen.</summary>
     private void RefreshGoalView()
     {
@@ -118,7 +177,10 @@ public sealed partial class MainWindowViewModel
 
         GoalText = goal.Set.Text;
         GoalProgressText = FormattableString.Invariant($"${GoalSpent(project, goal):0.00} of ${goal.Set.BudgetUsd:0.00} spent")
-            + (_config.Delegate.Wake ? " · the manager plans the next steps; its plans inside the goal start without you"
+            + (GoalNote(goal) is { } note ? " · " + note
+                : goal.Claim is not null ? " · the manager says it is reached; the acceptance check is reading the code"
+                : goal.Refusals.Count > 0 ? $" · the acceptance check refused it {goal.Refusals.Count} of {Goals.MaxRefusals} times; the manager plans what was missing"
+                : _config.Delegate.Wake ? " · the manager plans the next steps; its plans inside the goal start without you"
                 : " · nobody plans the next step: \"Assistant as manager\" is off (Workflow screen)");
     }
 }

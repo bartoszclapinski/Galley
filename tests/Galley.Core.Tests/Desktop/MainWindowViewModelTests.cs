@@ -1369,6 +1369,61 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_goal_said_to_be_reached_is_checked_by_an_acceptance_of_its_own_before_it_ends()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-40);
+        Tickets(Api, "T-001");
+        var vm = await CreateAsync(new ProjectConfig { Path = Api });
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Delegate = new DelegateSettings { Wake = true } }).SaveAsync(ConfigPath);
+        vm.SelectedProject = vm.Projects[0];
+        var said = new List<string>();
+        vm.LabStopped += said.Add;
+        _log.Add(new GoalSet { RunId = "goal-1", OccurredAt = _now, ProjectPath = Api, Text = "Stage 1 works.", BudgetUsd = 20m, SetBy = "desktop" });
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        var manager = Assert.Single(_launcher.Asks); // woken to plan
+
+        // The manager says it is reached. That starts the acceptance check, once, in a conversation of its own.
+        _log.Add(new AssistantMessage { RunId = manager.ConversationId, OccurredAt = _now, Role = "assistant", Text = "It is all there." });
+        _log.Add(new GoalClaimed { RunId = "goal-1", OccurredAt = _now, Summary = "Everything is built.", ClaimedBy = "assistant" });
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal(2, _launcher.Asks.Count);
+        Assert.Equal("acceptance-goal-1-1", _launcher.Asks[1].ConversationId);
+        Assert.Contains("You are the acceptance check for the goal of api", _launcher.Asks[1].Message);
+        Assert.True(vm.HasGoal); // a claim does not end it
+        Assert.Contains("the acceptance check is reading the code", vm.GoalProgressText);
+
+        // It refuses: the manager is woken again, with what was found missing.
+        _log.Add(new AssistantMessage { RunId = "acceptance-goal-1-1", OccurredAt = _now, Role = "assistant", Text = "Not reached." });
+        _log.Add(new GoalClaimRefused { RunId = "goal-1", OccurredAt = _now, Missing = ["No export endpoint in api.py"] });
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal(3, _launcher.Asks.Count);
+        Assert.Equal(manager.ConversationId, _launcher.Asks[2].ConversationId);
+        Assert.Contains("- No export endpoint in api.py", _launcher.Asks[2].Message);
+        Assert.Contains("refused it 1 of 3 times", vm.GoalProgressText);
+
+        // Claimed again and accepted: the goal ends, and the owner is told.
+        _log.Add(new AssistantMessage { RunId = manager.ConversationId, OccurredAt = _now, Role = "assistant", Text = "Fixed." });
+        _log.Add(new GoalClaimed { RunId = "goal-1", OccurredAt = _now, Summary = "Now with the export.", ClaimedBy = "assistant" });
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal("acceptance-goal-1-2", _launcher.Asks[^1].ConversationId);
+        _log.Add(new GoalEnded { RunId = "goal-1", OccurredAt = _now, Reached = true, EndedBy = "acceptance", Summary = "Accepted: every point holds." });
+        await vm.RefreshAsync();
+        Assert.False(vm.HasGoal);
+        Assert.Equal("api: the goal is reached. Accepted: every point holds.", Assert.Single(said));
+        Assert.Equal(4, _launcher.Asks.Count);
+    }
+
+    [Fact]
     public async Task The_owner_is_told_when_a_goal_ends_on_its_budget()
     {
         Directory.CreateDirectory(Api);

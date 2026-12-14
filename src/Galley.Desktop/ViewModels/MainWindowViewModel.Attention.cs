@@ -48,7 +48,8 @@ public sealed partial class MainWindowViewModel
                 ProgressOf(project), _plans.Goal(project.Path) is not null,
                 pending is not null && _planCards.GetValueOrDefault(pending.Id)?.GoalNote is { Length: > 0 },
                 project.Items.Any(i => i.State == TicketState.Running), _config.Delegate.Wake, DefaultTicketBudget(project), checkedNow,
-                _held.Waiting(project.Path).FirstOrDefault(h => h.HeldBy == HeldByPlan)?.Reason);
+                _held.Waiting(project.Path).FirstOrDefault(h => h.HeldBy == HeldByPlan)?.Reason,
+                _plans.Goal(project.Path) is { } active ? GoalNote(active) : null);
 
             if (reason is null)
             {

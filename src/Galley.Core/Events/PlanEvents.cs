@@ -144,6 +144,27 @@ public sealed record GoalSet : RunEvent
 }
 
 /// <summary>A goal ended: reached (the manager says so, with its account), out of budget, or ended by the owner.</summary>
+/// <summary>
+/// The manager says the goal (RunId) is reached. That is a claim, not the end: an acceptance check in a conversation
+/// of its own, which built none of it, reads the goal, the brief and the code and gives the verdict.
+/// </summary>
+public sealed record GoalClaimed : RunEvent
+{
+    /// <summary>The manager's account of what was built and checked.</summary>
+    public required string Summary { get; init; }
+
+    public required string ClaimedBy { get; init; }
+}
+
+/// <summary>The acceptance check did not find the goal (RunId) reached: what is missing goes back to the manager as work to plan.</summary>
+public sealed record GoalClaimRefused : RunEvent
+{
+    /// <summary>One line per point of the goal that does not hold: what is missing and where it was looked for.</summary>
+    public IReadOnlyList<string> Missing { get; init; } = [];
+
+    public string? Summary { get; init; }
+}
+
 public sealed record GoalEnded : RunEvent
 {
     public required bool Reached { get; init; }

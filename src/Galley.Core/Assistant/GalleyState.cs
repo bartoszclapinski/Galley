@@ -172,7 +172,11 @@ public sealed class GalleyState
             if (Plans.Goal(project.Config.Path) is { } goal)
             {
                 var spent = Galley.Core.Planning.Goals.SpentUsd(goal, Runs.Runs.Where(r => Plan.BelongsTo(r, project.Config.Path)), IsHostAlive);
-                text.AppendLine(Invariant($"  - goal (your plans inside it are approved without the owner): \"{goal.Set.Text}\": ${spent:0.00} of ${goal.Set.BudgetUsd:0.00} spent"));
+                text.AppendLine(Invariant($"  - goal (your plans inside it are approved without the owner): \"{goal.Set.Text}\": ${spent:0.00} of ${goal.Set.BudgetUsd:0.00} spent")
+                    + (goal.IsDisputed ? $"; the acceptance check refused it {goal.Refusals.Count} times, so it waits for the owner: plan and claim nothing more"
+                        : goal.Claim is not null ? "; said to be reached, the acceptance check is reading the code: propose nothing until it answers"
+                        : goal.Refusals.Count > 0 ? $"; the acceptance check refused it {goal.Refusals.Count} of {Galley.Core.Planning.Goals.MaxRefusals} times, last missing: {string.Join("; ", goal.Refusals[^1].Missing)}"
+                        : ""));
             }
 
             if (PlanProgress(project) is { IsActive: true } plan)

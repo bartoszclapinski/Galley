@@ -80,7 +80,13 @@ public sealed class WorkPlanProjection
                 _goals.Add(new GoalState(goal, null));
                 break;
             case GoalEnded ended when _goals.FindIndex(g => g.Id == ended.RunId && g.IsActive) is >= 0 and var at:
-                _goals[at] = _goals[at] with { Ended = ended };
+                _goals[at] = _goals[at] with { Ended = ended, Claim = null };
+                break;
+            case GoalClaimed claimed when _goals.FindIndex(g => g.Id == claimed.RunId && g.IsActive) is >= 0 and var at:
+                _goals[at] = _goals[at] with { Claim = claimed, Claims = _goals[at].Claims + 1 };
+                break;
+            case GoalClaimRefused refused when _goals.FindIndex(g => g.Id == refused.RunId && g is { IsActive: true, Claim: not null }) is >= 0 and var at:
+                _goals[at] = _goals[at] with { Claim = null, Refusals = [.. _goals[at].Refusals, refused] };
                 break;
             case WorkPlanCommandsSet set when _plans.TryGetValue(set.RunId, out var plan):
                 _plans[set.RunId] = plan with { CommandsSet = true };

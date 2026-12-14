@@ -130,7 +130,8 @@ public sealed partial class MainWindowViewModel
     /// </summary>
     private (string Key, string Message)? GoalWake(ProjectViewModel project)
     {
-        if (_plans.Goal(project.Path) is not { } goal || _plans.Pending(project.Path) is not null || ProgressOf(project) is { IsActive: true }
+        if (_plans.Goal(project.Path) is not { Claim: null, IsDisputed: false } goal // claimed: the acceptance check has it; disputed: the owner
+            || _plans.Pending(project.Path) is not null || ProgressOf(project) is { IsActive: true }
             || project.Items.Any(i => i.State is TicketState.Running))
         {
             return null;
