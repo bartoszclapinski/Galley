@@ -8,8 +8,9 @@ namespace Galley.Desktop.ViewModels;
 /// <summary>
 /// The lab reviews itself (see <see cref="LabReview"/>), when the owner switched that on: a retro starts by itself
 /// when a project's plan is finished, and its proposals that cannot weaken a guard are applied without him. An
-/// instruction change becomes a ticket Galley starts at once; merging it is still the merge gate's business, and the
-/// instructions file is protected, so that merge is the owner's.
+/// instruction change becomes a ticket Galley starts at once; when its run is done the change is tried on the earlier
+/// tickets it was proposed for, so the owner finds the comparison next to the ticket. Merging it is still the merge
+/// gate's business, and the instructions file is protected, so that merge is the owner's.
 /// </summary>
 public sealed partial class MainWindowViewModel
 {
@@ -84,6 +85,45 @@ public sealed partial class MainWindowViewModel
                 }
             }
 
+            // An instruction ticket the lab review made has done its work: before it reaches the owner's merge the
+            // change is tried on the earlier tickets it was proposed for (decision 1, guard 1). Once per ticket.
+            foreach (var item in project.Items.Where(i => i is { State: TicketState.NeedsYou or TicketState.InReview, LatestRun.Commit: not null }).ToList())
+            {
+                if (Evaluation.ProposalFor(_retros.Retros, item.TicketId) is not var (madeBy, change)
+                    || madeBy.Decisions.GetValueOrDefault(change.Id) is not { DecidedBy: "galley" }
+                    || _evaluations.Latest(project.Path, item.TicketId) is not null || !_labEvaluated.Add(project.Path + "|" + item.TicketId))
+                {
+                    continue;
+                }
+
+                var all = _projection.Runs.Where(r => Plan.BelongsTo(r, project.Path)).ToList();
+                var originals = Evaluation.Originals(change, all, project.TicketFiles.Where(f => f.Ticket is not null).Select(f => f.Ticket!.Id));
+                // Each repeated run gets what its original had, else the project's amount per run: an evaluation never runs without one.
+                var amount = originals.Select(o => o.BudgetUsd ?? 0).DefaultIfEmpty(0).Max() is > 0 and var had ? had : project.Config?.BudgetUsd ?? _config.RunBudgetUsd;
+                if (originals.Count == 0 || amount <= 0)
+                {
+                    StatusText = $"Lab review of {project.Name}: {item.TicketId} was not tried on earlier tickets ({(originals.Count == 0 ? "none of its evidence runs can be repeated" : "no budget per run is set")}); Evaluate on the ticket does it.";
+                    continue;
+                }
+
+                var trial = new EvaluationLaunchRequest { ProjectPath = project.Path, TicketId = item.TicketId, Repeat = 1, BudgetUsd = amount };
+                if (BudgetRefusal(originals.Sum(o => DailyBudget.Planned(amount, o.Agent, project.Config?.ReviewAgent ?? Galley.Core.Agents.AgentNames.ClaudeCode))) is { } notToday)
+                {
+                    StatusText = $"Lab review of {project.Name}: {item.TicketId} was not tried on earlier tickets: {notToday}";
+                    continue;
+                }
+
+                try
+                {
+                    Launch(() => _launcher.StartEvaluation(trial, reason => Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = reason)));
+                    StatusText = $"Lab review of {project.Name}: trying {item.TicketId} on {string.Join(", ", originals.Select(o => o.TicketId))}…";
+                }
+                catch (InvalidOperationException e)
+                {
+                    StatusText = $"Lab review of {project.Name}: the evaluation of {item.TicketId} did not start: {e.Message}";
+                }
+            }
+
             // The plan has nothing left to start and runs ended since the last retro: the next retro.
             if (ProgressOf(project) is not { IsFinished: true } done || !_labRetroFor.Add(done.Plan.Id + "|" + (latest?.RetroId ?? "")))
             {
@@ -123,6 +163,9 @@ public sealed partial class MainWindowViewModel
 
         return changed;
     }
+
+    /// <summary>Instruction tickets an evaluation was started (or found impossible) for in this session.</summary>
+    private readonly HashSet<string> _labEvaluated = [];
 
     /// <summary>Plans a retro was started (or found not due) for in this session, with the retro that was the latest then.</summary>
     private readonly HashSet<string> _labRetroFor = [];

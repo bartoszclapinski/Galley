@@ -1330,6 +1330,13 @@ public sealed class MainWindowViewModelTests : IDisposable
         Assert.Single(_launcher.Retros);
         Assert.Equal(2, _log.Events.Select(e => e.Event).OfType<RetroDecided>().Count());
 
+        // Its work is committed: before the owner merges it, the change is tried on the tickets it was proposed for. Once.
+        Assert.Empty(_launcher.Evaluations);
+        _log.Add(new ChangesCommitted { RunId = "r4", OccurredAt = _now, Branch = "galley/r4", Commit = "abc" });
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal(["evaluate", "--cwd", Api, "--ticket", "R-001", "--repeat", "1", "--budget", "1"], Assert.Single(_launcher.Evaluations).Arguments);
+
         // The owner does not like the model the lab chose: one click on the Retro screen takes it back.
         vm.OpenRetroCommand.Execute(null);
         var applied = vm.RetroProposals.Single(p => p.Id == "P2");
