@@ -158,6 +158,7 @@ public sealed partial class PlanProposalViewModel : ObservableObject
             var when = plan.CommandsFrom is { } key ? $"once \"{plan.Tickets.FirstOrDefault(t => t.Key == key)?.Title ?? key}\" is merged" : "from now on";
             return string.Join("\n", new[]
             {
+                GoalNote.Length > 0 ? GoalNote : null,
                 plan.Allow.Count > 0 ? "Approving also lets this project's agents run: " + string.Join(", ", plan.Allow) : null,
                 plan.Setup is { } setup ? $"Setup in every new worktree, {when}: {setup}" : null,
                 plan.Check is { } check ? $"Check after every run, {when}: {check}" : null,
@@ -166,6 +167,20 @@ public sealed partial class PlanProposalViewModel : ObservableObject
     }
 
     public bool HasCommandsText => CommandsText.Length > 0;
+
+    /// <summary>Why the project's goal did not approve this plan by itself, so it waits for the owner; "" otherwise.</summary>
+    public string GoalNote
+    {
+        get;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(CommandsText));
+                OnPropertyChanged(nameof(HasCommandsText));
+            }
+        }
+    } = "";
 
     public WorkPlanProposed Edited() => State.Proposed with
     {
@@ -273,23 +288,33 @@ public sealed partial class MainWindowViewModel
             throw new InvalidOperationException("This plan cannot be carried out: " + string.Join("; ", problems));
         }
 
+        var ids = await ApprovePlanAsync(project, plan, approved, decidedBy: "desktop");
+        StatusText = $"Plan approved: {ids.Count} ticket{(ids.Count == 1 ? "" : "s")} created ({string.Join(", ", ids.Values)}). The plan is started: Galley starts its runs in order.";
+    });
+
+    /// <summary>
+    /// Writes the plan's tickets, records the approval, allows the commands it names and starts it. The owner's
+    /// click and a goal's approval (<see cref="AdvanceGoalsAsync"/>, decidedBy "goal") both end here.
+    /// </summary>
+    private async Task<Dictionary<string, string>> ApprovePlanAsync(ProjectViewModel project, WorkPlanState plan, WorkPlanProposed approved, string decidedBy)
+    {
         var ids = new Dictionary<string, string>();
         foreach (var ticket in approved.Tickets)
         {
             ids[ticket.Key] = await TicketWriter.WriteAsync(project.Path, ticket.Title, ticket.Intent, ticket.Description);
         }
 
-        await _eventLog.AppendAsync(new WorkPlanDecided { RunId = plan.Id, Approved = true, DecidedBy = "desktop", TicketIds = ids, Tickets = approved.Tickets, BudgetUsd = approved.BudgetUsd });
+        await _eventLog.AppendAsync(new WorkPlanDecided { RunId = plan.Id, Approved = true, DecidedBy = decidedBy, TicketIds = ids, Tickets = approved.Tickets, BudgetUsd = approved.BudgetUsd });
         if (approved.Allow.Count > 0)
         {
             await AllowCommandsAsync(project, approved.Allow); // before the first run: the first ticket may need them
         }
 
-        await _eventLog.AppendAsync(new WorkPlanStarted { RunId = plan.Id, StartedBy = "desktop" });
+        await _eventLog.AppendAsync(new WorkPlanStarted { RunId = plan.Id, StartedBy = decidedBy });
         _planCards.Remove(plan.Id);
         _lastBacklogLoad = DateTimeOffset.MinValue; // the new tickets
-        StatusText = $"Plan approved: {ids.Count} ticket{(ids.Count == 1 ? "" : "s")} created ({string.Join(", ", ids.Values)}). The plan is started: Galley starts its runs in order.";
-    });
+        return ids;
+    }
 
     /// <summary>The owner's go: from now on Galley starts the plan's runs as they become possible.</summary>
     [RelayCommand]

@@ -1402,6 +1402,19 @@
                         <SelectableTextBlock TextWrapping="Wrap" VerticalAlignment="Center"><Run FontWeight="SemiBold" Text="It did not work: " /><Run Text="{Binding ActionError, Mode=OneWay}" /></SelectableTextBlock>
                     </DockPanel>
                 </Border>
+                <!-- the project's goal: the manager plans towards it and its plans start without the owner -->
+                <Border DockPanel.Dock="Top" IsVisible="{Binding HasGoal}" Margin="18,12,18,0" Background="#F3F8F1" BorderBrush="#BFD9B4" BorderThickness="1" CornerRadius="6" Padding="12,10">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Classes="ghost" Content="End goal" Command="{Binding EndGoalCommand}" VerticalAlignment="Top" Margin="8,0,0,0"
+                                ToolTip.Tip="A plan in progress goes on; the next plan waits for your approval again" />
+                        <StackPanel Spacing="4">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Classes="mono" FontSize="11" FontWeight="Bold" Foreground="#2F6B1F" Text="GOAL  " /><Run FontWeight="SemiBold" Text="{Binding GoalText, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Classes="mono" FontSize="11.5" Foreground="#454A52" Text="{Binding GoalProgressText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
                 <Border DockPanel.Dock="Top" IsVisible="{Binding HasPlan}" Margin="18,12,18,12" Background="#F2F6FB" BorderBrush="#BCD5F1" BorderThickness="1" CornerRadius="6" Padding="12,10">
                     <DockPanel>
                         <Border DockPanel.Dock="Bottom" Classes="confirm" IsVisible="{Binding IsConfirmingPlan}" Margin="0,10,0,0">

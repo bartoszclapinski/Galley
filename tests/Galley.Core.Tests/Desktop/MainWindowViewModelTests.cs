@@ -1156,6 +1156,73 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Under_a_goal_the_manager_is_woken_to_plan_and_its_plans_start_without_the_owner_while_they_fit()
+    {
+        Directory.CreateDirectory(Api);
+        _now = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var vm = await CreateAsync(new ProjectConfig { Path = Api, Model = "claude-sonnet-5-5", BudgetUsd = 1m });
+        var config = await GalleyConfig.LoadAsync(ConfigPath);
+        await (config with { Delegate = new DelegateSettings { Wake = true } }).SaveAsync(ConfigPath);
+        vm.SelectedProject = vm.Projects[0];
+
+        // The Assistant asks for a goal; it is the owner's to approve, with the text and the budget in front of him.
+        _log.Add(new AssistantRequested { RunId = "chat-1", OccurredAt = _now, RequestId = "q1", Action = AssistantAction.SetGoal, Project = Api, Body = "Stages 1 to 3 of the brief work and are tested.", BudgetUsd = 20m, Summary = "Set the goal of api, budget $20.00" });
+        await vm.RefreshAsync();
+        Assert.False(vm.HasGoal);
+        Assert.Contains("Budget for all of it: $20.00", vm.AssistantRequests.Single().Details);
+        await vm.ApproveRequestCommand.ExecuteAsync(vm.AssistantRequests.Single());
+        await vm.RefreshAsync();
+        Assert.True(vm.HasGoal);
+        Assert.StartsWith("$0.00 of $20.00 spent", vm.GoalProgressText);
+
+        // No plan yet: the manager is woken once to propose the first one.
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        var wake = Assert.Single(_launcher.Asks);
+        Assert.Contains("has a goal: Stages 1 to 3", wake.Message);
+        Assert.Contains("propose the next plan with propose_plan", wake.Message);
+
+        // Its plan fits the goal: approved and started without a click. The owner's own conversation would not count.
+        Tickets(Api, "T-001", "T-002", "T-003");
+        _now += TimeSpan.FromMinutes(1);
+        _log.Add(PlanFor(Api) with { ConversationId = wake.ConversationId });
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal("goal", _log.Events.Select(e => e.Event).OfType<WorkPlanDecided>().Single().DecidedBy);
+        Assert.Equal(2, _launcher.Started.Count);
+        Assert.Empty(vm.PendingPlans);
+
+        // Not woken again while that plan is in progress; when it is finished, once more for the next one.
+        Assert.Single(_launcher.Asks);
+        _now += TimeSpan.FromMinutes(1);
+        Merge("r1", Api, "T-001", cost: 2m);
+        Merge("r2", Api, "T-002", cost: 2m);
+        await vm.RefreshAsync();
+        Merge("r3", Api, "T-003", cost: 1m);
+        _log.Add(new AssistantMessage { RunId = wake.ConversationId, OccurredAt = _now, Role = "assistant", Text = "Proposed the first plan." }); // it answered the first wake
+        _now += TimeSpan.FromMinutes(1);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Equal(2, _launcher.Asks.Count);
+        Assert.Contains("3 of 3 tickets merged", _launcher.Asks[^1].Message);
+        Assert.Contains("$5.00 of its $20.00 is spent", _launcher.Asks[^1].Message);
+
+        // A plan that asks for new commands for agents is never approved under a goal: permissions are the owner's.
+        _now += TimeSpan.FromMinutes(1);
+        _log.Add(PlanFor(Api) with { RunId = "plan-2", OccurredAt = _now, ConversationId = wake.ConversationId, Allow = ["Bash(dotnet:*)"] });
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();
+        Assert.Contains("new permissions are the owner's", Assert.Single(vm.PendingPlans).CommandsText);
+
+        // He ends the goal: nothing more is approved for him.
+        await vm.EndGoalCommand.ExecuteAsync(null);
+        await vm.RefreshAsync();
+        Assert.False(vm.HasGoal);
+        Assert.False(_log.Events.Select(e => e.Event).OfType<GoalEnded>().Single().Reached);
+    }
+
+    [Fact]
     public async Task A_plan_starts_nothing_into_a_used_up_usage_limit_and_goes_on_by_itself_when_it_renews()
     {
         Directory.CreateDirectory(Api);

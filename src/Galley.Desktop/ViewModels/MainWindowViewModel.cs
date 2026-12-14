@@ -428,6 +428,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             RebuildPlans();
+            if (await AdvanceGoalsAsync())
+            {
+                await foreach (var stored in _eventLog.ReadAfterAsync(_projection.LastSequence))
+                {
+                    appended |= Apply(stored);
+                }
+
+                await ReloadBacklogAsync(); // the tickets of a plan approved under a goal
+                RebuildPlans();
+            }
+
+            RefreshGoalView();
             if (await SetDuePlanCommandsAsync())
             {
                 await foreach (var stored in _eventLog.ReadAfterAsync(_projection.LastSequence))

@@ -122,6 +122,35 @@ public sealed record WorkPlanCommandsSet : RunEvent
     public string? Check { get; init; }
 }
 
+/// <summary>
+/// The owner set a goal for a project: what its work is to reach and what all of it may cost. While it is active
+/// the manager's plans for the project are approved without him (see <see cref="Planning.Goals"/>). The RunId is
+/// the goal's id (e.g. "goal-20261214-201500-ab12").
+/// </summary>
+public sealed record GoalSet : RunEvent
+{
+    public required string ProjectPath { get; init; }
+
+    /// <summary>What is to be reached, in the owner's words or as he approved them.</summary>
+    public required string Text { get; init; }
+
+    /// <summary>What all the project's runs may spend from now until the goal ends.</summary>
+    public required decimal BudgetUsd { get; init; }
+
+    public required string SetBy { get; init; }
+}
+
+/// <summary>A goal ended: reached (the manager says so, with its account), out of budget, or ended by the owner.</summary>
+public sealed record GoalEnded : RunEvent
+{
+    public required bool Reached { get; init; }
+
+    /// <summary>The manager's account of what was built and checked, or why it ended.</summary>
+    public string? Summary { get; init; }
+
+    public required string EndedBy { get; init; }
+}
+
 /// <summary>The owner called an approved plan off: no more of its runs start; running ones finish, its tickets stay in the backlog.</summary>
 public sealed record WorkPlanCancelled : RunEvent
 {

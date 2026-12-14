@@ -169,6 +169,12 @@ public sealed class GalleyState
                 text.AppendLine($"  - a plan waits for the owner's approval: \"{waiting.Proposed.Goal}\" ({waiting.Proposed.Tickets.Count} tickets)");
             }
 
+            if (Plans.Goal(project.Config.Path) is { } goal)
+            {
+                var spent = Galley.Core.Planning.Goals.SpentUsd(goal, Runs.Runs.Where(r => Plan.BelongsTo(r, project.Config.Path)), IsHostAlive);
+                text.AppendLine(Invariant($"  - goal (your plans inside it are approved without the owner): \"{goal.Set.Text}\": ${spent:0.00} of ${goal.Set.BudgetUsd:0.00} spent"));
+            }
+
             if (PlanProgress(project) is { IsActive: true } plan)
             {
                 text.AppendLine(Invariant($"  - plan in progress: \"{plan.Plan.Proposed.Goal}\": {plan.Merged} of {plan.Tickets.Count} merged, ") + plan.SpentText);

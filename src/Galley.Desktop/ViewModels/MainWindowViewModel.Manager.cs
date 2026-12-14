@@ -124,6 +124,24 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    /// <summary>
+    /// The wake for a goal's next plan, when it is due: the project has an active goal, no plan in progress and none
+    /// waiting, and the manager was not woken yet since the last plan (or since the goal was set).
+    /// </summary>
+    private (string Key, string Message)? GoalWake(ProjectViewModel project)
+    {
+        if (_plans.Goal(project.Path) is not { } goal || _plans.Pending(project.Path) is not null || ProgressOf(project) is { IsActive: true }
+            || project.Items.Any(i => i.State is TicketState.Running))
+        {
+            return null;
+        }
+
+        var key = Galley.Core.Planning.Goals.WakeKey(goal, _plans.Approved(project.Path));
+        return _assistant.WokenFor.Contains(key) || _wokenNow.Contains(key)
+            ? null
+            : (key, Galley.Core.Planning.Goals.WakeMessage(project.Name, goal, GoalSpent(project, goal), ProgressOf(project), _config));
+    }
+
     /// <summary>Wakes the Assistant for tickets whose run just finished or failed: one project and one wake at a time.</summary>
     private async Task WakeManagerAsync()
     {
@@ -158,12 +176,14 @@ public sealed partial class MainWindowViewModel
                 .Where(p => p.Status is { IsOpen: true, ChecksRunning: false } s && (s.HasConflicts || s.Mergeable == "MERGEABLE"))
                 .Select(p => (p.Item, Status: p.Status!))
                 .OrderBy(p => p.Item.TicketId, StringComparer.Ordinal).ToList();
-            if (due.Count == 0 && ready.Count == 0)
+            // Nothing to decide and the project's goal has no plan in progress: woken once to plan the next step.
+            var goalWake = due.Count == 0 && ready.Count == 0 ? GoalWake(project) : null;
+            if (due.Count == 0 && ready.Count == 0 && goalWake is null)
             {
                 continue;
             }
 
-            var tickets = string.Join(", ", due.Concat(ready.Select(p => p.Item)).Select(i => i.TicketId));
+            var tickets = goalWake is null ? string.Join(", ", due.Concat(ready.Select(p => p.Item)).Select(i => i.TicketId)) : "the goal's next plan";
             if (BudgetRefusal(_config.AssistantBudgetUsd > 0 ? _config.AssistantBudgetUsd : WakePlannedUsd) is not null)
             {
                 ManagerNote = $"not woken for {tickets}: today's budget is used up";
@@ -171,8 +191,8 @@ public sealed partial class MainWindowViewModel
             }
 
             var conversation = Delegation.ManagerConversationId(project.Name, now);
-            var message = Delegation.WakeMessage(project.Name, due, _config, ready);
-            var runs = due.Select(i => i.LatestRun!.RunId).Concat(ready.Select(p => Delegation.PullRequestWakeKey(p.Item.LatestRun!.RunId))).ToList();
+            var message = goalWake?.Message ?? Delegation.WakeMessage(project.Name, due, _config, ready);
+            var runs = goalWake is { } wake ? [wake.Key] : due.Select(i => i.LatestRun!.RunId).Concat(ready.Select(p => Delegation.PullRequestWakeKey(p.Item.LatestRun!.RunId))).ToList();
             _wokenNow.UnionWith(runs);
             await _eventLog.AppendAsync(new AssistantMessage { RunId = conversation, OccurredAt = now, Role = Delegation.GalleyRole, Text = message, WokenFor = runs });
             try

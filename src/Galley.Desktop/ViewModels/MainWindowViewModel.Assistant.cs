@@ -40,6 +40,12 @@ public sealed record AssistantRequestViewModel(AssistantRequestState State)
         State.Request.Action == AssistantAction.DraftTicket && State.Request.Intent.Count > 0 ? "Intent:\n" + string.Join("\n", State.Request.Intent.Select(l => "• " + l)) : null,
         State.Request.Action == AssistantAction.SendBack && !string.IsNullOrWhiteSpace(State.Request.Note) ? "Note for the agent:\n" + State.Request.Note.Trim() : null,
         State.Request.Action == AssistantAction.SaveProjectMap && !string.IsNullOrWhiteSpace(State.Request.Body) ? "The map, as every agent of this project will get it:\n" + State.Request.Body.Trim() : null,
+        State.Request.Action == AssistantAction.SetGoal
+            ? "The goal:\n" + (State.Request.Body ?? "").Trim()
+              + FormattableString.Invariant($"\n\nBudget for all of it: ${State.Request.BudgetUsd ?? 0:0.00}.")
+              + "\nWhile the goal is active the manager proposes one plan after another and Galley approves and starts them without you, inside this budget. "
+              + "Merges, rounds and the day's budget are held as always; a plan that asks for new commands for agents still waits for you. You can end the goal on the project at any time."
+            : null,
         State.Request.Action == AssistantAction.SetProjectCommands
             ? "Commands Galley will run on this machine in every new worktree of the project:\n"
               + string.Join("\n", new[] { State.Request.Setup is { } s ? $"setup (before the agent): {s}" : null, State.Request.Check is { } c ? $"check (after the agent): {c}" : null }.Where(l => l is not null))
@@ -223,6 +229,9 @@ public sealed partial class MainWindowViewModel
 
             case AssistantAction.SetProjectCommands:
                 return await SetProjectCommandsAsync(Required(project), request.Setup, request.Check);
+
+            case AssistantAction.SetGoal:
+                return await SetGoalAsync(Required(project), request.Body, request.BudgetUsd);
 
             case AssistantAction.StartRun:
             {

@@ -31,7 +31,7 @@ public static class Delegation
         AssistantAction.SendBack => settings.SendBack,
         AssistantAction.OpenPullRequest => settings.OpenPr,
         AssistantAction.Merge => settings.Merge, // and then only what MergeGate lets through
-        _ => false, // a retro, the project's map and its commands stay with the owner
+        _ => false, // a retro, the project's map, its commands and its goal stay with the owner
     };
 
     /// <summary>
@@ -80,7 +80,7 @@ public static class Delegation
         };
         var alone = names.Where(n => Allows(config.Delegate, n.Action)).Select(n => n.Name).ToList();
         var waits = names.Where(n => !Allows(config.Delegate, n.Action)).Select(n => n.Action == AssistantAction.SendBack ? "sending a ticket back" : n.Action == AssistantAction.StartRun ? "starting a run" : n.Name)
-            .Concat(["a retro", "the project's map", "the project's setup and check commands", "a plan"]).ToList();
+            .Concat(["a retro", "the project's map", "the project's setup and check commands", "a plan (unless the project has a goal: then your plans inside it are approved by Galley)", "a goal"]).ToList();
         const string MergeRule = "\nA merge you ask for is refused, delegated or not, unless the latest run was reviewed with the intent met and no open finding, "
             + "the checks passed, nothing conflicts and no protected file is changed; merging despite any of these is the owner's own click.";
         return (alone.Count == 0

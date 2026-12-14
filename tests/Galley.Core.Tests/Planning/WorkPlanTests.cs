@@ -244,6 +244,29 @@ public sealed class WorkPlanTests
     }
 
     [Fact]
+    public void A_goal_approves_only_the_managers_plans_that_fit_its_budget_and_ask_for_no_permissions()
+    {
+        var goal = new GoalState(new GoalSet { RunId = "goal-1", OccurredAt = T0, ProjectPath = Project, Text = "Stage 1 works", BudgetUsd = 20m, SetBy = "desktop" }, null);
+        var plan = Proposal(budget: 8m) with { ConversationId = Galley.Core.Assistant.Delegation.ManagerConversationId("api", T0) };
+
+        Assert.Null(Goals.Refusal(goal, 0m, plan));
+        Assert.Contains("more than is left of the goal ($5.00)", Goals.Refusal(goal, 15m, plan));
+        Assert.Contains("not proposed by the manager", Goals.Refusal(goal, 0m, plan with { ConversationId = "chat-1" }));
+        Assert.Contains("new permissions are the owner's", Goals.Refusal(goal, 0m, plan with { Allow = ["Bash(dotnet:*)"] }));
+        Assert.Contains("the goal has ended", Goals.Refusal(goal with { Ended = new GoalEnded { RunId = "goal-1", Reached = true, EndedBy = "assistant" } }, 0m, plan));
+
+        // What was spent since the goal was set; one goal per project, the newer one takes its place.
+        var runs = new[] { Run("T-001", RunStatus.Completed, cost: 3m) with { StartedAt = T0.AddMinutes(-5) }, Run("T-002", RunStatus.Completed, cost: 4m) };
+        Assert.Equal(4m, Goals.SpentUsd(goal, runs, _ => true));
+        var projection = new WorkPlanProjection();
+        projection.Apply(new StoredEvent(1, goal.Set));
+        projection.Apply(new StoredEvent(2, goal.Set with { RunId = "goal-2", Text = "Stage 2 works" }));
+        Assert.Equal("goal-2", projection.Goal(Project)!.Id);
+        projection.Apply(new StoredEvent(3, new GoalEnded { RunId = "goal-2", Reached = true, EndedBy = "assistant" }));
+        Assert.Null(projection.Goal(Project));
+    }
+
+    [Fact]
     public void A_ticket_that_failed_on_the_agents_usage_limit_is_started_again_but_only_in_a_plan_with_a_budget()
     {
         PlanItem Failed(bool limit, int? pullRequest = null) => Item("T-001", TicketState.Failed) with

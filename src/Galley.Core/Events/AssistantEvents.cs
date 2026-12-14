@@ -53,6 +53,12 @@ public enum AssistantAction
     /// Galley runs them on the owner's machine in every new worktree, so this is never delegated.
     /// </summary>
     SetProjectCommands,
+
+    /// <summary>
+    /// Set the project's goal (<see cref="AssistantRequested.Body"/>, <see cref="AssistantRequested.BudgetUsd"/>): from
+    /// then on the manager's plans for it are approved without the owner, within that budget. Never delegated.
+    /// </summary>
+    SetGoal,
 }
 
 /// <summary>
@@ -92,6 +98,9 @@ public sealed record AssistantRequested : RunEvent
     public string? Setup { get; init; }
 
     public string? Check { get; init; }
+
+    /// <summary>For <see cref="AssistantAction.SetGoal"/>: what all the work towards the goal may cost.</summary>
+    public decimal? BudgetUsd { get; init; }
 
     /// <summary>One line for the owner: what will happen.</summary>
     public required string Summary { get; init; }

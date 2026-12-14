@@ -447,6 +447,62 @@ public sealed class GalleyTools
         }, state);
     }
 
+    [McpServerTool(Name = "request_goal")]
+    [Description("Ask to set a project's goal: what its work is to reach and what all of it may cost. While a goal is active Galley wakes you when a plan is finished, and the plans you then propose are approved and started without the owner, inside the goal's budget, until you call goal_reached. Always waits for the owner's approval. Ask only when he wants the work to go on by itself; word the goal so that 'reached' can be checked (e.g. everything in the brief's stages 1 to 3 works and is tested).")]
+    public static async Task<string> RequestGoal(
+        [Description("What is to be reached, checkable, in two or three sentences")] string goal,
+        [Description("What all runs towards the goal together may spend in USD")] decimal budgetUsd,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (string.IsNullOrWhiteSpace(goal) || budgetUsd <= 0)
+        {
+            return "Not requested: a goal needs a text and a budget above 0.";
+        }
+
+        return await RequestAsync(log, new AssistantRequested
+        {
+            RunId = ConversationId, RequestId = NewRequestId(), Action = AssistantAction.SetGoal, Project = p.Config.Path, Body = goal.Trim(), BudgetUsd = budgetUsd,
+            Summary = $"Set the goal of {p.Name}, budget ${budgetUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}",
+        }, state);
+    }
+
+    [McpServerTool(Name = "goal_reached")]
+    [Description("Say that the project's goal is reached. Only after you checked the whole against the goal and the brief, point by point, in the code; anything missing is work to plan instead. Ends the goal: no further plan is approved without the owner.")]
+    public static async Task<string> GoalReached(
+        [Description("What was built, what you checked and how, and what the owner should look at himself")] string summary,
+        [Description("Project name; may be omitted when there is one project")] string? project = null)
+    {
+        var (log, state) = await LoadAsync();
+        if (state.FindProject(project) is not { } p)
+        {
+            return state.ProjectNotFound(project);
+        }
+
+        if (state.Plans.Goal(p.Config.Path) is not { } goal)
+        {
+            return $"{p.Name} has no active goal.";
+        }
+
+        if (state.PlanProgress(p) is { IsActive: true } active)
+        {
+            return $"Not recorded: the plan \"{active.Plan.Proposed.Goal}\" still has tickets to do ({active.Merged} of {active.Tickets.Count} merged). A goal is reached when nothing is left.";
+        }
+
+        if (string.IsNullOrWhiteSpace(summary))
+        {
+            return "Not recorded: say what was built and what you checked.";
+        }
+
+        await log.AppendAsync(new GoalEnded { RunId = goal.Id, Reached = true, Summary = summary.Trim(), EndedBy = "assistant" });
+        return $"Recorded: the goal of {p.Name} is reached. Galley starts nothing more for it; the owner sees your summary.";
+    }
+
     [McpServerTool(Name = "propose_plan")]
     [Description("Propose a plan for a piece of work in one project: the tickets, which must be merged before which, and for each ticket the agent, model, review and budget. The owner approves the whole plan once (that creates the tickets, allows the commands it names and starts it); Galley then starts the runs by itself (a dependent ticket only after the tickets before it are merged). A new proposal replaces one that still waits. Read the code before you plan.")]
     public static async Task<string> ProposePlan(

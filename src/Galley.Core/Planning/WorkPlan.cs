@@ -36,6 +36,14 @@ public sealed class WorkPlanProjection
 
     public IReadOnlyList<WorkPlanState> Plans => _order.Select(id => _plans[id]).ToList();
 
+    private readonly List<GoalState> _goals = [];
+
+    public IReadOnlyList<GoalState> AllGoals => _goals;
+
+    /// <summary>The project's active goal, if it has one.</summary>
+    public GoalState? Goal(string projectPath) => _goals.LastOrDefault(g => g.IsActive && ProjectPaths.Same(g.Set.ProjectPath, projectPath));
+
+
     public WorkPlanState? Find(string planId) => _plans.GetValueOrDefault(planId);
 
     public void Apply(StoredEvent stored)
@@ -65,6 +73,14 @@ public sealed class WorkPlanProjection
                 break;
             case WorkPlanStarted started when _plans.TryGetValue(started.RunId, out var plan) && plan is { IsApproved: true, Started: null }:
                 _plans[started.RunId] = plan with { Started = started };
+                break;
+            case GoalSet goal:
+                // One goal per project: a new one takes the place of the one before it.
+                _goals.RemoveAll(g => g.IsActive && ProjectPaths.Same(g.Set.ProjectPath, goal.ProjectPath));
+                _goals.Add(new GoalState(goal, null));
+                break;
+            case GoalEnded ended when _goals.FindIndex(g => g.Id == ended.RunId && g.IsActive) is >= 0 and var at:
+                _goals[at] = _goals[at] with { Ended = ended };
                 break;
             case WorkPlanCommandsSet set when _plans.TryGetValue(set.RunId, out var plan):
                 _plans[set.RunId] = plan with { CommandsSet = true };
